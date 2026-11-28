@@ -438,7 +438,7 @@ function viewLabRequest(id){
     html: `${pageHead(`${r.request_no} - QC lab view`, `${esc(r.product_name)} - batch <span class="mono">${esc(r.batch_no)}</span> - ${esc(r.stage)} - QC number: <b>${esc(r.qc_number || 'Not assigned')}</b>${labCanChangeQc(r) ? ` <a href="javascript:void 0" onclick="labChangeQcNumber(${r.id})" title="Change this QC number (a mistake). Allowed until the QC Manager approves the results." style="white-space:nowrap">${I.edit} Change</a>` : ''}`, batchNav(r.id, 'lab') + acts.join(''))}
       <div class="card" style="margin-bottom:16px"><div class="card-b"><div class="kv-grid">
         <div class="kv-item"><div class="k">Status</div><div class="v">${labStatusBadge(st)}</div></div>
-        ${one('Checks done by (IPQA)', r.ipqa_signed_by, r.ipqa_signed_at, `<div class="tiny muted">Sample: ${r.sample_qty ? esc(r.sample_qty) + ' ' + esc(r.sample_qty_unit || '') : r.qc_received_qty != null ? esc(r.qc_received_qty) + ' ' + esc(r.qc_received_qty_unit || '') : '--'}</div>`)}
+        ${one(r.stage === 'Granulation' ? 'Sample taken by (IPQA)' : 'Checks done by (IPQA)', r.ipqa_signed_by, r.ipqa_signed_at, `<div class="tiny muted">Sample: ${r.sample_qty ? esc(r.sample_qty) + ' ' + esc(r.sample_qty_unit || '') : r.qc_received_qty != null ? esc(r.qc_received_qty) + ' ' + esc(r.qc_received_qty_unit || '') : '--'}</div>`)}
         ${one('Reviewed by (QA Supervisor)', r.qa_supervisor_signed_by, r.qa_supervisor_signed_at || r.qa_signed_at)}
         ${one('Received by QC', r.qc_received_by, r.qc_received_at)}
         ${one('Approved for production', r.qc_approved_by, r.qc_approved_at, (r.qc_approval_comments ? `<div class="tiny muted">${esc(r.qc_approval_comments)}</div>` : '')
@@ -2976,9 +2976,9 @@ function labBatchHead(d){
     <h4>Physical checks summary</h4>
     ${d.ipqa && d.ipqa.length ? `<table><tr><th>Parameter</th><th>Observed</th><th>Specification</th><th>Status</th></tr>
       ${d.ipqa.map(p => `<tr><td>${esc(htmlDecode(p.parameter))}</td><td>${esc(htmlDecode(p.value))} ${esc(p.value != null && /^[\d.]+$/.test(p.value) ? p.unit || '' : '')}</td><td>${esc(ipqaSpec(p))}</td><td><b>${esc(String(p.status || '').toUpperCase())}</b></td></tr>`).join('')}</table>`
-      : `<p class="small">No IPQA check at this stage.</p>`}
+      : `<p class="small">No IPQA checks at the ${esc(r.stage)} stage: IPQA only took the sample for QC.</p>`}
     ${r.ipqa_signed_by || r.qa_supervisor_signed_by ? `<div class="sign-grid">
-      ${r.ipqa_signed_by ? signBox('Checks done by', r.ipqa_signed_by, r.ipqa_signed_at, T.ipqa) : ''}
+      ${r.ipqa_signed_by ? signBox(d.ipqa && d.ipqa.length ? 'Checks done by' : 'Sample taken by', r.ipqa_signed_by, r.ipqa_signed_at, T.ipqa) : ''}
       ${r.qa_supervisor_signed_by ? signBox('Reviewed by', r.qa_supervisor_signed_by, r.qa_supervisor_signed_at, T.qa, r.qa_comments) : ''}</div>` : ''}`;
 }
 function labStatusText(st){ return { pending_ipqa: 'Pending IPQA', pending_qa_review: 'Pending QA Supervisor review', rejected: 'Rejected by the QA Supervisor', pending_qc_notify: 'Sent to QC',
@@ -2996,12 +2996,13 @@ function labOpenTests(r, category, cols){
 function labSignGrid(r){
   const T = r.titles || {}, who = list => (list || []).map(p => ({ name: p.name, title: p.title, at: p.at, note: (p.tests || []).map(x => TEST_TYPES[x] || x).join(', ') }));
   const multi = (label, people) => people.length ? people.map(p => signBox(label, p.name, p.at, p.title, p.note)).join('') : signBox(label, null, null);
-  const decision = r.qc_decision ? (r.qc_decision === 'released' ? 'Released for further processing' : 'Not released for further processing') : '';
+  // 28 Nov 2026 (user): no "Released for further processing" / QA Manager comment under Reviewed by / Approved by; a batch NOT released still says so
+  const decision = r.qc_decision && r.qc_decision !== 'released' ? 'Not released for further processing' : '';
   return `<div class="sign-grid sign-4">
       ${multi('Performed by', who(r.performers))}
       ${multi('Checked by', who(r.checkers))}
       ${signBox('Reviewed by', r.qc_manager, r.qc_manager_signed_at, T.qc_manager, [decision, r.qc_comments].filter(Boolean).join(' - '))}
-      ${signBox('Approved by', r.qa_manager, r.qa_manager_signed_at, T.qa_manager, r.qa_manager_comments)}
+      ${signBox('Approved by', r.qa_manager, r.qa_manager_signed_at, T.qa_manager)}
     </div>`;
 }
 // The Analysis Report: batch details and physical checks, the chemical and microbial summaries, then the analytical worksheet of every

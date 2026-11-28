@@ -27,7 +27,7 @@ async function cpLoad(){
 }
 function cpFresh(){
   const f = (CP.d && CP.d.form) || {};
-  CP.v = { product: '', digits: '', size: '', unit: 'tablets', mfg: f.this_month || '', lot: '', sample: '', sampleUnit: 'tablets', readings: {}, values: {}, otherName: '', otherValue: '', signed: false };
+  CP.v = { product: '', digits: '', size: '', unit: 'tablets', mfg: f.this_month || '', lot: '', sample: '', sampleUnit: 'tablets', readings: {}, values: {}, signed: false };
   CP.token = 'ipqa-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
 }
 const cpSpecs = () => (((CP.d && CP.d.form) || {}).specs || []).filter(s => s.product === CP.v.product);
@@ -104,7 +104,7 @@ function cpCollect(){
   if (cpNum(v.sample) == null) return 'Enter the sample quantity.';
   const p = { submission_token: CP.token, params: [], tests: [],
     new: { product_name: v.product, batch_digits: v.digits, batch_size: v.size, batch_size_unit: v.unit, mfg_date: v.mfg, lot_no: v.product === 'Cypron' ? v.lot : '' },
-    sample_qty: v.sample, sample_qty_unit: v.sampleUnit, other_param_name: v.otherName, other_param_value: v.otherValue };
+    sample_qty: v.sample, sample_qty_unit: v.sampleUnit };
   for (const s of cpSpecs()) {
     if (s.derived_from) continue;
     const key = s.parameter.toLowerCase();
@@ -177,9 +177,7 @@ function viewCompression(){
     + step(2, 'The sample', 'What you take for the checks.', `<div class="row" style="gap:6px;max-width:360px"><input class="inp" id="cpSample" inputmode="decimal" placeholder="Quantity" value="${esc(v.sample)}"><select class="inp" id="cpSampleUnit" style="max-width:130px">${CP_UNITS.map(u => `<option ${u === v.sampleUnit ? 'selected' : ''}>${u}</option>`).join('')}</select></div>`)
     + step(3, 'In-process checks', v.product ? 'Type each reading as you measure it. Fewer readings than the boxes is fine: the average is of what you enter. Red = outside the limits.' : '',
         !v.product ? '<div class="small muted">Choose the product first: its in-process sheet appears here.</div>'
-          : (list.length ? list.map(cpParamHtml).join('') : '<div class="small muted">No in-process checks are set for this product. Contact QA.</div>')
-          + `<div style="padding:12px 0;border-top:1px solid var(--line-2)"><div class="strong">Another check (not listed above) <span class="small muted">optional</span></div>
-              <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap"><input class="inp" id="cpOtherName" placeholder="Check" value="${esc(v.otherName)}" style="max-width:240px"><input class="inp" id="cpOtherValue" placeholder="Result" value="${esc(v.otherValue)}" style="max-width:200px"></div></div>`)
+          : (list.length ? list.map(cpParamHtml).join('') : '<div class="small muted">No in-process checks are set for this product. Contact QA.</div>'))
     + step(4, 'Sign and send', '', `<label style="display:flex;gap:12px;align-items:center;border:1.5px solid var(--line);border-radius:10px;padding:12px 14px;cursor:pointer;max-width:420px">
           <input type="checkbox" id="cpSign" ${v.signed ? 'checked' : ''} ${CP.d.can_sign ? '' : 'disabled'} style="width:20px;height:20px;accent-color:var(--brand)"><span>Sign as <b>${esc(CP.d.name || '')}</b></span></label>
         <div class="small muted" style="margin:8px 0 12px">Your tick is your signature (IPQA). The request number is given when it is sent.</div>
@@ -190,9 +188,9 @@ function viewCompression(){
 function cpBind(){
   const v = CP.v, val = id => ($(id) || {}).value || '';
   const keep = () => { v.digits = val('#cpDigits').replace(/[^0-9]/g, ''); v.size = val('#cpSize').replace(/[^0-9.]/g, ''); v.unit = val('#cpUnit') || v.unit; v.mfg = val('#cpMfg');
-    v.lot = val('#cpLot'); v.sample = val('#cpSample').replace(/[^0-9.]/g, ''); v.sampleUnit = val('#cpSampleUnit') || v.sampleUnit; v.otherName = val('#cpOtherName'); v.otherValue = val('#cpOtherValue'); };
+    v.lot = val('#cpLot'); v.sample = val('#cpSample').replace(/[^0-9.]/g, ''); v.sampleUnit = val('#cpSampleUnit') || v.sampleUnit; };
   ['#cpDigits', '#cpSize', '#cpSample'].forEach(s => { const el = $(s); if (el) el.oninput = () => { el.value = el.value.replace(s === '#cpDigits' ? /[^0-9]/g : /[^0-9.]/g, ''); keep(); }; });
-  ['#cpUnit', '#cpMfg', '#cpLot', '#cpSampleUnit', '#cpOtherName', '#cpOtherValue'].forEach(s => { const el = $(s); if (el) el.oninput = el.onchange = keep; });
+  ['#cpUnit', '#cpMfg', '#cpLot', '#cpSampleUnit'].forEach(s => { const el = $(s); if (el) el.oninput = el.onchange = keep; });
   const p = $('#cpProduct'); if (p) p.onchange = () => { keep(); v.product = p.value; v.readings = {}; v.values = {}; render(); };
   $$('.cp-rd').forEach(inp => inp.oninput = () => { inp.value = inp.value.replace(/[^0-9.]/g, ''); const k = inp.dataset.cpKey; (v.readings[k] = v.readings[k] || [])[+inp.dataset.cpK] = inp.value; cpUpdate(); });
   $$('.cp-val').forEach(inp => inp.oninput = inp.onchange = () => { v.values[inp.dataset.cpKey] = inp.value; cpUpdate(); });

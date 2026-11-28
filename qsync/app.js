@@ -712,11 +712,11 @@ function qsyncSheetHtml(r){
     <h4>IPQA parameters checked</h4>
     <table class="data">
       <tr><th>Parameter</th><th>Observed</th><th>Specification</th><th>Status</th></tr>
-      ${paramRows || '<tr><td colspan="4" class="muted">No results recorded yet.</td></tr>'}
+      ${paramRows || `<tr><td colspan="4" class="muted">${r.stage === 'Granulation' && r.ipqaSignedBy ? 'No IPQA checks at the Granulation stage: IPQA only took the sample for QC.' : 'No results recorded yet.'}</td></tr>`}
     </table>
 
     <div class="sign-grid">
-      <div class="sign-box"><div class="sl">Checks done by</div>
+      <div class="sign-box"><div class="sl">${paramRows || r.stage !== 'Granulation' ? 'Checks done by' : 'Sample taken by'}</div>
         <div class="sv">${esc(r.ipqaSignedBy || '--')}</div>
         <div class="ss">${r.ipqaSignedAt ? fmtDateTime(r.ipqaSignedAt) : '--'}</div></div>
       <div class="sign-box"><div class="sl">${r.status === 'rejected' ? 'Rejected by' : 'Reviewed by'}</div>
