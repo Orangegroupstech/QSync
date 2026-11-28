@@ -26,7 +26,6 @@
     OSD: ['Granulation', 'Finished Product'],      // primary packaging is not raised any more (QC, 29 Oct 2026); Compression is raised by IPQA
     OLD: ['Mixing', 'Finished Product'],           // filling/sacheting is skipped (QC, 30 Oct 2026)
   };
-  const COMPRESSION_URL = 'https://orangegroupsai.online/webhook/test-request/ipqa?new=compression';
   const thisMonthLagos = () => { const p = {}; new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit' }).formatToParts(new Date()).forEach(x => { p[x.type] = x.value; }); return p.year + '-' + p.month; };
   const newToken = () => (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
   let subToken = '';
@@ -60,8 +59,7 @@
             <input class="inp" id="rqExp" type="text" readonly tabindex="-1" placeholder="Select a product and manufacturing date"><div class="hint" id="rqExpHint"></div></div>
           <div class="field"><label for="rqStage">Stage of manufacture<span class="req">*</span></label>
             <select class="inp" id="rqStage" disabled><option value="">-- Select a product first --</option></select>
-            <div class="err-msg hide" data-err="rqStage"></div>
-            <div class="hint">${I.info || ''}<span>Compression requests are raised by IPQA on the <a href="${COMPRESSION_URL}" target="_blank" rel="noopener">IPQA compression sheet</a>.</span></div></div>
+            <div class="err-msg hide" data-err="rqStage"></div></div>
         </div>
         <div class="card-f row end sticky-actions"><a class="btn btn-ghost" href="${back}">Cancel</a>
           <button class="btn btn-primary btn-lg" type="submit">${I.send || ''} Submit request</button></div>

@@ -120,8 +120,7 @@ const STAGE_OPTIONS = {
   OSD: ['Granulation', 'Finished Product'],   // primary packaging is not raised any more (QC, 29 Oct 2026); Compression is raised by IPQA (2 Nov 2026)
   OLD: ['Mixing', 'Finished Product']   // filling/sacheting is skipped like primary packaging (QC, 30 Oct 2026)
 };
-// IPQA raises Compression requests on its own sheet (migration 036)
-const IPQA_COMPRESSION_URL = 'https://orangegroupsai.online/webhook/test-request/ipqa?new=compression';
+// IPQA raises Compression requests on its own page in the console: compression.js (migration 106)
 const ALL_STAGES = Array.from(new Set([...STAGE_OPTIONS.OSD, 'Compression', ...STAGE_OPTIONS.OLD]));   // 102: Sacheting/Blistering/Stripping and Filling/Sacheting removed
 function yearsFromDates(items, field){
   const years = new Set();
@@ -176,7 +175,7 @@ function pageOf(path){
   const hit = PAGES.find(([pre]) => p === pre || p.startsWith(pre + '/'));
   return hit ? hit[1] : 'qsync';
 }
-function canOpen(path){ return /^\/(help|my-approvals|ipqa|ipqa-new|qa)(\/|\?|$)/.test(String(path == null ? currentPath() : path)) ? true : !!levelOf(pageOf(path)); }   // How to use: everyone
+function canOpen(path){ return /^\/(help|my-approvals|ipqa|ipqa-new|qa|compression)(\/|\?|$)/.test(String(path == null ? currentPath() : path)) ? true : !!levelOf(pageOf(path)); }   // How to use: everyone
 function canRaiseRequest(){ return ['submit', 'edit'].includes(levelOf('qsync.requests')); }
 function noAccess(){
   try { sessionStorage.setItem('okl.notice', 'You do not have access to QSync. Ask an admin if you need it.'); } catch(e) { /* ignore */ }
@@ -357,7 +356,10 @@ function queryParams(){
 function navModel(){
   return [
     { title:'Mine', items:[ { path:'/my-approvals', label:'My approvals', icon:'check', count: () => oklWaiting.count('qsync') } ] },
-    ...(canRaiseRequest() ? [{ title:'Workspace', items:[ { path:'/new', label:'New Test Request', icon:'plus' } ] }] : []),
+    // 106: IPQA (the IPQA role, which carries the IPQA sign-off) raises Compression requests on their own page, right under it
+    ...(canRaiseRequest() || hasSignoff('ipqa') ? [{ title:'Workspace', items:[
+      ...(canRaiseRequest() ? [{ path:'/new', label:'New Test Request', icon:'plus' }] : []),
+      ...(hasSignoff('ipqa') ? [{ path:'/compression', label:'New Compression Request', icon:'plus' }] : []) ] }] : []),
     ...(S.lab ? [{ title:'QC Laboratory', items:[
       { path:'/lab/inbox', label:'QC inbox', icon:'inbox' },
       { path:'/lab/my', label:'My analyses', icon:'doc' },
@@ -1243,5 +1245,4 @@ function viewSignoff(kind, no){
     } };
 }
 route('/ipqa/*no', p => viewSignoff('ipqa', p.no));
-route('/ipqa-new', () => viewSignoff('ipqa-new'));
 route('/qa/*no', p => viewSignoff('qa', p.no));
