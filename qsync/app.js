@@ -99,9 +99,9 @@ const STATUS = {
   returned_to_ipqa:  { label:'Returned to IPQA',   badge:'b-danger' },
   // QC laboratory (Phase 2, lab.js)
   qc_received:       { label:'In the QC lab',      badge:'b-warn' },
-  qc_released:       { label:'Released by QC',     badge:'b-ok' },
-  qc_not_released:   { label:'Not released',       badge:'b-danger' },
-  qa_acknowledged:   { label:'Closed (QA)',        badge:'b-slate' },
+  qc_released:       { label:'Reviewed by QC: released', badge:'b-ok' },   // 102: action names
+  qc_not_released:   { label:'Reviewed by QC: not released', badge:'b-danger' },
+  qa_acknowledged:   { label:'Closed (approved by QA)', badge:'b-slate' },
   void:              { label:'Void (wrongly raised)', badge:'b-slate' },   // 079: voided by QA before QC received it; never counted
 };
 const PRODUCTS_META = {
@@ -122,7 +122,7 @@ const STAGE_OPTIONS = {
 };
 // IPQA raises Compression requests on its own sheet (migration 036)
 const IPQA_COMPRESSION_URL = 'https://orangegroupsai.online/webhook/test-request/ipqa?new=compression';
-const ALL_STAGES = Array.from(new Set([...STAGE_OPTIONS.OSD, 'Compression', 'Sacheting/Blistering/Stripping', 'Filling/Sacheting', ...STAGE_OPTIONS.OLD]));
+const ALL_STAGES = Array.from(new Set([...STAGE_OPTIONS.OSD, 'Compression', ...STAGE_OPTIONS.OLD]));   // 102: Sacheting/Blistering/Stripping and Filling/Sacheting removed
 function yearsFromDates(items, field){
   const years = new Set();
   items.forEach(it => { const v = it[field]; if (v){ const w = watParts(v); if (w) years.add(w.y); } });
@@ -714,13 +714,10 @@ function qsyncSheetHtml(r){
     </table>
 
     <div class="sign-grid">
-      <div class="sign-box"><div class="sl">Requested by</div>
-        <div class="sv">${esc(r.productionSignedBy || '--')}</div>
-        <div class="ss">${r.productionSignedAt ? fmtDateTime(r.productionSignedAt) : '--'}</div></div>
-      <div class="sign-box"><div class="sl">Done by</div>
+      <div class="sign-box"><div class="sl">Checks done by</div>
         <div class="sv">${esc(r.ipqaSignedBy || '--')}</div>
         <div class="ss">${r.ipqaSignedAt ? fmtDateTime(r.ipqaSignedAt) : '--'}</div></div>
-      <div class="sign-box"><div class="sl">${r.status === 'rejected' ? 'Rejected by' : 'Approved by'}</div>
+      <div class="sign-box"><div class="sl">${r.status === 'rejected' ? 'Rejected by' : 'Reviewed by'}</div>
         <div class="sv">${esc(r.qaSupervisorSignedBy || '--')}</div>
         <div class="ss">${r.qaSupervisorSignedAt ? fmtDateTime(r.qaSupervisorSignedAt) : '--'}</div></div>
     </div>
@@ -807,14 +804,19 @@ function reportsTimingHtml(d){
   const t = d.timing || {}, steps = (t.steps || []).filter(s => s.key !== 'total'), total = (t.steps || []).find(s => s.key === 'total') || {};
   const max = Math.max(1, ...steps.map(s => Number(s.avg_h) || 0));
   return `<div class="grid g4" style="margin-bottom:16px">
-      <div class="stat acc-info"><div class="lbl">Whole cycle, average ${qInfo('From the request (or Production\'s sign-off) to QA\'s acknowledgement of the QC decision, for batches that got there.\nClock hours: nights and weekends count.')}</div><div class="val" style="font-size:22px">${hrs(total.avg_h)}</div><div class="meta">request to QA acknowledgement, ${total.n || 0} batches</div></div>
+      <div class="stat acc-info"><div class="lbl">Whole cycle, average ${qInfo('From the request (or Production\'s sign-off) to the QA Manager\'s approval, for batches that got there.\nClock hours: nights and weekends count.')}</div><div class="val" style="font-size:22px">${hrs(total.avg_h)}</div><div class="meta">request to QA Manager approval, ${total.n || 0} batches</div></div>
       <div class="stat acc-info"><div class="lbl">Whole cycle, median ${qInfo('The middle batch: half were faster, half slower.\nOne very slow batch pulls the average up but hardly moves the median.')}</div><div class="val" style="font-size:22px">${hrs(total.median_h)}</div><div class="meta">half the batches are faster</div></div>
       <div class="stat acc-warn"><div class="lbl">Longest</div><div class="val" style="font-size:22px">${hrs(total.max_h)}</div><div class="meta">one batch</div></div>
-      <div class="stat acc-brand"><div class="lbl">Not finished yet ${qInfo('Batches raised in the period that have not reached QA acknowledgement yet. They are not in the times above.')}</div><div class="val">${(t.open || []).length}</div><div class="meta">batches still moving</div></div></div>
+      <div class="stat acc-brand"><div class="lbl">Not finished yet ${qInfo('Batches raised in the period that have not reached the QA Manager\'s approval yet. They are not in the times above.')}</div><div class="val">${(t.open || []).length}</div><div class="meta">batches still moving</div></div></div>
     <div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>Time of each step</h3><div class="sub">Average (bar), median and longest, from one sign-off to the next</div></div></div>
       <div class="card-b">${steps.map(s => `<div style="margin-bottom:14px" title="${esc(s.label)}: average ${hrs(s.avg_h)}, median ${hrs(s.median_h)}, longest ${hrs(s.max_h)} (${s.n} batches)">
         <div class="row between"><div class="small strong">${esc(s.label)}</div><div class="small"><b class="tnum">${hrs(s.avg_h)}</b> <span class="muted">median ${hrs(s.median_h)} - longest ${hrs(s.max_h)} - ${s.n} batches</span></div></div>
-        <div class="bar" style="margin-top:6px"><i style="width:${clamp((Number(s.avg_h) || 0) / max * 100, 2, 100)}%"></i></div></div>`).join('')}</div></div>
+        <div class="bar" style="margin-top:6px"><i style="width:${clamp((Number(s.avg_h) || 0) / max * 100, 2, 100)}%"></i></div></div>`).join('')}
+        <div class="tiny muted">Test start = the earliest start the analysts entered on the batch's worksheets (date and time, from 27 Nov 2026; older worksheets are left out of the two steps that need it). End of tests = the last worksheet submitted.</div></div></div>
+    <div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>Analyst time per test ${qInfo('From the start the analyst entered on the worksheet to its submit.\nWorksheets from before 27 Nov 2026 have no start time and are not counted.')}</h3><div class="sub">Start entered to worksheet submitted</div></div></div>
+      ${(t.by_test || []).length ? `<div class="tbl-wrap"><table class="tbl" style="min-width:0"><thead><tr><th>Test</th><th>Worksheets</th><th>Average</th><th>Median</th><th>Longest</th></tr></thead><tbody>
+        ${t.by_test.map(x => `<tr><td>${esc((typeof TEST_TYPES !== 'undefined' && TEST_TYPES[x.test]) || x.test)}</td><td class="tnum">${x.n}</td><td class="tnum">${hrs(x.avg_h)}</td><td class="tnum">${hrs(x.median_h)}</td><td class="tnum">${hrs(x.max_h)}</td></tr>`).join('')}</tbody></table></div>`
+        : `<div class="card-b">${emptyState('chart', 'No timed worksheets yet', 'Worksheets started from 27 Nov 2026 have a start time.')}</div>`}</div>
     <div class="grid g2" style="align-items:start">
       <div class="card"><div class="card-h"><div><h3>Month by month</h3><div class="sub">Average whole cycle and QC receipt to release</div></div></div>
         ${(t.by_month || []).length ? `<div class="tbl-wrap"><table class="tbl" style="min-width:0"><thead><tr><th>Month</th><th>Batches</th><th>Whole cycle</th><th>QC receipt to release</th></tr></thead><tbody>
@@ -872,12 +874,12 @@ function viewReports(){
     ${reportsFilterBarHtml()}
 
     <div class="grid g4" style="margin-bottom:16px">
-      <div class="stat acc-brand"><div class="ic-wrap">${I.layers}</div><div class="lbl">Total requests ${qInfo('Test requests raised in the chosen period (by the day they were raised).\n"Still open" = QA has not acknowledged the QC decision yet.')}</div>
+      <div class="stat acc-brand"><div class="ic-wrap">${I.layers}</div><div class="lbl">Total requests ${qInfo('Test requests raised in the chosen period (by the day they were raised).\n"Still open" = the QA Manager has not approved it yet.')}</div>
         <div class="val">${d.kpis.totalRequests}</div><div class="meta">${d.kpis.openRequests} still open</div></div>
       <div class="stat acc-ok"><div class="ic-wrap">${I.checkCircle}</div><div class="lbl">First pass rate ${qInfo('The share of tested requests where every IPQA check passed the first time.\nA request with any failed check is not a first pass.\nThese are the IPQA checks on the request, not the QC lab results.')}</div>
         <div class="val">${d.kpis.testedCount ? d.kpis.firstPassRate + '%' : '--'}</div><div class="meta">${d.kpis.passCount} of ${d.kpis.testedCount} tested requests</div></div>
-      <div class="stat acc-info"><div class="ic-wrap">${I.clock}</div><div class="lbl">Average turnaround ${qInfo('The whole cycle: from the request (or Production\'s sign-off) to QA\'s acknowledgement of the QC decision, on average, for requests that got there.\nClock hours: nights and weekends count.\nThe same measure as the Timing tab, which shows each step.')}</div>
-        <div class="val" style="font-size:22px">${d.kpis.avgTurnaround || '--'}</div><div class="meta">Request to QA acknowledgement</div></div>
+      <div class="stat acc-info"><div class="ic-wrap">${I.clock}</div><div class="lbl">Average turnaround ${qInfo('The whole cycle: from the request (or Production\'s sign-off) to the QA Manager\'s approval, on average, for requests that got there.\nClock hours: nights and weekends count.\nThe same measure as the Timing tab, which shows each step.')}</div>
+        <div class="val" style="font-size:22px">${d.kpis.avgTurnaround || '--'}</div><div class="meta">Request to QA Manager approval</div></div>
       <div class="stat acc-warn"><div class="ic-wrap">${I.doc}</div><div class="lbl">Paper saved ${qInfo('An estimate: each tested request would have used about 68 printed pages on paper.')}</div>
         <div class="val">${nfmt(d.kpis.paperSaved)}</div><div class="meta">pages, at 68 per paper analysis</div></div>
     </div>
@@ -1082,8 +1084,8 @@ let auditState = { q:'', role:'', action:'', year:'', month:'' };
    ONE line, titled by what happened. "N changes" opens field, before and after. Export writes every change. */
 const AUDIT_OPEN = new Set();
 const AUDIT_STATUS_TITLE = { pending_qa_review:'IPQA sheet signed', sent_to_qc:'Approved by the QA Supervisor', returned_to_ipqa:'Returned to IPQA',
-  rejected:'Rejected by QA', qc_received:'Received by QC', qc_released:'Released by QC', qc_not_released:'Not released by QC',
-  qa_acknowledged:'Acknowledged by QA', void:'Request voided (wrongly raised)', pending_ipqa:'Back with IPQA' };
+  rejected:'Rejected by QA', qc_received:'Received by QC', qc_released:'Reviewed by the QC Manager: released', qc_not_released:'Reviewed by the QC Manager: not released',
+  qa_acknowledged:'Approved by the QA Manager', void:'Request voided (wrongly raised)', pending_ipqa:'Back with IPQA' };
 const auditTable = t => String(t || '').replace(/^okl_qcd_/, '').replace(/_/g, ' ');
 const auditField = f => f ? String(f).replace(/_/g, ' ').replace(/^./, c => c.toUpperCase()).replace(/\bqa\b/gi, 'QA').replace(/\bqc\b/gi, 'QC').replace(/\bipqa\b/gi, 'IPQA') : 'Whole record';
 const auditVal = (f, v) => v == null || v === '' ? '--' : f === 'status' ? ((STATUS[v] || {}).label || v)

@@ -683,6 +683,26 @@ async function saveNames(names){
 }
 
 /* ---------------- Upload ---------------- */
+// 27 Nov 2026: after an upload, what now waits on My tasks > Machine issues (okl_prd_mi_recon_summary), with a link to each day
+const RECON_NEED = { oee_only: 'only in the OEE file', not_in_oee: 'not in the OEE file', class: 'a job the OEE file calls operational', to_move: 'not moved to jobs yet' };
+function reconCard(list){
+  if (!list || !list.length) return '';
+  const link = (day, can) => can ? `<a class="btn btn-ghost btn-sm" href="../tasks/#/issues?day=${esc(day)}">Open ${esc(piDay(day))}</a>` : '';
+  const total = list.reduce((n, r) => n + (r.total || 0), 0), can = list.some(r => r.can_open);
+  const body = list.map(r => {
+    const m = monLabel(String(r.month).slice(0, 7));
+    if (r.before_start) return `<div class="small muted" style="padding:6px 0">${esc(m)}: before Machine issues started (${esc(piDay(r.from))}), nothing to reconcile.</div>`;
+    if (!(r.days || []).length) return `<div class="small" style="padding:6px 0"><span style="color:var(--ok)">${I.check}</span> ${esc(m)}: the OEE file agrees with the reports. Nothing to reconcile.</div>`;
+    return `<div class="tbl-wrap" style="margin:6px 0"><table class="tbl" data-nosort><thead><tr><th>${esc(m)}</th><th>To reconcile</th><th></th></tr></thead><tbody>${r.days.map(x =>
+      `<tr><td class="small">${esc(piDay(x.day))}</td><td class="small">${Object.keys(RECON_NEED).filter(k => x[k]).map(k => x[k] + ' ' + RECON_NEED[k]).join(' · ')}</td><td>${link(x.day, r.can_open)}</td></tr>`).join('')}</tbody></table></div>`;
+  }).join('');
+  return `<div class="card" style="margin-bottom:14px;border-left:4px solid ${total ? 'var(--warn)' : 'var(--ok)'}"><div class="card-h"><div><h3>${total ? 'Reconcile on Machine issues: ' + total + ' stop' + (total === 1 ? '' : 's') : 'Nothing to reconcile'}</h3>
+      <div class="sub">${total ? 'The OEE file and the reports do not agree on these stops. For each, say what it was on My tasks &gt; Machine issues (Reconcile).' : 'Every stop in the file matches the daily report and Engineering&#39;s jobs.'}</div></div>
+      ${can && total ? `<a class="btn btn-primary btn-sm" href="../tasks/#/issues?day=${esc(((list.find(r => (r.days || []).length) || {}).days || [{}])[0].day || '')}">Open Machine issues</a>` : ''}
+      <button class="btn-icon" id="oeeReconX" title="Close">${I.x}</button></div>
+    <div class="card-b">${body}${!can && total ? `<div class="small muted">You cannot open Machine issues: tell the person who handles the daily report.</div>` : ''}</div></div>`;
+}
+window.oeeShowRecon = list => { OEE.recon = list; render(); };   // the card for a save's answer (also used by test-env/lib/downtime_104_ui_test.js)
 function viewUpload(){
   const w = wait('Upload OEE workbooks'); if (w) return w;
   const files = OEE.d.files || [], up = OEE.up, have = {}; files.forEach(f => { have[f.month.slice(0, 7)] = f; });
@@ -694,6 +714,7 @@ function viewUpload(){
   const nMonths = up && up.books ? up.books.filter(b => b.month).length : 0;
   return { title: 'Upload OEE workbooks', crumb: 'Process Improvement · OEE dashboard', keepScroll: true,
     html: pageHead('Upload OEE workbooks', 'The monthly "Machine Hours & OEE" workbooks. Uploading a month again replaces it (the file grows through the month).', `<a class="btn btn-ghost" href="#/oee">${I.chevL} Back to the dashboard</a>`)
+      + reconCard(OEE.recon)
       + (OEE.d.can_edit ? `<div class="card" style="margin-bottom:14px"><div class="card-b">
           <div class="field" style="margin:0"><label>Workbooks (.xlsx, several at once is fine)</label><input class="inp" type="file" id="oeeFiles" accept=".xlsx,.xlsm" multiple></div>
           ${up && up.reading ? '<div class="small muted" style="margin-top:10px">Reading the files...</div>' : ''}
@@ -724,15 +745,17 @@ function viewUpload(){
       };
       bindUnknown(unk);
       const c = $('#oeeCancel'); if (c) c.onclick = () => { OEE.up = null; render(); };
+      const rx = $('#oeeReconX'); if (rx) rx.onclick = () => { OEE.recon = null; render(); };
       const go = $('#oeeGo'); if (go) go.onclick = async () => {
         const up = OEE.up; let names;
         try { names = collectUnknown(up.unk || []); } catch (e) { toast('Not complete', e.message, 'warn', 6000); return; }
         up.busy = 'Saving...'; render();
         if (!await saveNames(names)) { up.busy = ''; render(); return; }
         const todo = up.books.filter(x => x.month); let done = 0;
+        OEE.recon = [];
         for (const b of todo){
           up.busy = `Uploading ${monLabel(b.month.slice(0, 7))} (${++done} of ${todo.length})...`; render();
-          try { await api(PI_API + 'save', { method: 'POST', body: { op: 'oee_month', month: b.month, file_name: b.file_name, runs: b.runs } }); }
+          try { const r = await api(PI_API + 'save', { method: 'POST', body: { op: 'oee_month', month: b.month, file_name: b.file_name, runs: b.runs } }); if (r && r.reconcile) OEE.recon.push(r.reconcile); }
           catch (e) { toast(monLabel(b.month.slice(0, 7)) + ' not uploaded', e.message, 'err', 8000); OEE.up = null; reload(); return; }
         }
         toast('Uploaded', done + ' month(s) saved.', 'ok', 4000);
@@ -847,6 +870,7 @@ route('/settings/products', () => namesTab('product'));
 route('/settings/rca', rcaRulesTab);
 PI_HELP.push(['chart', 'OEE dashboard', [
   'Menu > <b>OEE dashboard</b>. <b>Upload workbooks</b> (top right, edit access): pick the monthly "Machine Hours & OEE" files, several at once. A name the console has not seen is asked once, then kept. Uploading a month again replaces it.',
+  'After the upload, <b>Reconcile on Machine issues</b> lists each day whose stops the OEE file and the reports do not agree on (only in the OEE file, not in it, or a job it calls operational). <b>Open</b> beside a day opens it on My tasks &gt; Machine issues, at Reconcile.',
   'Every filter is in the card at the top and applies to every tab; stage, group, machine, product and type take several picks. Granulation is left out until you tick it (no output in the files). <b>Clear</b> goes back to that.',
   '<b>Summary</b>: the tiles and one table, <b>View by</b> stage and group, group, machine or product (tap a heading to sort, a line to filter by it). <b>Logs</b>: every batch run, search and "only over 100%"; tap one for its lost minutes.',
   '<b>Trend</b>: <b>Period</b> = month, week or day; <b>Lines</b> = OEE with availability, performance and quality, or OEE per stage, group, machine or product. <b>Downtime analysis</b>: <b>Chart</b> = the Pareto by reason (80% line; tap a reason for its batch runs), lost time by month, or the machines that lose the most; <b>Downtime</b> = machine, operational or both.',

@@ -2773,7 +2773,7 @@ function viewReport(){
       <td><button class="btn btn-primary btn-sm" data-rp-wait-save="${i}" ${RP.waitPick[g.key] ? '' : 'disabled'}>Save</button><span class="err-msg hide" data-err="rpWait${i}"></span></td></tr>`).join('')}</tbody></table></div></div>` : '';
   return { title:'Daily report machine names', crumb:'Setup', keepScroll: true,
     html: pageHead('Settings', 'The numbers behind the Engineering rules, and the machine names of the daily packaging report.') + back
-      + `<div class="small muted" style="margin-bottom:12px">Since Machine issues started (Nov 2026), the OKL report's machine stops wait in the Production console (Daily production report &gt; Machine issues) beside Engineering's daily activity report; they become jobs here when they are moved from there, filled from your report where it covers them. Before that, the e-mail added them by itself; a machine name of those earlier days that the register does not know waits here until you choose the machine once.</div>`
+      + `<div class="small muted" style="margin-bottom:12px">Since Machine issues started (Nov 2026), the OKL report's machine stops wait in My tasks (Machine issues) beside Engineering's daily activity report; they become jobs here when they are moved from there, filled from your report where it covers them. Before that, the e-mail added them by itself; a machine name of those earlier days that the register does not know waits here until you choose the machine once.</div>`
       + (waitCard || `<div class="card"><div class="card-b">${emptyState('check', 'No machine names waiting', 'Every machine in the report was recognised.')}</div></div>`),
     bind(){
       $$('[data-rp-wait]').forEach(sel => sel.onchange = () => { RP.waitPick[groups[+sel.dataset.rpWait].key] = sel.value; render(); });
@@ -3183,16 +3183,16 @@ function ovNoTime(x, m){ const t = new Date(m.last_failure).getTime(), f = (x.fa
 function ovReliability(d){
   const x = d.reliability || {};
   return `<div class="grid g4" style="margin-bottom:14px">
-      ${ovStat('Failures', num(x.failures) || 0, 'every breakdown and machine stop, however short', '', '', 'Every breakdown job and every machine stop in the chosen period, however short (cancelled jobs left out).\nStops come from the floor app; issues from the daily packaging report count too.')}
+      ${ovStat('Failures', num(x.failures) || 0, 'breakdown jobs Engineering worked on', '', '', 'Every breakdown job in the period: floor calls, jobs started here and jobs from the daily report (Machine issues).\nFloor stops nobody called in, and stops reconciled as not a breakdown, are left out; Process Improvement has all downtime.')}
       ${ovStat('MTTR', dur(x.mttr_min), 'mean time to repair: failure to running again', '', '', 'The average time down per failure in the period.\nEach failure runs from when the machine stopped (or the call) until it ran again or the job was finished.')}
       ${ovStat('MTBF', x.mtbf_days == null ? '--' : num(x.mtbf_days) + ' days', 'mean time between failures on the same equipment', '', '', 'The average number of days between two failures of the same equipment, in the period.\nEquipment that failed only once has no gap and is left out. Higher is better.')}
-      ${ovStat('Machine downtime', dur(x.downtime_min), 'floor ' + dur(x.floor_downtime_min) + ' (' + num(x.stops) + ' stops), daily report ' + dur(x.report_downtime_min) + ' (' + num(x.report_issues) + ' issues)', '', '', 'Time the machines were down in the period.\nFloor = stops recorded by the floor app; daily report = downtime written in the daily packaging report for machines the app does not cover.')}</div>
+      ${ovStat('Machine downtime', dur(x.downtime_min), 'floor ' + dur(x.floor_downtime_min) + ' (' + num(x.stops) + ' jobs), daily report ' + dur(x.report_downtime_min) + ' (' + num(x.report_issues) + ' jobs)', '', '', 'Time the machines were down in those breakdown jobs.\nFloor = floor calls and jobs started here; daily report = jobs made on Machine issues. Once the OEE file is uploaded its minutes are used.')}</div>
     <div class="card"><div class="card-h"><div><h3>Equipment</h3><div class="sub">Most downtime first. Open one to see its history.</div></div></div><div class="tbl-wrap"><table class="tbl">
-      <thead><tr><th>Equipment</th><th style="text-align:right">Failures</th><th style="text-align:right">Downtime</th><th style="text-align:right">Stops / issues</th><th style="text-align:right">MTTR</th><th style="text-align:right">MTBF</th><th>Last failure</th></tr></thead>
+      <thead><tr><th>Equipment</th><th style="text-align:right">Failures</th><th style="text-align:right">Downtime</th><th style="text-align:right">Floor / report jobs</th><th style="text-align:right">MTTR</th><th style="text-align:right">MTBF</th><th>Last failure</th></tr></thead>
       <tbody>${(x.equipment || []).map(m => `<tr class="clickable" onclick="go('/equipment/${esc(m.asset)}')"><td data-label="Equipment"><div class="strong">${esc(m.name)}</div><div class="tiny muted">${esc(m.type || '')}</div></td>
-        <td data-label="Failures" style="text-align:right">${m.failures}</td><td data-label="Downtime" style="text-align:right">${dur(m.downtime_min)}</td><td data-label="Stops / issues" style="text-align:right">${m.stops + (m.report_issues || 0)}</td>
+        <td data-label="Failures" style="text-align:right">${m.failures}</td><td data-label="Downtime" style="text-align:right">${dur(m.downtime_min)}</td><td data-label="Floor / report jobs" style="text-align:right">${m.stops + (m.report_issues || 0)}</td>
         <td data-label="MTTR" style="text-align:right">${dur(m.mttr_min)}</td><td data-label="MTBF" style="text-align:right">${m.mtbf_days == null ? '--' : num(m.mtbf_days) + ' d'}</td>
-        <td data-label="Last failure" class="small">${esc(whenText(m.last_failure, ovNoTime(x, m)))}</td></tr>`).join('') || '<tr><td colspan="7" class="muted" style="padding:16px">No failures or machine stops in this period.</td></tr>'}</tbody></table></div></div>`;
+        <td data-label="Last failure" class="small">${esc(whenText(m.last_failure, ovNoTime(x, m)))}</td></tr>`).join('') || '<tr><td colspan="7" class="muted" style="padding:16px">No breakdown jobs in this period.</td></tr>'}</tbody></table></div></div>`;
 }
 function ovResponse(d){
   const x = d.response || {};
@@ -3237,14 +3237,14 @@ function ovDownload(){
   const d = OV.data || {}, rl = d.reliability || {}, rs = d.response || {}, pv = d.preventive || {}, fu = d.followup || {}, cw = fu.count_week || {};
   const fl = d.filter || {};
   const summary = [['Period', d.from + ' to ' + d.to], ['Equipment', [fl.type, fl.area, fl.asset].filter(Boolean).join(', ') || 'all'],
-    ['Failures', rl.failures], ['MTTR (min)', rl.mttr_min], ['MTBF (days)', rl.mtbf_days], ['Machine downtime (min)', rl.downtime_min], ['Of which on the floor (min)', rl.floor_downtime_min], ['Of which in the daily report (min)', rl.report_downtime_min], ['Daily report issues', rl.report_issues], ['Machine stops on the floor', rl.stops],
+    ['Failures', rl.failures], ['MTTR (min)', rl.mttr_min], ['MTBF (days)', rl.mtbf_days], ['Machine downtime (min)', rl.downtime_min], ['Of which floor jobs (min)', rl.floor_downtime_min], ['Of which daily report jobs (min)', rl.report_downtime_min], ['Daily report jobs', rl.report_issues], ['Floor jobs', rl.stops],
     ['Calls from the floor', rs.calls], ['Response time (min)', rs.response_min], ['Wait for maintenance (min)', rs.wait_min], ['Open jobs now', rs.open_now], ['Open over 24 h', rs.open_over_day], ['Waiting for a part', rs.waiting_part],
     ['PM items tracked', pv.tracked], ['PM on schedule', pv.on_schedule], ['PM overdue', pv.overdue], ['PM due this week', pv.due_week], ['No PM recorded', pv.no_record], ['PMs in the period', pv.done],
     ['PM effectiveness %', pv.effectiveness], ['Planned work % of hours', pv.planned_pct],
     ['Out of stock', fu.out_of_stock], ['At or below reorder', fu.reorder], ['Hand-overs waiting', fu.handovers_waiting], ['Weekly count done', (cw.done || 0) + ' of ' + (cw.items || 0)]];
   downloadXlsx('Engineering overview ' + d.from + ' to ' + d.to, [
     { name: 'Summary', head: ['KPI', 'Value'], rows: summary },
-    { name: 'Equipment', head: ['Code', 'Equipment', 'Type', 'Failures', 'Downtime (min)', 'Floor stops', 'MTTR (min)', 'MTBF (days)', 'Last failure'],
+    { name: 'Equipment', head: ['Code', 'Equipment', 'Type', 'Failures', 'Downtime (min)', 'Floor jobs', 'MTTR (min)', 'MTBF (days)', 'Last failure'],
       rows: (rl.equipment || []).map(m => [m.asset, m.name, m.type, m.failures, m.downtime_min, m.stops, m.mttr_min, m.mtbf_days, lagosDay(m.last_failure)]) },
     { name: 'Failures', head: ['When', 'Code', 'Equipment', 'What', 'Minutes down'], rows: (rl.failure_list || []).map(f => [lagosDay(f.at), f.asset, f.name, f.kind === 'job' ? f.ref + ' breakdown' : f.ref, f.minutes]) },
     { name: 'Open jobs', head: ['Job', 'Equipment', 'Type', 'Status', 'Since'], rows: (rs.open_jobs || []).map(j => [j.job_id, j.machine_name || j.asset_name || j.asset, JOB_TYPE[j.type] || j.type, j.status, lagosDay(j.called_at || j.started_at || j.created_at)]) },
@@ -3557,6 +3557,10 @@ route('/requests/overtime', () => viewRequests('overtime'));
 /* ---- How to use (7 Nov 2026, user: every new feature comes with a short manual for the people using it). Kept short:
    one card per task, the steps in the order they are done. Update it with every change people will notice. */
 const HELP = [
+  ['layers', 'Overview: the breakdowns Engineering worked on', [
+    'Menu > <b>Overview</b> (the manager). Pick the period, and the equipment if you want one type, area or machine. <b>Reliability</b>: failures, MTTR, MTBF and machine downtime, then the equipment with the most downtime first.',
+    'A failure is a <b>breakdown job</b>: a floor call, a job started here, or a job made from the daily report on Production > Machine issues. Floor stops nobody called in are not counted, nor stops reconciled there as operational, idle, planned, not a stop or the same stop twice. Process Improvement shows all downtime.',
+    'Minutes: from the job (stopped to running again); once the monthly OEE file is uploaded and the stop matched, the OEE file&#39;s minutes. <b>Download</b> gives the same as Excel.']],
   ['wrench', 'A call from the floor (live)', [
     'Calls and jobs > <b>Calls</b>. A new call shows "Not accepted".',
     'Tap <b>I\'m coming</b>, then <b>Start job</b> when you are at the machine. The clock counts while you work.',
@@ -3631,7 +3635,7 @@ const HELP = [
 ];
 // How to use shows a card only to people who can open its page; `true` = everyone in this console. A card missing here is HIDDEN
 // (fail closed, 12 Nov 2026): workflow/tests/help_cards_test.js fails until every card says who sees it.
-const HELP_PAGE = { 'A call from the floor (live)': '/jobs', 'PM report (print or PDF)': '/jobs', 'A fix or a PM without a call': '/jobs', 'Who worked on it': '/jobs', 'Cancelling a job': '/jobs', 'Periodic checks': '/checks', 'Weekend watch': '/jobs', 'Spares: use per week and reorder level': '/spares', 'Parts: receive, issue, new names': '/spares', 'Requests (manager and storekeeper)': () => canRequest(), 'AHU temperature log': '/ahu', 'My approvals': true, 'Phone or laptop': true, 'Suggestions': true , 'Long lists': true};
+const HELP_PAGE = { 'Overview: the breakdowns Engineering worked on': '/overview', 'A call from the floor (live)': '/jobs', 'PM report (print or PDF)': '/jobs', 'A fix or a PM without a call': '/jobs', 'Who worked on it': '/jobs', 'Cancelling a job': '/jobs', 'Periodic checks': '/checks', 'Weekend watch': '/jobs', 'Spares: use per week and reorder level': '/spares', 'Parts: receive, issue, new names': '/spares', 'Requests (manager and storekeeper)': () => canRequest(), 'AHU temperature log': '/ahu', 'My approvals': true, 'Phone or laptop': true, 'Suggestions': true , 'Long lists': true};
 const HELP_MINE = () => HELP.filter(h => { const g = HELP_PAGE[h[1]]; return g === true || (!!g && (typeof g === 'function' ? g() : canOpen(g))); });
 function viewHelp(){
   return { title:'How to use', crumb:'Help', html: pageHead('How to use', 'The short version of each task. Ask the Engineering Manager if something is not clear.')

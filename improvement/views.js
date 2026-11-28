@@ -122,6 +122,38 @@ function piBindActs(list, ctx){
 }
 
 /* ---------------- Overview ---------------- */
+// 104: Process Improvement sees all downtime (every class), Engineering's overview only the breakdowns Engineering worked on.
+// OEE of the same 30 days from the uploaded OEE files (stages as the OEE dashboard opens: Granulation left out).
+function piOvOee(){
+  if (PI.ovOee || PI.ovOeeLoading || typeof oeeCalcRun !== 'function' || !canOpen('/oee')) return;
+  PI.ovOeeLoading = true;
+  const to = piToday(), f = new Date(to + 'T12:00:00Z'); f.setUTCDate(f.getUTCDate() - 29);
+  const from = f.toISOString().slice(0, 10);
+  api(PI_API + 'get?part=oee&from=' + from + '&to=' + to).then(r => {
+    const N = oeeNames(r.names);
+    const runs = (r.runs || []).map(a => oeeCalcRun(a, N)).filter(x => !x.skip && x.date >= from && x.date <= to && x.stage !== 'Granulation/Mixing');
+    PI.ovOee = { s: runs.length ? oeeSum(runs) : null, last: runs.reduce((m, x) => x.date > m ? x.date : m, '') };
+  }).catch(e => { PI.ovOee = { err: e.message }; }).finally(() => { PI.ovOeeLoading = false; render(); });
+}
+function piOvDowntime(d){
+  const dt = d.downtime;
+  if (!dt) return '';
+  piOvOee();
+  const bc = dt.by_class || {}, m = k => (bc[k] || {}).minutes || 0, n = k => (bc[k] || {}).times || 0;
+  const unplanned = m('Machine') + m('Operational');
+  const o = PI.ovOee, oee = !o ? (canOpen('/oee') ? 'Loading...' : '') : o.err ? '--' : o.s && o.s.OEE != null ? (o.s.OEE * 100).toFixed(1) + '%' : '--';
+  const tile = (lbl, val, sub, href, info) => `<a class="stat" href="#${href}" style="text-decoration:none;color:inherit"><div class="lbl">${lbl} ${info ? piInfo(info) : ''}</div><div class="val">${val}</div><div class="tiny muted">${sub || ''}</div></a>`;
+  return `<div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>Downtime, last 30 days ${piInfo('Every stop: Machine (breakdowns, also those the operator fixed), Operational, Idle and Planned, one line per stop.\nThe minutes are the OEE file\'s once it is uploaded, else the daily report\'s.')}</h3>
+      <div class="sub">${esc(piDay(dt.from))} to ${esc(piDay(dt.to))} · Engineering's overview shows only the breakdowns Engineering worked on</div></div>
+      <div class="row" style="gap:6px"><a class="btn btn-ghost btn-sm" href="#/rca/stops">All stops</a>${canOpen('/oee') ? '<a class="btn btn-ghost btn-sm" href="#/oee">OEE dashboard</a>' : ''}</div></div>
+    <div class="card-b"><div class="grid g4" style="margin-bottom:14px">
+      ${tile('Unplanned downtime', piMin(unplanned), `machine ${piMin(m('Machine'))} (${n('Machine')}) · operational ${piMin(m('Operational'))} (${n('Operational')})`, '/rca/stops')}
+      ${tile('Idle and planned', piMin(m('Idle') + m('Planned')), `idle ${piMin(m('Idle'))} · planned ${piMin(m('Planned'))}`, '/rca/stops', 'Stops reconciled as idle or planned. The OEE file\'s own idle and planned time is on the OEE dashboard.')}
+      ${canOpen('/oee') ? tile('OEE', oee, o && o.s ? `availability ${(o.s.A * 100).toFixed(1)}%${o.last ? ' · file up to ' + esc(piDay(o.last)) : ''}` : 'from the OEE files', '/oee', 'From the OEE files uploaded for these 30 days (Granulation left out, as the OEE dashboard opens).') : ''}
+      ${tile('Stops', (n('Machine') + n('Operational') + n('Idle') + n('Planned')), 'one line per stop', '/rca/stops')}</div>
+      <div class="grid g2"><div><div class="small strong" style="margin-bottom:6px">Top reasons (unplanned)</div>${piBars(dt.by_reason || [], unplanned)}</div>
+        <div><div class="small strong" style="margin-bottom:6px">Machines with the most unplanned downtime</div>${piBars(dt.by_machine || [], unplanned)}</div></div></div></div>`;
+}
 function viewPiOverview(){
   const { d, err } = piData('overview');
   if (!d) return piWait('Process Improvement', 'Overview', err, 'overview');
@@ -130,7 +162,8 @@ function viewPiOverview(){
   const nw = c.next_walk;
   const goTo = a => a.source === 'rca' ? '/rca/' + a.source_id : a.source === 'gemba' ? '/gemba/' + a.source_id : a.source === '5s' ? '/5s' : '/suggestions';
   const srcs = [['', 'All'], ['rca', 'RCAs'], ['gemba', 'Gemba'], ['5s', '5S'], ['suggestion', 'Suggestions']];
-  return { title: 'Overview', crumb: 'Process Improvement', html: pageHead('Process Improvement', 'Root causes, Gemba walks, 5S and improvement ideas: what is open and who has it.')
+  return { title: 'Overview', crumb: 'Process Improvement', html: pageHead('Process Improvement', 'All downtime, root causes, Gemba walks, 5S and improvement ideas: what is open and who has it.')
+    + piOvDowntime(d)
     + `<div class="grid g4" style="margin-bottom:16px">
         ${canOpen('/rca') ? stat('Open RCAs', c.rca_open || 0, 'open, in progress or being watched', '/rca/open') : ''}
         ${canOpen('/gemba') ? stat('Next Gemba', nw ? esc(piDay(nw.at)) : '--', nw ? esc((nw.walk_no ? 'Walk ' + nw.walk_no + ' ' : '') + nw.what + ': ' + nw.title) : 'nothing planned', nw ? '/gemba/' + nw.id : '/gemba') : ''}
@@ -151,32 +184,45 @@ function piBars(list, total){
       <div style="flex:1;background:var(--surface-3, #f1f2f0);border-radius:4px;height:14px"><div style="width:${Math.round(x.minutes / max * 100)}%;background:var(--brand);height:14px;border-radius:4px"></div></div>
       <div class="mono" style="flex:0 0 120px;text-align:right">${piMin(x.minutes)} <span class="muted">(${x.times}x${total ? ', ' + Math.round(x.minutes / total * 100) + '%' : ''})</span></div></div>`).join('') || '<div class="small muted">No stops.</div>';
 }
+// 104: one record per stop. The class (Machine, Operational, Idle, Planned) and the minutes come from the stop record:
+// the OEE file's minutes once it is uploaded, else the daily report, else Engineering's report, else the job.
+const PI_CLS = { Machine: ['Machine', 'b-info'], Operational: ['Operational', 'b-warn'], Idle: ['Idle', 'b-slate'], Planned: ['Planned', 'b-slate'] };
+const PI_SRC = { prod: 'Daily report', eng: 'Engineering\'s report', oee: 'OEE file' };
 function viewPiDowntime(){
   const q = (PI.dt.from ? 'from=' + PI.dt.from : '') + (PI.dt.to ? (PI.dt.from ? '&' : '') + 'to=' + PI.dt.to : '');
   const { d, err } = piData('downtime', q);
   if (!d) return piWait('RCAs', 'Process Improvement', err, 'downtime', q);
-  const rows = d.rows || [], total = rows.reduce((s, r) => s + (r.minutes || 0), 0);
-  const kind = r => r.kind === 'job' ? `<a href="../engineering/#/jobs/${esc(r.job_id)}" target="_blank" rel="noopener" class="badge b-info">Job ${esc(r.job_id)}</a>`
-    : r.kind === 'stop' ? '<span class="badge b-slate">Floor stop (no job)</span>' : `<span class="badge b-warn">${esc(r.note || 'Production report')}</span>`;
+  const all = d.rows || [], cls = PI.dtCls || '';
+  const rows = cls ? all.filter(r => r.class === cls) : all, total = rows.reduce((s, r) => s + (r.minutes || 0), 0);
+  const bc = d.by_class || {};
+  const kind = r => (r.kind === 'job' ? `<a href="../engineering/#/jobs/${esc(r.job_id)}" target="_blank" rel="noopener" class="badge b-info">Job ${esc(r.job_id)}</a>`
+      : r.kind === 'stop' ? '<span class="badge b-slate">Floor stop (no job)</span>' : `<span class="badge b-warn">${esc(r.note || 'Not a job')}</span>`)
+    + (r.sources && r.sources.length ? `<div class="tiny muted" style="margin-top:3px">${r.sources.map(s => esc(PI_SRC[s] || s)).join(' + ')}</div>` : '');
+  const chips = [['', 'All', all.length]].concat(Object.keys(PI_CLS).map(k => [k, PI_CLS[k][0], (bc[k] || {}).times || 0]))
+    .map(([k, l, n]) => `<button class="chip ${cls === k ? 'on' : ''}" data-dt-cls="${k}">${l} <span class="muted">${n}</span></button>`).join('');
   return { title: 'RCAs', crumb: 'Process Improvement', keepScroll: true,
-    html: pageHead('RCAs', 'Stops: every machine stop of the period (Engineering jobs, floor stops no job covers, report stops that are not jobs). Start an RCA from a line.')
+    html: pageHead('RCAs', 'Stops: every stop of the period, one line per stop, with its class. Start an RCA from a line.')
       + piTabs('/rca/stops', RCA_TABS())
       + `<div class="card" style="margin-bottom:14px"><div class="card-b row" style="gap:10px;flex-wrap:wrap;align-items:flex-end">
           <div class="field" style="margin:0"><label>From</label><input class="inp" type="date" id="dtFrom" value="${esc(d.from)}"></div>
           <div class="field" style="margin:0"><label>To</label><input class="inp" type="date" id="dtTo" value="${esc(d.to)}"></div>
           <button class="btn btn-primary" id="dtGo">Show</button>
-          <div class="small muted" style="margin-left:auto">${rows.length} stops · ${piMin(total)} ${piInfo('Lost time on the machines in the period.\nA stop counted in an Engineering job is counted once (the floor stop it came from is not added again).')}</div></div></div>
-      <div class="card"><div class="tbl-wrap"><table class="tbl" style="min-width:760px"><thead><tr><th>When</th><th>Machine</th><th>Reason</th><th>Minutes</th><th>Source</th><th>RCA</th></tr></thead><tbody>
-        ${rows.map((r, i) => `<tr><td class="small" data-sort="${esc(r.at)}">${esc(r.kind === 'report' ? piDay(r.at) : piDayHm(r.at))}</td><td>${esc(r.asset_name || r.asset || '(not known)')}</td><td class="small">${esc(r.reason || '')}</td>
-          <td class="mono">${r.minutes}</td><td>${kind(r)}</td>
-          <td>${r.rca ? `<a href="#/rca/${r.rca.id}">${esc(r.rca.rca_no)}</a>` : d.can_rca && r.asset ? `<button class="btn btn-ghost btn-sm" data-dt-rca="${i}">Start an RCA</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No stops in this period.</td></tr>'}
+          <div class="row" style="gap:6px;flex-wrap:wrap">${chips}</div>
+          <div class="small muted" style="margin-left:auto">${rows.length} stops · ${piMin(total)} ${piInfo('Lost time in the period, one line per stop: the daily report, Engineering\'s report, a floor call and the OEE file joined on Production > Machine issues.\nMinutes: the OEE file once uploaded, else the daily report, else Engineering\'s report, else the job.')}</div></div></div>
+      <div class="card"><div class="tbl-wrap"><table class="tbl" style="min-width:820px"><thead><tr><th>When</th><th>Machine</th><th>Reason</th><th>Class</th><th>Minutes</th><th>Source</th><th>RCA</th></tr></thead><tbody>
+        ${rows.map((r, i) => `<tr><td class="small" data-sort="${esc(r.at)}">${esc(r.kind === 'job' || r.kind === 'stop' ? piDayHm(r.at) : piDay(r.at))}</td><td>${esc(r.asset_name || r.asset || '(not known)')}</td>
+          <td class="small">${esc(r.reason || '')}${r.problem && r.reason && String(r.problem).toLowerCase() !== String(r.reason).toLowerCase() ? `<div class="tiny muted">${esc(r.problem)}</div>` : ''}</td>
+          <td>${piBadge(PI_CLS[r.class] || [r.class || '', ''])}</td><td class="mono">${r.minutes}</td><td>${kind(r)}</td>
+          <td>${r.rca ? `<a href="#/rca/${r.rca.id}">${esc(r.rca.rca_no)}</a>` : d.can_rca && r.asset && r.class === 'Machine' ? `<button class="btn btn-ghost btn-sm" data-dt-rca="${i}">Start an RCA</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No stops in this period.</td></tr>'}
         </tbody></table></div></div>`,
     bind(){
       $('#dtGo').onclick = () => { PI.dt = { from: $('#dtFrom').value, to: $('#dtTo').value }; render(); };
+      $$('[data-dt-cls]').forEach(b => b.onclick = () => { PI.dtCls = b.dataset.dtCls; render(); });
       $$('[data-dt-rca]').forEach(b => b.onclick = async () => {
         const r = rows[+b.dataset.dtRca];
-        if (!await confirmDialog('Start an RCA?', `<b>${esc(r.asset_name || r.asset)}</b>: ${esc(r.reason || '')} (${r.minutes} min, ${esc(piDayHm(r.at))}).<br>The RCA starts open, with this stop in it.`, 'Start the RCA')) return;
-        const res = await piSave({ op: 'rca_new', event: r }, ['RCA started']);
+        if (!await confirmDialog('Start an RCA?', `<b>${esc(r.asset_name || r.asset)}</b>: ${esc(r.reason || '')} (${r.minutes} min, ${esc(piDayHm(r.at))}).<br>The RCA starts open, with this stop in it. If one is already open for this machine and reason, the stop joins it.`, 'Start the RCA')) return;
+        const res = await piSave({ op: 'rca_new', event: r });
+        if (res) piRcaToast(res);
         if (res && res.id) go('/rca/' + res.id);
       });
     } };
@@ -232,6 +278,11 @@ function viewPiRcaLog(mode){
         onMount: (w, close) => { $('#clGo', w).onclick = async () => { const r = await piSave({ op: 'rca_clean', note: $('#clNote', w).value }, ['Started clean']); if (r) { toast('Started clean', r.closed + ' RCAs closed as not solved.', 'ok', 5000); close(); } }; } });
     } };
 }
+// 104: one RCA per machine + reason (spellings unified by Settings > Downtime reasons)
+function piRcaToast(r){
+  if (r.existing) toast((r.rca_no || 'An RCA') + ' is already open', 'One RCA per machine and reason: ' + (r.rca_no || 'it') + ' is open for this one, so the stop joined it.', 'ok', 7000);
+  else toast('RCA started', '', 'ok', 3500);
+}
 function piRcaNew(){
   const assets = (window.PI_ASSETS || []);
   openModal({ title: 'RCA by hand', sub: 'For a problem the rules did not pick up (e.g. from a Gemba walk or an operator fix).',
@@ -241,7 +292,7 @@ function piRcaNew(){
     footer: `<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="nGo">Start the RCA</button>`,
     onMount: (w, close) => {
       if (!assets.length) piLoadAssets().then(() => { const s = $('#nAsset', w); if (s) s.innerHTML = '<option value="">Choose...</option>' + (window.PI_ASSETS || []).map(a => `<option value="${esc(a.code)}">${esc(a.name)}</option>`).join(''); });
-      $('#nGo', w).onclick = async () => { const r = await piSave({ op: 'rca_new', asset: $('#nAsset', w).value, reason: $('#nReason', w).value, trigger: $('#nTrig', w).value }, ['RCA started']); if (r && r.id) { close(); go('/rca/' + r.id); } };
+      $('#nGo', w).onclick = async () => { const r = await piSave({ op: 'rca_new', asset: $('#nAsset', w).value, reason: $('#nReason', w).value, trigger: $('#nTrig', w).value }); if (r) piRcaToast(r); if (r && r.id) { close(); go('/rca/' + r.id); } };
     } });
 }
 async function piLoadAssets(){ try { const r = await api('/webhook/engineering/api/equipment'); window.PI_ASSETS = (r.assets || []).filter(a => a.status === 'Active').map(a => ({ code: a.code, name: a.name })).sort((a, b) => a.name.localeCompare(b.name)); } catch (e) { window.PI_ASSETS = []; } }
@@ -354,7 +405,7 @@ function viewPiEffect(){
   const closedChecked = (s.verified || 0) + (s.not_effective || 0);
   const verdict = x => x.verdict === 'came_back' ? `<span class="badge b-danger">Came back ${x.after_n}x</span>` : x.verdict === 'watching' ? `<span class="badge b-warn">Watching: day ${x.days_since} of 30</span>` : `<span class="badge b-ok">Held ${x.days_since} days</span>`;
   const rate = (n, m, d2) => m ? (n / Math.max(1, d2) * 30).toFixed(1) : '0';
-  return { title: 'RCA effectiveness', crumb: 'Process Improvement', html: pageHead('RCAs', 'Did the fix hold? After an RCA is done, the same problem on the same machine is looked for.')
+  return { title: 'RCA effectiveness', crumb: 'Process Improvement', html: pageHead('RCAs', 'Did the fix hold? After an RCA is done, the same problem on the same machine is looked for (any spelling of the reason). RCAs closed as not solved or waived are not judged here.')
     + piTabs('/rca/effect', RCA_TABS())
     + `<div class="grid g4" style="margin-bottom:14px">
         <div class="stat"><div class="lbl">Held ${piInfo('Done or closed, and the same problem has not come back on that machine for 30 days or more.')}</div><div class="val">${s.held || 0}</div></div>
@@ -562,10 +613,12 @@ function viewPiSugg(){
 /* ---------------- How to use ---------------- */
 const PI_HELP = [
   ['check', 'Overview: open actions', [
-    'Menu > <b>Overview</b>: every action not done yet from RCAs, Gemba walks, 5S rooms and suggestions, overdue ones in red. Filter by where they come from; <b>Open</b> takes you to it.']],
+    'Menu > <b>Overview</b>: at the top, <b>Downtime, last 30 days</b> (with access to the stops): every stop by class (machine, operational, idle, planned), the OEE of those days, the top reasons and machines. Engineering&#39;s own overview shows only the breakdowns Engineering worked on.',
+    'Below: every action not done yet from RCAs, Gemba walks, 5S rooms and suggestions, overdue ones in red. Filter by where they come from; <b>Open</b> takes you to it.']],
   ['chart', 'RCAs: stops', [
-    'RCAs > <b>Stops</b>. Pick the period, <b>Show</b>. Every stop: Engineering jobs, floor stops no job covers, and the OKL report stops that stayed on Machine issues (operator fixes, not a machine issue).',
-    '<b>Start an RCA</b> on a line opens an RCA with that stop in it. Where the time went (Pareto) is on the OEE dashboard.']],
+    'RCAs > <b>Stops</b>. Pick the period, <b>Show</b>. One line per stop: the daily report, Engineering&#39;s report, a floor call and the OEE file are joined on My tasks &gt; Machine issues. The chips show one class: machine, operational, idle or planned.',
+    'The reason comes from Settings > <b>Downtime reasons</b>, so every spelling counts as one. Minutes: the OEE file once uploaded, else the daily report, else Engineering&#39;s report, else the job.',
+    '<b>Start an RCA</b> on a machine stop opens an RCA with that stop in it. One RCA per machine and reason: if one is open already, the stop joins it. Where the time went (Pareto) is on the OEE dashboard.']],
   ['wrench', 'RCAs: log, open, one RCA', [
     'RCAs start by themselves (a long stop, or the same reason several times on a machine), from a downtime line, or <b>RCA by hand</b>. <b>Log</b> lists all; <b>Open RCAs</b> shows the work with its progress. <b>Settings</b> > <b>RCA rules</b> (edit access) sets how long a stop, or how many repeats in how many days, starts one.',
     'One RCA, top to bottom: 1 what happened (read from Engineering), 2 your observation, 3 causes under the 6M, 4 the 5 whys and the root cause (<b>Save steps 2 to 4</b>), 5 actions, 6 verify.',
@@ -573,7 +626,8 @@ const PI_HELP = [
     '<b>Done: start watching</b> when every action is done or not needed. Then <b>Effective: close it</b> or <b>Not effective</b>. <b>Closed: not solved</b> closes one without a fix; nothing is ever deleted.',
     '<b>Start clean from today</b> (Log): closes every open RCA as not solved and makes the rules look only at stops from now on.']],
   ['chart', 'RCA effectiveness', [
-    'RCAs > <b>Effectiveness</b>: for each RCA that is done or closed, did the same problem come back on that machine after it? Before and after, per 30 days. <b>Held</b> = not back for 30 days or more.']],
+    'RCAs > <b>Effectiveness</b>: for each RCA that is done or closed after a check, did the same problem (any spelling) come back on that machine after it? Before and after, per 30 days. <b>Held</b> = not back for 30 days or more.',
+    'RCAs closed as <b>not solved</b> or waived are left out: nothing was fixed, so there is nothing to judge. A stop after a not-solved RCA starts a new RCA, not a "came back".']],
   ['users', 'Gemba walks', [
     'Menu > <b>Gemba walks</b>: the plan, walk by walk. Open one: <b>Add a finding</b> at the visit (what we saw, the management commitment, our action, owners, dates); at the review update each one.',
     '<b>Edit the walk</b>: dates, status (visited, reviewed) and the gate (passed: the next theme can start). A 5S walk has the <b>5S walk score</b>: 0, 1 or 2 per check at the visit and at the review.']],

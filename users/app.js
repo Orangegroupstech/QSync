@@ -362,7 +362,7 @@ window.addEventListener('hashchange', render);
    People (User Management) - admins only
    One person = one account = one password, used for the consoles, QSync sign-offs and the machine app.
    ============================================================ */
-const CONSOLES = [ { key:'employees', label:'Human Resource' }, { key:'procurement', label:'Procurement' }, { key:'qsync', label:'QSync' }, { key:'engineering', label:'Engineering' }, { key:'production', label:'Production' }, { key:'improvement', label:'Process Improvement' } ];
+const CONSOLES = [ { key:'employees', label:'Human Resource' }, { key:'procurement', label:'Procurement' }, { key:'qsync', label:'QSync' }, { key:'engineering', label:'Engineering' }, { key:'production', label:'Production' }, { key:'improvement', label:'Process Improvement' }, { key:'tasks', label:'My tasks' } ];
 const SIGNOFFS = [ { key:'signoff.production', label:'Production' }, { key:'signoff.ipqa', label:'IPQA' },
                    { key:'signoff.qa_supervisor', label:'QA Supervisor' }, { key:'signoff.qc_supervisor', label:'QC Supervisor' },
                    { key:'signoff.qc_analyst', label:'QC Analyst' }, { key:'signoff.qc_manager', label:'QC Manager' }, { key:'signoff.qa_manager', label:'QA Manager' } ];
@@ -374,7 +374,11 @@ const ROLE_SIGNOFF = { 'Production Supervisor':'signoff.production', 'IPQA Inspe
 const LEVELS = [ { key:'', label:'No access' }, { key:'view', label:'View' }, { key:'submit', label:'Submit' }, { key:'edit', label:'Edit' } ];
 // 14 Nov 2026: what View and Edit allow on a page, where it is not obvious (the (i) beside the page in the access tree)
 const PAGE_HINT = {
-  'production.machine_issues': "The OKL report's machine stops and Engineering's daily report, side by side, before they become jobs.\nView: see them. Edit: paste Engineering's report, decide each issue and move them to jobs.",
+  'tasks.report': "The daily production report: the OKL and OBC files from the e-mail, the daily and weekly drafts, the Google Sheet.\nView: see it. Edit: check the mailbox and upload a file.",
+  'tasks.issues': "The OKL report's machine stops and Engineering's daily report side by side, and the OEE file's stops to reconcile.\nView: see them. Edit: paste Engineering's report, move issues to jobs, reconcile.",
+  'tasks.output': 'Daily output of Zaiki, Mintacid and Cannon PM with their downtime (filled from the OKL file when it has them), and the Mintacid release evidence.\nView: see it. Edit: check or enter it, save, upload evidence.',
+  'tasks.stock': 'The RM/PM stock reports from the e-mail.\nView: see them. Edit: check and approve.',
+  'tasks.targets': 'The daily targets of Zaiki, Mintacid and Cannon PM (OBC keeps its own page).\nView: see them. Edit: set new ones.',
   'improvement.downtime': 'RCAs > Stops: every machine stop of a period, the way into an RCA.\nView: see it. Starting an RCA from a line also needs RCAs: Edit.',
   'improvement.rca': 'Root cause analyses: the log, the open ones, effectiveness.\nView: see them. Edit: fill them in, add actions, close them, start clean.',
   'improvement.gemba': 'Gemba walks: the plan, findings and the 5S walk score.\nView: see them. Edit: plan walks, raise and update findings, score.',

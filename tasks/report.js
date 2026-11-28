@@ -1,6 +1,6 @@
 "use strict";
 /* ============================================================
-   Daily production report (23 Nov 2026), inside the Production console. Only what the user does:
+   Daily production report (23 Nov 2026; in My tasks since 27 Nov 2026, was the Production console). Only what the user does:
      Check mailbox (reads the OKL / OBC packaging reports and the OKL RM PM stock report from the user's Zoho mailbox,
      workflow OKL Check Mailbox), Upload (a file that did not come by e-mail), what waits (Zaiki / Mintacid / Cannon PM
      review, stock reports to approve, stops without an action), the daily and weekly drafts to copy, the Google Sheet.
@@ -19,7 +19,7 @@ function prTime(ts){ const d = new Date(ts); return String(d.getHours()).padStar
 function prWhen(ts){ if (!ts) return ''; const d = new Date(ts), today = new Date().toDateString() === d.toDateString();
   return (today ? 'today' : PR_WD[d.getDay()] + ' ' + d.getDate() + ' ' + PR_MON[d.getMonth()]) + ', ' + prTime(ts); }
 function prCompany(name){ return /\bOKL\s+PERSONNEL/i.test(name) ? 'OKL' : /\bOBC\s+PERSONNEL/i.test(name) ? 'OBC' : ''; }
-function prCan(){ return levelOf('production') === 'edit'; }
+function prCan(){ return levelOf('tasks.report') === 'edit'; }
 function prHere(){ return currentPath().split('?')[0] === '/report'; }
 
 async function prLoad(){
@@ -143,11 +143,15 @@ function prTodoCard(d){
   const rows = [], e = d.engineering || {}, rv = d.review || {}, eng = '../engineering/#/jobs?tab=reports';
   const row = (what, say, act) => rows.push(`<div class="row between" style="gap:12px;padding:11px 0;border-bottom:1px solid var(--line-2);flex-wrap:wrap">
       <div style="min-width:0;flex:1 1 260px"><div class="strong">${what}</div><div class="small muted" style="margin-top:2px">${say}</div></div><div>${act || ''}</div></div>`);
+  // 105: the review and the stock reports are pages of My tasks too (the old n8n pages for those without them)
+  const inTasks = sc => typeof levelOf === 'function' && !!levelOf(sc);
   if (rv.state === 'waiting') row('Zaiki, Mintacid and Cannon Para/Cannon PM', 'Prefilled from the OKL file for ' + esc(prDay(rv.day)) + '. Check it and save.',
-    `<a class="btn btn-primary btn-sm" target="_blank" rel="noopener" href="${esc(d.review_url + encodeURIComponent(rv.token))}">Review and save</a>`);
+    inTasks('tasks.output') ? `<a class="btn btn-primary btn-sm" href="#/output">Review and save</a>`
+      : `<a class="btn btn-primary btn-sm" target="_blank" rel="noopener" href="${esc(d.review_url + encodeURIComponent(rv.token))}">Review and save</a>`);
   (d.stock || []).forEach(s => row('Stock report to approve', esc(s.subject || 'OKL RM PM stock report') + ': ' + s.matched + ' material' + (s.matched === 1 ? '' : 's') + ' matched'
     + (s.unmatched ? ', ' + s.unmatched + ' not matched' : '') + '. Came in ' + esc(prWhen(s.staged_at)) + '.',
-    `<a class="btn btn-primary btn-sm" target="_blank" rel="noopener" href="${esc(d.stock_url + encodeURIComponent(s.token))}">Review and approve</a>`));
+    inTasks('tasks.stock') ? `<a class="btn btn-primary btn-sm" href="#/stock">Review and approve</a>`
+      : `<a class="btn btn-primary btn-sm" target="_blank" rel="noopener" href="${esc(d.stock_url + encodeURIComponent(s.token))}">Review and approve</a>`));
   const blanks = ((d.stops || {}).list || []).filter(x => x.action == null || String(x.action).trim() === '');
   if (blanks.length) {
     const list = blanks.map(x => `<li>${esc(x.company)} ${esc(x.product || '')}${x.machine && x.machine !== x.product ? ' / ' + esc(x.machine) : ''}: ${esc(x.text || '')} (${x.minutes} min)`
@@ -157,8 +161,8 @@ function prTodoCard(d){
   }
   // 095: the machine stops wait on the Machine issues tab before they become jobs
   const miOpen = window.MI && window.MI.data ? (window.MI.data.days || []).filter(x => x.open) : [];
-  if (miOpen.length) row('Machine issues to check', miOpen.reduce((s2, x) => s2 + x.open, 0) + ' issue(s) on ' + miOpen.map(x => esc(prDay(x.day))).join(', ')
-    + '. Paste Engineering&#39;s report, check each issue, then Move to jobs.', `<a class="btn btn-primary btn-sm" href="#/report/issues">Open</a>`);
+  if (miOpen.length) row('Machine issues to check', miOpen.reduce((s2, x) => s2 + x.open, 0) + ' to do on ' + miOpen.map(x => esc(prDay(x.day))).join(', ')
+    + '. Paste Engineering&#39;s report, check each issue, then Move to jobs; once the OEE file is in, reconcile the stops it does not agree on.', `<a class="btn btn-primary btn-sm" href="#/issues">Open</a>`);
   if (e.waiting) row('Machine names to choose', e.waiting + ' OKL stop' + (e.waiting === 1 ? '' : 's') + ' wait for Engineering to choose the machine (Engineering > Settings > Daily report machine names).',
     `<a class="btn btn-ghost btn-sm" href="${eng}">Open Engineering</a>`);
   return `<div class="card"><div class="card-h"><div><h3>Waiting for you</h3></div>${rows.length ? `<span class="badge b-warn">${rows.length}</span>` : ''}</div>
@@ -187,17 +191,17 @@ function viewProdReport(){
   if (!PR.loading && ((!PR.data && !PR.err) || (PR.data && Date.now() - (PR.at || 0) > 60000))) prLoad();   // fresh each visit (a minute old at most)
   const d = PR.data, can = prCan();
   const sub = d ? 'The report you send today is for <b>' + esc(prLong(d.report_day)) + '</b>.' + (d.workday ? '' : ' Today is not a working day.') : 'OKL and OBC daily packaging reports.';
-  if (!d) return { title: 'Daily production report', crumb: 'Reports', html: pageHead('Daily production report', sub) + (typeof miTabs === 'function' ? miTabs('/report') : '')
+  if (!d) return { title: 'Daily production report', crumb: 'My tasks', html: pageHead('Daily production report', sub)
     + `<div class="card"><div class="card-b">${PR.err ? `<div class="notice danger">${I.alert}<div>${esc(PR.err)} <button class="btn btn-ghost btn-sm" id="prRetry">Try again</button></div></div>` : '<div class="muted small">Loading...</div>'}</div></div>`,
     bind: () => { const b = $('#prRetry'); if (b) b.onclick = () => { PR.err = ''; prLoad(); render(); }; } };
   const dr = d.drafts || {};
-  const html = pageHead('Daily production report', sub) + (typeof miTabs === 'function' ? miTabs('/report') : '')
+  const html = pageHead('Daily production report', sub)
     + `<div class="grid g2" style="align-items:start">${prFilesCard(d, can)}${prTodoCard(d)}</div>`
     + (dr.error ? `<div class="notice danger">${I.alert}<div>${esc(dr.error)}</div></div>` : '')
     + prDraftCard('daily', 'Daily draft', dr.daily)
     + (d.weekly && d.weekly.due ? prDraftCard('weekly', 'Weekly draft', dr.weekly) : '')
     + prSheetCard(d);
-  return { title: 'Daily production report', crumb: 'Reports', keepScroll: true, html, bind: prBind };
+  return { title: 'Daily production report', crumb: 'My tasks', keepScroll: true, html, bind: prBind };
 }
 
 function prBind(){

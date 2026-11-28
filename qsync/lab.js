@@ -10,9 +10,9 @@ const LAB_STATUS = {
   pending_qc_notify: { label:'Waiting for QC receipt', badge:'b-info' },
   sent_to_qc:        { label:'Waiting for QC receipt', badge:'b-info' },
   qc_received:       { label:'In the QC lab',          badge:'b-warn' },
-  qc_released:       { label:'Released by QC',         badge:'b-ok' },
-  qc_not_released:   { label:'Not released',           badge:'b-danger' },
-  qa_acknowledged:   { label:'Closed (QA acknowledged)', badge:'b-slate' },
+  qc_released:       { label:'Reviewed by QC: released', badge:'b-ok' },     // 102: the QC Manager's decision is "Reviewed by"
+  qc_not_released:   { label:'Reviewed by QC: not released', badge:'b-danger' },
+  qa_acknowledged:   { label:'Closed (approved by QA)', badge:'b-slate' },     // 102: the QA Manager "Approved by" (was acknowledged)
 };
 const WS_STATUS = { in_progress:['In progress','b-warn'], submitted:['Waiting for check','b-info'], returned:['Returned for correction','b-danger'], checked:['Checked','b-ok'] };
 const TEST_TYPES = { assay:'Assay', dissolution:'Dissolution', content_uniformity:'Content uniformity', identification:'Identification', microbiology:'Microbiology',
@@ -33,7 +33,7 @@ function labProductionApproval(r){
   if (r.qc_approved_at) return `<div class="small" data-production-approved="${Number(r.id)}"><b>Production approved</b><div class="tiny">${esc(r.qc_approved_by || '')} - ${fmtDateTime(r.qc_approved_at)}</div>
     ${r.floor_note ? `<div class="tiny">${esc(r.floor_note)}</div>` : ''}
     ${r.approval_notification ? `<div class="tiny">${esc(r.approval_notification.message)}</div>` : ''}</div>`;
-  if (QA_APPROVES.includes(r.stage)) return `<span class="small muted" data-production-qa="${Number(r.id)}">The QA Manager approves it on acknowledging Released</span>`;
+  if (QA_APPROVES.includes(r.stage)) return `<span class="small muted" data-production-qa="${Number(r.id)}">The QA Manager approves it after the QC Manager's review (released)</span>`;
   if (canApproveProduction(r) && ['qc_received', 'qc_released'].includes(r.status))
     return `<button class="btn btn-primary btn-sm" data-production-approve="${Number(r.id)}" onclick="event.stopPropagation();labApprove(${Number(r.id)})">Approve for production</button>`;
   return `<span class="small muted">${['pending_qc_notify', 'sent_to_qc'].includes(r.status) ? 'Receive the sample first' : 'Not available'}</span>`;
@@ -347,7 +347,7 @@ function labReceive(id){
     title: noTest ? 'Receive sample' : 'Receive sample and assign tests', sub: `${r.request_no} - ${r.product_name} batch ${r.batch_no} (${r.stage})`, size: 'wide',
     ok: noTest ? 'Sign as received' : 'Sign as received and assigned', meaning: noTest ? 'You sign as "Received by" (QC Supervisor). QC does not test this stage.' : 'You sign as "Received by" and "Assigned by" (QC Supervisor).',
     alternate: noTest ? 'Sign and release to production' : '',
-    body: `<div class="field"><label for="rcQcNumber">QC number (required)</label><input class="inp" id="rcQcNumber" maxlength="100" required value="${esc(r.qc_number || '')}" ${r.qc_number ? 'readonly' : ''} autocomplete="off"><div class="tiny muted">Shared by all tests for this product, batch and stage.</div></div>
+    body: `<div class="field"><label for="rcQcNumber">QC number (optional now)</label><input class="inp" id="rcQcNumber" maxlength="100" value="${esc(r.qc_number || '')}" ${r.qc_number ? 'readonly' : ''} autocomplete="off"><div class="tiny muted">Shared by all tests for this product, batch and stage. You can assign it later; the batch cannot go from QC to QA without it.</div></div>
       <div class="small muted" style="margin-bottom:10px">Sample sent by IPQA: <b>${r.sample_qty ? esc(r.sample_qty + ' ' + (r.sample_qty_unit || '')) : '--'}</b></div>
       ${noTest ? `<div class="notice">${I.info} QC does not test ${esc(r.stage)}. Choose receive only, or <b>Sign and release to production</b> to receive and give final production approval with this signature. The latter attempts the shop floor app update and group notification, cannot be recalled or resent, and does not replace the QC Manager's Released / Not released decision.</div>`
       : `<div class="field"><label>Tests to assign</label><div id="rcTests">${testTypesFromRequest(r).map(t => testRowHtml(analysts, t, '', r.methods)).join('')}</div>
@@ -359,8 +359,7 @@ function labReceive(id){
       const tests = noTest ? [] : readTestRows(wrap);
       if (!noTest && !tests.length) throw new Error('Assign at least one test.');
       if (tests.some(t => !t.analyst_id)) throw new Error('Choose an analyst for every test.');
-      const qc_number = $('#rcQcNumber', wrap).value.trim();
-      if (!qc_number) throw new Error('Enter the QC number.');
+      const qc_number = $('#rcQcNumber', wrap).value.trim();   // 102: optional at receipt
       const res = await labPost('/receive', { request_id: id, password, qc_number, assignments: tests, approve_production: noTest && alternate, seen: labSeen('/request?id=' + id) || labSeen('/inbox') });
       if (res.received_and_approved) labApprovalOutcome(res, r.request_no);
       else toast('Received', noTest ? `${r.request_no}: received, no tests.` : `${r.request_no}: ${tests.length} test(s) assigned.`, 'ok');
@@ -377,7 +376,7 @@ function labNextSteps(r){
   const btn = (label, href) => `<a class="btn btn-primary btn-sm" href="#${href}">${esc(label)}</a>`;
   if (['pending_qc_notify', 'sent_to_qc'].includes(st)) step('Next: the <b>QC Supervisor</b> receives the sample and assigns the tests.');
   if (QA_APPROVES.includes(r.stage) && ['qc_received', 'qc_released'].includes(st) && !r.qc_approved_at)
-    step('For Finished Product, the <b>QA Manager</b> approves for production when acknowledging a <b>Released</b> decision. That updates the shop floor app (Secondary packing) and notifies the supervisors on WhatsApp.');
+    step('For Finished Product, the <b>QA Manager</b> approves for production when approving the batch after the QC Manager\'s review (<b>released</b>). That updates the shop floor app (Secondary packing) and notifies the supervisors on WhatsApp.');
   else if (['qc_received', 'qc_released'].includes(st) && !r.qc_approved_at)
     step('A <b>QC Analyst, QC Supervisor or QC Manager</b> approves the batch for production (before or after the tests). This one-way decision attempts to update the shop floor app and notify the supervisors on WhatsApp.',
       canApproveProduction(r) ? `<button class="btn btn-primary btn-sm" onclick="labApprove(${r.id})">Approve for production</button>` : '');
@@ -393,11 +392,12 @@ function labNextSteps(r){
         step(`The <b>QC Supervisor</b> checks worksheet #${w} against the chromatograms / results, then signs it or returns it.`, hasLabRole('qc_supervisor') && !mine ? btn('Check worksheet #' + w, '/lab/worksheet/' + w) : '');
     });
     const allChecked = live.length && live.every(a => a.analysis_status === 'checked');
-    if (allChecked && r.open_oos) step('Every worksheet is checked. The <b>QC Manager</b> closes the open OOS entries, then decides.', hasLabRole('qc_manager') ? btn('Open the OOS log', '/lab/oos') : '');
-    else if (allChecked) step('Every worksheet is checked. The <b>QC Manager</b> decides: Released or Not released (button at the top).');
+    if (allChecked && !r.qc_number) step('Every worksheet is checked. The <b>QC Supervisor</b> assigns the QC number: the batch cannot go from QC to QA without one.', hasLabRole('qc_supervisor') ? `<button class="btn btn-primary btn-sm" onclick="labAssignQcNumber(${r.id})">Assign QC number</button>` : '');
+    if (allChecked && r.open_oos) step('Every worksheet is checked. The <b>QC Manager</b> closes the open OOS entries, then reviews.', hasLabRole('qc_manager') ? btn('Open the OOS log', '/lab/oos') : '');
+    else if (allChecked) step('Every worksheet is checked. The <b>QC Manager</b> reviews: released or not released (button at the top).');
   }
-  if (['qc_released', 'qc_not_released'].includes(st)) step('Next: the <b>QA Manager</b> acknowledges the QC decision (button at the top).');
-  if (st === 'qa_acknowledged') step('Closed: QC decided and QA acknowledged.');
+  if (['qc_released', 'qc_not_released'].includes(st)) step('Next: the <b>QA Manager</b> approves after the QC Manager\'s review (button at the top).');
+  if (st === 'qa_acknowledged') step('Closed: reviewed by the QC Manager and approved by the QA Manager.');
   return out.length ? `<div class="card" style="margin-bottom:16px"><div class="card-h"><h3>What happens next</h3></div><div class="card-b">${out.join('')}</div></div>` : '';
 }
 function viewLabRequest(id){
@@ -415,12 +415,12 @@ function viewLabRequest(id){
       .forEach(w => acts.push(`<a class="btn btn-primary" href="#/lab/worksheet/${w}">Check worksheet #${w}</a>`));
     if (!NO_TEST_STAGES.includes(r.stage)) acts.push(`<button class="btn btn-ghost" onclick="labChangeTests(${r.id})">${I.edit} Change tests</button>`);
   }
-  if (hasLabRole('qc_supervisor') && st === 'qc_received' && !r.qc_number)
-    acts.push(`<button class="btn btn-ghost" onclick="labAssignQcNumber(${r.id})">Assign QC number</button>`);
+  if (hasLabRole('qc_supervisor') && ['qc_received', 'qc_released', 'qc_not_released'].includes(st) && !r.qc_number && st === 'qc_received')
+    acts.push(`<button class="btn ${hasLabRole('qc_manager') ? 'btn-ghost' : 'btn-primary'}" onclick="labAssignQcNumber(${r.id})">Assign QC number</button>`);
   if (canApproveProduction(r) && ['qc_received', 'qc_released'].includes(st) && !r.qc_approved_at)
     acts.push(`<button class="btn btn-primary" onclick="labApprove(${r.id})">${I.check || ''} Approve for production</button>`);
-  if (hasLabRole('qc_manager') && st === 'qc_received') acts.push(`<button class="btn btn-primary" onclick="labDecide(${r.id})">Decide (QC Manager)</button>`);
-  if (hasLabRole('qa_manager') && ['qc_released', 'qc_not_released'].includes(st)) acts.push(`<button class="btn btn-primary" onclick="labQaAck(${r.id})">${qaApproves(r) ? 'Acknowledge and approve for production' : 'Acknowledge'} (QA Manager)</button>`);
+  if (hasLabRole('qc_manager') && st === 'qc_received') acts.push(`<button class="btn btn-primary" onclick="labDecide(${r.id})">Review (QC Manager)</button>`);
+  if (hasLabRole('qa_manager') && ['qc_released', 'qc_not_released'].includes(st)) acts.push(`<button class="btn btn-primary" onclick="labQaAck(${r.id})">${qaApproves(r) ? 'Approve, and approve for production' : 'Approve'} (QA Manager)</button>`);
   // Recall (058): only the person who signed, only until the next person signs (the server checks again)
   const me = S && S.me ? String(S.me.id) : '', ids = r.ids || {}, mine = k => ids[k] != null && String(ids[k]) === me;
   const label = `${r.request_no} - ${r.product_name} ${r.batch_no}`;
@@ -438,15 +438,15 @@ function viewLabRequest(id){
     html: `${pageHead(`${r.request_no} - QC lab view`, `${esc(r.product_name)} - batch <span class="mono">${esc(r.batch_no)}</span> - ${esc(r.stage)} - QC number: <b>${esc(r.qc_number || 'Not assigned')}</b>${labCanChangeQc(r) ? ` <a href="javascript:void 0" onclick="labChangeQcNumber(${r.id})" title="Change this QC number (a mistake). Allowed until the QC Manager approves the results." style="white-space:nowrap">${I.edit} Change</a>` : ''}`, batchNav(r.id, 'lab') + acts.join(''))}
       <div class="card" style="margin-bottom:16px"><div class="card-b"><div class="kv-grid">
         <div class="kv-item"><div class="k">Status</div><div class="v">${labStatusBadge(st)}</div></div>
-        ${one('Logged by IPQA', r.ipqa_signed_by, r.ipqa_signed_at, `<div class="tiny muted">Sample: ${r.sample_qty ? esc(r.sample_qty) + ' ' + esc(r.sample_qty_unit || '') : r.qc_received_qty != null ? esc(r.qc_received_qty) + ' ' + esc(r.qc_received_qty_unit || '') : '--'}</div>`)}
-        ${one('QA Supervisor approved', r.qa_supervisor_signed_by, r.qa_supervisor_signed_at || r.qa_signed_at)}
+        ${one('Checks done by (IPQA)', r.ipqa_signed_by, r.ipqa_signed_at, `<div class="tiny muted">Sample: ${r.sample_qty ? esc(r.sample_qty) + ' ' + esc(r.sample_qty_unit || '') : r.qc_received_qty != null ? esc(r.qc_received_qty) + ' ' + esc(r.qc_received_qty_unit || '') : '--'}</div>`)}
+        ${one('Reviewed by (QA Supervisor)', r.qa_supervisor_signed_by, r.qa_supervisor_signed_at || r.qa_signed_at)}
         ${one('Received by QC', r.qc_received_by, r.qc_received_at)}
         ${one('Approved for production', r.qc_approved_by, r.qc_approved_at, (r.qc_approval_comments ? `<div class="tiny muted">${esc(r.qc_approval_comments)}</div>` : '')
           + (r.floor_note ? `<div class="tiny" style="margin-top:2px;color:${['ok', 'already_passed'].includes(r.floor_status) ? 'var(--ok, #16794C)' : r.floor_status === 'no_floor_stage' ? 'inherit' : 'var(--danger)'}">${esc(r.floor_note)}</div>` : '')
           + (r.approval_notification ? `<div class="tiny">${esc(r.approval_notification.message)}</div>` : ''))}
-        ${one('QC Manager (release)', r.qc_decision ? dec + r.qc_manager : '', r.qc_manager_signed_at, r.qc_comments ? `<div class="tiny muted">${esc(r.qc_comments)}</div>` : '')}
-        ${one('QA Manager acknowledged', r.qa_manager, r.qa_manager_signed_at, r.qa_manager_comments ? `<div class="tiny muted">${esc(r.qa_manager_comments)}</div>` : '')}
-      </div>${r.open_oos ? `<div class="notice" style="margin-top:14px;color:var(--danger)">${I.alert} ${r.open_oos} open OOS entr${r.open_oos === 1 ? 'y' : 'ies'}: the QC Manager must close ${r.open_oos === 1 ? 'it' : 'them'} (OOS log) before deciding.</div>` : ''}
+        ${one('Reviewed by (QC Manager)', r.qc_decision ? dec + r.qc_manager : '', r.qc_manager_signed_at, r.qc_comments ? `<div class="tiny muted">${esc(r.qc_comments)}</div>` : '')}
+        ${one('Approved by (QA Manager)', r.qa_manager, r.qa_manager_signed_at, r.qa_manager_comments ? `<div class="tiny muted">${esc(r.qa_manager_comments)}</div>` : '')}
+      </div>${r.open_oos ? `<div class="notice" style="margin-top:14px;color:var(--danger)">${I.alert} ${r.open_oos} open OOS entr${r.open_oos === 1 ? 'y' : 'ies'}: the QC Manager must close ${r.open_oos === 1 ? 'it' : 'them'} (OOS log) before reviewing.</div>` : ''}
       </div></div>
       ${labNextSteps(r)}
       <div class="grid g2" style="margin-bottom:16px;align-items:start">
@@ -511,9 +511,9 @@ function labDecide(id){
   const r = (labCache['/request?id=' + id] || {}).request; if (!r) return;
   const fails = (r.results || []).filter(x => x.pass === false).length;
   signDialog({
-    title: 'QC decision', sub: `${r.request_no} - ${r.product_name} batch ${r.batch_no}`, ok: 'Sign decision',
-    meaning: 'You sign as "Approved by" (QC Manager). The decision is final.',
-    body: `<div class="small" style="margin-bottom:12px">${(r.results || []).length} result(s), ${fails ? `<b style="color:var(--danger)">${fails} out of specification</b>` : 'all within specification'}.</div>
+    title: 'QC Manager review', sub: `${r.request_no} - ${r.product_name} batch ${r.batch_no}`, ok: 'Sign as reviewed',
+    meaning: 'You sign as "Reviewed by" (QC Manager): released or not released. It sends the batch to the QA Manager.',
+    body: `${r.qc_number ? '' : `<div class="notice" style="margin-bottom:12px;color:var(--danger)">${I.alert} <span>This batch has no QC number yet. The QC Supervisor assigns it on the QC lab view; your review cannot be signed until then.</span></div>`}<div class="small" style="margin-bottom:12px">${(r.results || []).length} result(s), ${fails ? `<b style="color:var(--danger)">${fails} out of specification</b>` : 'all within specification'}.</div>
       <div class="radio-cards" style="margin-bottom:14px">
         <label class="radio-card"><input type="radio" name="dec" value="released" ${fails ? '' : 'checked'}> Released for further processing</label>
         <label class="radio-card"><input type="radio" name="dec" value="not_released" ${fails ? 'checked' : ''}> Not released</label></div>
@@ -522,7 +522,7 @@ function labDecide(id){
       const dec = ($('input[name=dec]:checked', wrap) || {}).value;
       if (!dec) throw new Error('Choose released or not released.');
       await labPost('/decide', { request_id: id, password, decision: dec, comments: $('#dcCom', wrap).value, seen: labSeen('/request?id=' + id) });
-      toast('Decision signed', `${r.request_no}: ${dec === 'released' ? 'released' : 'not released'}.`, 'ok'); labRefresh();
+      toast('Review signed', `${r.request_no}: ${dec === 'released' ? 'released' : 'not released'}.`, 'ok'); labRefresh();
     }
   });
 }
@@ -595,22 +595,22 @@ function labApprovalOutcome(res, requestNo, okTitle){
     toast('Approved, but group notification was not confirmed', (res.notification || {}).message || 'No delivery confirmation received. The approval remains final.', 'warn', 12000);
 }
 
-// 091: a Released Finished Product not yet approved: the acknowledgement is also its one-way production approval
+// 091: a Released Finished Product not yet approved: the QA Manager's approval is also its one-way production approval
 function qaApproves(r){ return QA_APPROVES.includes(r.stage) && r.status === 'qc_released' && !r.qc_approved_at; }
 function labQaAck(id){
   const r = (labCache['/request?id=' + id] || {}).request; if (!r) return;
   const approves = qaApproves(r);
   signDialog({
-    title: approves ? 'QA acknowledgement and production approval' : 'QA acknowledgement',
-    sub: `${r.request_no} - QC decision: ${r.qc_decision === 'released' ? 'Released' : 'Not released'} by ${r.qc_manager}`,
-    ok: approves ? 'Sign and approve for production' : 'Sign acknowledgement', reason: 'Comments (optional)',
-    meaning: approves ? 'You sign as QA Manager that you have reviewed the QC decision and approve this Finished Product batch for production. This cannot be recalled or sent again.'
-      : 'You sign as QA Manager that you have reviewed and documented the QC decision. It does not change it.',
+    title: approves ? 'QA Manager approval and production approval' : 'QA Manager approval',
+    sub: `${r.request_no} - reviewed by the QC Manager ${r.qc_manager}: ${r.qc_decision === 'released' ? 'released' : 'not released'}`,
+    ok: approves ? 'Sign and approve for production' : 'Sign as approved', reason: 'Comments (optional)',
+    meaning: approves ? 'You sign as "Approved by" (QA Manager) after the QC Manager\'s review, and approve this Finished Product batch for production. This cannot be recalled or sent again.'
+      : 'You sign as "Approved by" (QA Manager) after the QC Manager\'s review. It does not change the QC result.',
     body: approves ? `<div class="notice" style="margin-bottom:12px">${I.info} QSync attempts to mark the batch <b>Quality Passed</b> at Secondary packing in the shop floor app, and sends "QA approved for production" to the supervisors' WhatsApp group. The approval is final even if delivery fails; there is no resend.</div>` : '',
     submit: async ({ password, reason }) => {
       const res = await labPost('/qa-ack', { request_id: id, password, comments: reason, seen: labSeen('/request?id=' + id) || labSeen('/inbox') });
-      if (res && res.production_approved) labApprovalOutcome(res, r.request_no, 'Acknowledged and approved');
-      else toast('Acknowledged', r.request_no, 'ok');
+      if (res && res.production_approved) labApprovalOutcome(res, r.request_no, 'Approved, and approved for production');
+      else toast('Approved', r.request_no, 'ok');
       labRefresh();
     }
   });
@@ -665,7 +665,7 @@ function wsInit(d){
   const a = d.analysis;
   noteTplDp(d.templates);
   ws = { id: a.id, src: d, ctx: d, inputs: JSON.parse(JSON.stringify(a.inputs || {})), calc: a.calc || null, dirty: false, timer: null,
-         run: { equipment_id: a.equipment_id || '', reagents: a.reagents || '', started_on: a.started_on || '', ended_on: a.ended_on || '' },
+         run: { equipment_id: a.equipment_id || '', reagents: a.reagents || '', started_at: a.started_at || '' },   // 102: start = date and time; the end is the submit
          tab: ws && ws.id === a.id ? ws.tab : (d.templates[0] || {}).id };
   ws.savedApis = JSON.parse(JSON.stringify((a.inputs || {}).apis || {}));   // the standards as last saved (a change needs a reason)
   wsEnsure();
@@ -706,7 +706,7 @@ function wsEnsure(){
       if (!v.preps || Array.isArray(v.preps)) v.preps = {};
     }
     if (test === 'dissolution' || test === 'content_uniformity'){ if (!v.units || Array.isArray(v.units)) v.units = {}; }
-    if (test === 'identification'){ if (!v.rt || Array.isArray(v.rt)) v.rt = {}; if (!v.verdict || Array.isArray(v.verdict)) v.verdict = {}; }
+    if (test === 'identification'){ if (!v.rt || Array.isArray(v.rt)) v.rt = {}; if (!v.verdict || Array.isArray(v.verdict)) v.verdict = {}; if (!v.reason || Array.isArray(v.reason)) v.reason = {}; }
     if (test === 'microbiology'){ if (!v.micro || Array.isArray(v.micro)) v.micro = {}; }
     if (test === 'weight_variation'){ if (!v.weights || Array.isArray(v.weights)) v.weights = {}; }
     if (test === 'ph'){ if (!v.ph || Array.isArray(v.ph)) v.ph = {}; }
@@ -834,7 +834,7 @@ function wsStandardCard(t, extraSub){
   const stdList = stds.length ? stds : ws.ctx.standards;
   const inj = P.std_injections || {};
   const lim = P.limits || {};
-  const limTxt = ws.ctx.analysis.test_type === 'content_uniformity' ? `AV NMT ${P.l1 || 15}` : lim.max != null ? `limit ${lim.min}% to ${lim.max}%` : `NLT ${lim.min}%`;
+  const limTxt = ws.ctx.analysis.test_type === 'content_uniformity' ? `AV NMT ${P.l1 || 15}%` : lim.max != null ? `limit ${lim.min}% to ${lim.max}%` : `NLT ${lim.min}%`;
   const W = techWords(P);
   return `<div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>${esc(t.api)} - standard${techOf(P) === 'uv_std' ? ' (UV)' : ''}</h3>
       <div class="sub">Template v${esc(t.version)} ${esc(t.method_ref || '')} - label claim ${esc(P.label_claim_mg)} mg - ${esc(limTxt)}${extraSub ? ' - ' + esc(extraSub) : ''}</div></div></div>
@@ -950,24 +950,29 @@ function wsIrPanel(t){
         <div class="field"><label>Sample peak height</label><div class="lab-areas" data-group="values.${s.key}.ir.${tid}.heights">${x.heights.map((v, i) => inpNum(`values.${s.key}.ir.${tid}.heights.${i}`, 'placeholder="height"')).join('')}</div></div>
       </div><div class="hint">${I.info}<span>% = (sample height / standard height) x (standard conc. / sample conc.) x purity.</span></div></div></div>`; }).join('');
 }
-function wsIdentObsPanel(t){
-  const P = t.parameters || {}, tid = t.id, ro = wsEditable() ? '' : 'disabled';
-  return `<div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>${esc(t.api)} - identification</h3>
-      <div class="sub">Template v${esc(t.version)} - write what you observed; you decide whether the sample complies</div></div></div>
-    <div class="card-b">${P.procedure ? `<div class="small" style="margin-bottom:10px;white-space:pre-wrap">${esc(P.procedure)}</div>` : ''}
-      <div class="notice" style="margin-bottom:12px">${I.info} <span><b>Acceptance criteria:</b> ${esc(P.criteria || 'as described in the method')}</span></div>
-      ${ws.inputs.samples.map((s, si) => { const vd = ((ws.inputs.values[s.key] || {}).verdict || {})[tid] || '', ob = ((ws.inputs.values[s.key] || {}).obs || {})[tid] || '';
-        return `<div class="grid g2" style="align-items:start"><div class="field"><label>Sample ${esc(s.label)}: observation</label>
-          <textarea class="inp${wsMiss(ob)}" rows="2" data-k="values.${s.key}.obs.${tid}" ${ro}>${esc(ob)}</textarea></div>
-          <div class="field"><label>Sample ${esc(s.label)}: your conclusion</label><select class="inp${wsMiss(vd)}" data-k="values.${s.key}.verdict.${tid}" ${ro}>${[['', 'Choose...'], ['complies', 'Complies'], ['does_not_comply', 'Does not comply']]
-            .map(([k, l]) => `<option value="${k}" ${vd === k ? 'selected' : ''}>${l}</option>`).join('')}</select><div class="small" id="mean-${tid}-${si}" style="margin-top:6px">--</div></div></div>`; }).join('')}
+// 102 (27 Nov 2026, QC): identification is Complies / Does not comply per sample, with the reason when it does not comply. Worksheets
+// from before show what they recorded (retention times, observation) under the conclusion.
+function wsIdentPanel(t){
+  const P = t.parameters || {}, tid = t.id, ro = wsEditable() ? '' : 'disabled', obs = isObservation(P), x = ws.inputs.apis[tid] || {};
+  return `<div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>${esc(t.api)} - identification${obs ? '' : ' (HPLC)'}</h3>
+      <div class="sub">Choose Complies or Does not comply for each sample</div></div></div>
+    <div class="card-b">${obs && P.procedure ? `<div class="small" style="margin-bottom:10px;white-space:pre-wrap">${esc(P.procedure)}</div>` : ''}
+      <div class="notice" style="margin-bottom:12px">${I.info} <span><b>Acceptance criteria:</b> ${esc(obs ? (P.criteria || 'as described in the method') : RT_ID_SPEC)}</span></div>
+      ${ws.inputs.samples.map((s, si) => { const v = ws.inputs.values[s.key] || {}, vd = (v.verdict || {})[tid] || '', why = (v.reason || {})[tid] || '';
+        const old = [x.std_rt ? 'standard RT ' + x.std_rt + ' min' : '', (v.rt || {})[tid] ? 'sample RT ' + v.rt[tid] + ' min' : '', (v.obs || {})[tid] ? 'observation: ' + v.obs[tid] : ''].filter(Boolean).join('; ');
+        return `<div class="grid g2" style="align-items:start"><div class="field"><label>Sample ${esc(s.label)}: conclusion</label>
+            <select class="inp${wsMiss(vd)}" data-k="values.${s.key}.verdict.${tid}" data-ident="${tid}-${si}" ${ro}>${[['', 'Choose...'], ['complies', 'Complies'], ['does_not_comply', 'Does not comply']]
+              .map(([k, l]) => `<option value="${k}" ${vd === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+            <div class="small" id="mean-${tid}-${si}" style="margin-top:6px">--</div>${old ? `<div class="tiny muted" style="margin-top:4px">Recorded before 27 Nov 2026: ${esc(old)}</div>` : ''}</div>
+          <div class="field${vd === 'does_not_comply' ? '' : ' hide'}" id="why-${tid}-${si}"><label>Reason it does not comply</label>
+            <textarea class="inp${vd === 'does_not_comply' ? wsMiss(why) : ''}" rows="2" data-k="values.${s.key}.reason.${tid}" ${ro}>${esc(why)}</textarea></div></div>`; }).join('')}
     </div></div>`;
 }
 function wsWvContentPanel(t){
   const P = t.parameters || {}, tid = t.id, unit = P.dosage_form || 'sachet';
   return ws.inputs.samples.map((s, si) => { const n = (ws.inputs.values[s.key].sachets.gross || []).length;
     return `<div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>${esc(t.api)} - weight variation - sample ${esc(s.label)}</h3>
-        <div class="sub">Template v${esc(t.version)} - content of each ${esc(unit)} = net / mean net x the assay; AV NMT ${esc(P.l1 ?? 15)}, k ${esc(P.k1 ?? 2.4)}</div></div>
+        <div class="sub">Template v${esc(t.version)} - content of each ${esc(unit)} = net / mean net x the assay; AV NMT ${esc(P.l1 ?? 15)}%, k ${esc(P.k1 ?? 2.4)}</div></div>
         <div id="mean-${tid}-${si}" class="strong" style="text-align:right">--</div></div>
       <div class="card-b"><div class="small" style="margin-bottom:10px">Assay used: <span id="assay-${tid}-${si}">--</span></div>
         ${ws.try ? `<div class="field" style="max-width:260px"><label>Assay of ${esc(t.api)} (%) from the Excel sheet</label>${inpNum(`apis.${tid}.try_assay`, 'placeholder="e.g. 97.2"')}</div>` : ''}
@@ -978,7 +983,7 @@ function wsApiPanel(t){
   const P = t.parameters || {}, tid = t.id, test = ws.ctx.analysis.test_type;
   const samples = ws.inputs.samples, ro = wsEditable() ? '' : 'disabled';
   if (test === 'assay' && usesDensity(P)) return isTitration(P) ? wsTitrationPanel(t) : wsIrPanel(t);   // 071
-  if (test === 'identification' && isObservation(P)) return wsIdentObsPanel(t);
+  if (test === 'identification') return wsIdentPanel(t);   // 102
   if (test === 'weight_variation' && isWvContent(P)) return wsWvContentPanel(t);
   if (test === 'assay'){
     return wsStandardCard(t) + samples.map((s, si) => {
@@ -1006,7 +1011,7 @@ function wsApiPanel(t){
       const units = ws.inputs.values[s.key].units[tid];
       return `<div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>${esc(t.api)} - sample ${esc(s.label)}</h3>
           <div class="sub">${diss ? `One ${unitWord(P)} per vessel: ${esc(stepsText((P.sample || {}).steps, unitWord(P)))}` : `One ${unitWord(P)} each: ${esc(stepsText((P.sample || {}).steps, unitWord(P)))}`}
-            ${!diss ? ` - 10 ${unitWord(P)}s, AV NMT ` + esc(P.l1 || 15) : ''}</div></div>
+            ${!diss ? ` - 10 ${unitWord(P)}s, AV NMT ` + esc(P.l1 || 15) + '%' : ''}</div></div>
           <div id="mean-${tid}-${si}" class="strong" style="text-align:right">--</div></div>
         <div class="card-b">
           <div class="lab-units" data-group="values.${s.key}.units.${tid}">${units.map((x, ui) => `<div class="lab-unit"><div class="tiny muted">${UnitWord(P)} ${ui + 1}</div>
@@ -1017,19 +1022,6 @@ function wsApiPanel(t){
           <div class="hint" style="margin-top:8px">${I.info}<span>Tip: paste the column of ${unitWord(P)} ${techWords(P).values} from ${techWords(P).src} into the first box${(units[0] || []).length > 1 ? ` (${unitWord(P)} 1 ${readingLabel(P, 0, 2)}, ${unitWord(P)} 1 ${readingLabel(P, 1, 2)}, ${unitWord(P)} 2 ...)` : ''}.</span></div>
         </div></div>`;
     }).join('');
-  }
-  if (test === 'identification'){
-    return `<div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>${esc(t.api)} - identification (HPLC)</h3>
-        <div class="sub">Template v${esc(t.version)} - record the retention times; you decide whether the sample complies</div></div></div>
-      <div class="card-b"><div class="grid g3">
-        <div class="field"><label>Standard retention time (min)</label>${inpNum(`apis.${tid}.std_rt`)}</div>
-        ${samples.map((s, si) => { const vd = ((ws.inputs.values[s.key] || {}).verdict || {})[tid] || '';
-          return `<div class="field"><label>Sample ${esc(s.label)} retention time (min)</label>${inpNum(`values.${s.key}.rt.${tid}`)}
-          <label style="margin-top:10px">Sample ${esc(s.label)}: your conclusion</label>
-          <select class="inp${wsMiss(vd)}" data-k="values.${s.key}.verdict.${tid}" ${ro}>${[['', 'Choose...'], ['complies', 'Complies'], ['does_not_comply', 'Does not comply']]
-            .map(([k, l]) => `<option value="${k}" ${vd === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
-          <div class="small" id="mean-${tid}-${si}" style="margin-top:6px">--</div></div>`; }).join('')}
-      </div></div></div>`;
   }
   if (test === 'microbiology'){
     const L = P.limits || {};
@@ -1131,13 +1123,15 @@ function viewLabWorksheet(id){
       ${wsProductionApprovals(d)}
       <div class="grid g2" style="margin-bottom:16px;align-items:start">
         <div class="card"><div class="card-h"><div><h3>Run details</h3><div class="sub">Every field on this worksheet is required to submit</div></div></div><div class="card-b"><div class="grid g2">
-          ${a.test_type === 'microbiology' ? '' : `<div class="field"><label>Instrument</label><select class="inp${wsMiss(ws.run.equipment_id)}" data-r="equipment_id" ${edit ? '' : 'disabled'}><option value="">Choose...</option>
+          ${['microbiology', 'identification'].includes(a.test_type) ? '' : `<div class="field"><label>Instrument</label><select class="inp${wsMiss(ws.run.equipment_id)}" data-r="equipment_id" ${edit ? '' : 'disabled'}><option value="">Choose...</option>
             ${d.equipment.map(q => `<option value="${q.id}" ${String(ws.run.equipment_id) === String(q.id) ? 'selected' : ''}>${esc(q.eq_no)} ${esc(q.eq_type || '')}</option>`).join('')}</select></div>
           <div class="field"><label>Mobile phase / reagent lots</label><input class="inp${wsMiss(ws.run.reagents)}" data-r="reagents" value="${esc(ws.run.reagents)}" ${edit ? '' : 'disabled'} placeholder="separate them with commas">
             ${edit && (d.reagent_sources || []).length ? `<select class="inp" id="wsReuseReagents" aria-label="Reuse previous mobile phase or reagent lots"><option value="">Reuse a previous entry...</option>${d.reagent_sources.map(s => `<option value="${s.analysis_id}">#${s.analysis_id} - ${esc(s.started_on || '')} - ${esc(s.analyst)}: ${esc(s.reagents)}</option>`).join('')}</select><div class="tiny muted">Confirm the preparation and lots are still suitable before reuse.</div>` : ''}
             <div id="wsReagents" style="margin-top:6px">${reagentChips(ws.run.reagents)}</div></div>`}
-          <div class="field"><label>Analysis started</label><input class="inp${wsMiss(ws.run.started_on)}" type="date" data-r="started_on" value="${esc(ws.run.started_on || '')}" ${edit ? '' : 'disabled'}></div>
-          <div class="field"><label>Analysis ended</label><input class="inp${wsMiss(ws.run.ended_on)}" type="date" data-r="ended_on" value="${esc(ws.run.ended_on || '')}" ${edit ? '' : 'disabled'}></div>
+          <div class="field"><label>Analysis started (date and time) ${qInfo('When you started this analysis, as you write it in your notebook.\nThe batch\'s test start is the earliest start of its worksheets; the end is when you submit (the system time).')}</label>
+            <input class="inp${wsMiss(ws.run.started_at)}" type="datetime-local" data-r="started_at" value="${esc(ws.run.started_at || '')}" max="${esc(lagosNowLocal())}" ${edit ? '' : 'disabled'}>
+            </div>
+          <div class="field"><label>Ended</label><div class="small" style="padding-top:8px">${a.performed_at ? fmtDateTime(a.performed_at) + ' (submitted)' : 'When you submit'}</div></div>
         </div></div></div>
         <div class="card"><div class="card-h"><div><h3>Samples</h3><div class="sub">One per batch; a validation batch may have up to ${maxSamples} (e.g. LS, MS, HS)</div></div></div>
           <div class="card-b">${ws.inputs.samples.map((s, si) => `<div class="row" style="gap:8px;margin-bottom:8px;flex-wrap:nowrap">
@@ -1188,7 +1182,8 @@ function viewLabWorksheet(id){
 function wsBindInputs(){
   $$('[data-k]').forEach(el => {
     const ev = el.tagName === 'SELECT' ? 'change' : 'input';
-    el.addEventListener(ev, () => { wsSet(el.dataset.k, el.tagName === 'SELECT' || el.tagName === 'TEXTAREA' || /label$/.test(el.dataset.k) ? el.value : el.value.replace(/,/g, '').trim()); ws.dirty = true; wsUnmark(el); wsCalcSoon(); });
+    el.addEventListener(ev, () => { wsSet(el.dataset.k, el.tagName === 'SELECT' || el.tagName === 'TEXTAREA' || /label$/.test(el.dataset.k) ? el.value : el.value.replace(/,/g, '').trim()); ws.dirty = true; wsUnmark(el); wsCalcSoon();
+      if (el.dataset.ident){ const box = $('#why-' + el.dataset.ident); if (box) box.classList.toggle('hide', el.value !== 'does_not_comply'); } });
   });
   $$('.lab-areas, .lab-units').forEach(g => g.addEventListener('paste', e => {
     const text = (e.clipboardData || window.clipboardData).getData('text');
@@ -1365,7 +1360,7 @@ function wsPaintSusp(t, r, rs, si, m){
   }
   if (test === 'identification' && isObservation(P)){ if (m) m.innerHTML = rs ? verdictBadge(rs.pass) : '--'; return true; }
   if (test === 'weight_variation' && isWvContent(P)){
-    if (m) m.innerHTML = rs ? `mean <span class="tnum">${fmtN(rs.mean_reported, 2)}%</span> - SD ${fmtN(rs.sd, 3)} - M ${fmtN(rs.m, 2)} - AV <b class="tnum">${numDp(rs.av_reported, pdp(P))}</b> ${verdictBadge(rs.pass)}` : '--';
+    if (m) m.innerHTML = rs ? `mean <span class="tnum">${fmtN(rs.mean_reported, 2)}%</span> - SD ${fmtN(rs.sd, 3)} - M ${fmtN(rs.m, 2)} - AV <b class="tnum">${numDp(rs.av_reported, pdp(P))}%</b> ${verdictBadge(rs.pass)}` : '--';
     const as = $(`#assay-${tid}-${si}`);
     if (as) as.innerHTML = rs && rs.assay_from ? `<b class="tnum">${esc(rs.assay_from.value)}%</b>${rs.assay_from.analysis_id ? ` from <a href="#/lab/worksheet/${esc(rs.assay_from.analysis_id)}">assay worksheet #${esc(rs.assay_from.analysis_id)}</a> (${esc((WS_STATUS[rs.assay_from.status] || [rs.assay_from.status || ''])[0])})` : ' (typed)'}` : '--';
     ((((ws.inputs.values[ws.inputs.samples[si].key] || {}).sachets) || {}).gross || []).forEach((x, i) => { const el = $(`#e-${tid}-${si}-${i}`);
@@ -1376,7 +1371,7 @@ function wsPaintSusp(t, r, rs, si, m){
 }
 function wsBody(extra){
   return Object.assign({ analysis_id: ws.id, inputs: ws.inputs, equipment_id: ws.run.equipment_id, reagents: ws.run.reagents,
-                         started_on: ws.run.started_on, ended_on: ws.run.ended_on }, extra || {});
+                         started_at: ws.run.started_at }, extra || {});
 }
 async function wsSave(){
   const returned = ws.ctx.analysis.status === 'returned';
@@ -1397,16 +1392,17 @@ async function wsSave(){
 }
 function wsSubmit(){
   const returned = ws.ctx.analysis.status === 'returned';
-  const micro = ws.ctx.analysis.test_type === 'microbiology';   // 065: microbiology has no instrument and no reagent lots
-  const run = [...(micro ? [] : [['equipment_id', 'instrument'], ['reagents', 'mobile phase / reagent lots']]),
-               ['started_on', 'start date'], ['ended_on', 'end date']].filter(([k]) => !String(ws.run[k] || '').trim()).map(([, l]) => l);
+  // 065: microbiology has no instrument and no reagent lots; 102: nor has identification (Complies / Does not comply only)
+  const norun = ['microbiology', 'identification'].includes(ws.ctx.analysis.test_type);
+  const run = [...(norun ? [] : [['equipment_id', 'instrument'], ['reagents', 'mobile phase / reagent lots']]),
+               ['started_at', 'start date and time']].filter(([k]) => !String(ws.run[k] || '').trim()).map(([, l]) => l);
   const calcOk = (ws.calc || {}).ok;
   if (run.length || !calcOk){
     ws.showMissing = true; render();
     toast('Not complete yet', run.length ? `Fill in the ${run.join(', ')} under Run details${calcOk ? '' : ', and the points listed under Results'}.` : 'Fill in the points listed under Results (empty boxes are marked in red).', 'err', 7000);
     return;
   }
-  if (ws.run.ended_on < ws.run.started_on){ toast('Check the dates', 'The end date is before the start date.', 'err'); return; }
+  if (ws.run.started_at > lagosNowLocal()){ toast('Check the start', 'The analysis start time is in the future.', 'err'); return; }
   signDialog({
     title: 'Submit worksheet', sub: `Worksheet #${ws.id} - complete`,
     ok: 'Sign as performed by', meaning: 'You sign as "Performed by" (analyst). The worksheet is then locked until it is checked or returned.',
@@ -1947,7 +1943,7 @@ function tplLimitText(t){
   const P = t.parameters || {}, L = P.limits || {};
   if (t.test_type === 'assay') return `${L.min}% to ${L.max}% of label claim${P.a1pct ? ` (UV, A1% ${P.a1pct})` : ''}`;
   if (t.test_type === 'dissolution') return `NLT ${L.min}% dissolved${P.a1pct ? ` (UV, A1% ${P.a1pct})` : ''}`;
-  if (t.test_type === 'content_uniformity') return `AV NMT ${P.l1 ?? 15}${P.a1pct ? ` (UV, A1% ${P.a1pct})` : ''}`;
+  if (t.test_type === 'content_uniformity') return `AV NMT ${P.l1 ?? 15}%${P.a1pct ? ` (UV, A1% ${P.a1pct})` : ''}`;
   if (t.test_type === 'weight_variation') return `${L.units || '?'} units, each within ±${L.limit_pct}% of the average` + (L.target && L.target.weight ? `; average ${L.target.weight} ${P.unit || 'g'} ±${L.target.pct}%` : '');
   if (t.test_type === 'ph') return `pH ${L.min ?? '--'} to ${L.max ?? '--'}`;
   if (t.test_type === 'microbiology') return (L.counts || []).map(c => `${c.label} NMT ${c.max}`).join(', ') + ((L.absent || []).length ? '; ' + L.absent.length + ' organisms absent' : '');
@@ -1967,7 +1963,7 @@ function mdQcPh(productId, on){
 function mdSpecAdd(productId){
   const p = (S.products || []).find(x => Number(x.id) === Number(productId)); if (!p) return;
   const md = labCache['/masterdata'] || {};
-  const stages = ((md.type_stages || {})[p.type]) || (p.type === 'OLD' ? ['Mixing', 'Filling/Sacheting', 'Finished Product'] : ['Granulation', 'Compression', 'Sacheting/Blistering/Stripping', 'Finished Product']);
+  const stages = ((md.type_stages || {})[p.type]) || (p.type === 'OLD' ? ['Mixing', 'Finished Product'] : ['Granulation', 'Compression', 'Finished Product']);
   const params = (md.parameters || []).length ? md.parameters
     : Array.from(new Map((S.products || []).flatMap(x => (x.specs || []).map(y => [y.parameterName, { name: y.parameterName, unit: y.unit, text: !!y.specText }]))).values());
   signDialog({ title: `Add a check - ${p.name}`, sub: 'It goes on the IPQA sheet at that stage once the QC Manager has reviewed it and the QA Manager has approved it.', ok: 'Sign and send',
@@ -2120,7 +2116,7 @@ function chgResend(id){
 function productDialog(again){
   const P = again ? again.payload : { specs: [] };
   // the stages of a solid (granulation ... primary packaging) or a liquid (mixing ... filling)
-  const typeStages = (labCache['/masterdata'] || {}).type_stages || { OSD: ['Granulation', 'Compression', 'Sacheting/Blistering/Stripping', 'Finished Product'], OLD: ['Mixing', 'Filling/Sacheting', 'Finished Product'] };
+  const typeStages = (labCache['/masterdata'] || {}).type_stages || { OSD: ['Granulation', 'Compression', 'Finished Product'], OLD: ['Mixing', 'Finished Product'] };
   let stages = typeStages[P.type || 'OSD'];
   const stageOpts = sel => stages.map(st => `<option ${sel === st ? 'selected' : ''}>${esc(st)}</option>`).join('');
   const params = ((labCache['/masterdata'] || {}).parameters || []).length ? labCache['/masterdata'].parameters
@@ -2201,7 +2197,7 @@ function mdParamsHtml(P, test){
   else if (test === 'identification' && isObservation(P)) rows = [kv('Technique', 'Observation (the analyst writes what was seen and decides)'),
     ...(P.procedure ? [kv('Procedure', P.procedure)] : []), kv('Acceptance criteria', P.criteria || '--'), tail[0]];
   else if (test === 'weight_variation' && isWvContent(P)) rows = [kv('Kind', 'Content by weight: net / mean net x the assay, then AV'),
-    kv('Units weighed', P.units ?? '--'), kv('Acceptance', `AV NMT ${P.l1 ?? 15}, k ${P.k1 ?? 2.4}`),
+    kv('Units weighed', P.units ?? '--'), kv('Acceptance', `AV NMT ${P.l1 ?? 15}%, k ${P.k1 ?? 2.4}`),
     kv('Mean net weight shown against', P.net_limits ? `${P.net_limits.min} to ${P.net_limits.max} g (information)` : 'no limit'), kv('Reported to', `${P.dp ?? 1} decimal place(s)`), tail[0]];
   else if (test === 'assay') rows = [kv('Label claim', (P.label_claim_mg ?? '--') + ' mg'), kv('Theoretical avg weight', ((P.avg_weight || {}).theoretical_mg ?? '--') + ' mg'),
     ...std, kv('Sample', steps((P.sample || {}).steps, 'weight')), kv('Preparations', P.preparations ?? '--'), rd('preparation'),
@@ -2210,7 +2206,7 @@ function mdParamsHtml(P, test){
     kv('Sample', steps((P.sample || {}).steps, `1 ${unit}`)), kv('Medium / units', `${P.medium_ml ?? '--'} mL, ${P.units ?? '--'} ${unit}s`), rd(unit),
     kv('Limit', `NLT ${(P.limits || {}).min}%`), ...tail];
   else if (test === 'content_uniformity') rows = [kv('Label claim', (P.label_claim_mg ?? '--') + ' mg'), ...std,
-    kv('Sample', steps((P.sample || {}).steps, `1 ${unit}`)), rd(unit), kv('Acceptance', `10 ${unit}s, AV NMT ${P.l1 ?? 15}, k ${P.k1 ?? 2.4}`), ...tail];
+    kv('Sample', steps((P.sample || {}).steps, `1 ${unit}`)), rd(unit), kv('Acceptance', `10 ${unit}s, AV NMT ${P.l1 ?? 15}%, k ${P.k1 ?? 2.4}`), ...tail];
   else if (test === 'microbiology') rows = [kv('Unit', (P.limits || {}).unit || 'cfu/g'),
     ...(((P.limits || {}).counts) || []).map(c => kv(c.label, `NMT ${c.max} ${(P.limits || {}).unit || ''}`)),
     kv('Absent', (((P.limits || {}).absent) || []).map(a => a.label).join(', ') || '--'), tail[0], kv('Run details', 'dates only (no instrument, no reagent lots)')];
@@ -2721,20 +2717,23 @@ const FORM_TITLES = {
   'Finished Product': ['Finished Product Analytical Worksheet', 'QC/MOA/FP/005/F2-01', 'Product Analysis Assessment Report', 'QC/MOA/FP/005/F4-01'],
 };
 // caplet stages before packing use the finished-product forms
-FORM_TITLES['Compression'] = FORM_TITLES['Sacheting/Blistering/Stripping'] = FORM_TITLES['Finished Product'];
+FORM_TITLES['Compression'] = FORM_TITLES['Finished Product'];   // 102: Sacheting/Blistering/Stripping removed (QC does not test it)
 function formFor(stage, methodRef){
   const f = (FORM_TITLES[stage] || ['Analytical Worksheet', '', 'QC Analysis Report', '']).slice();
   if (methodRef) [1, 3].forEach(i => { if (f[i]) f[i] = f[i].replace(/^QC\/MOA\/FP\/005/, methodRef); });
   return f;
 }
+// 102: now in Lagos as "YYYY-MM-DDTHH:MI" (the datetime box's maximum)
+function lagosNowLocal(){ const w = watParts(Date.now()); return w ? `${w.y}-${String(w.m).padStart(2, '0')}-${String(w.d).padStart(2, '0')}T${w.h}:${w.mi}` : ''; }
 const nfix = (v, dp) => (v === null || v === undefined || v === '' || isNaN(Number(v)) ? '--' : Number(v).toFixed(dp));
-function signBox(label, name, at){ return `<div class="sign-box"><div class="sl">${esc(label)}</div><div class="sv">${esc(name || '--')}</div><div class="ss">${at ? fmtDateTime(at) : '--'}</div></div>`; }
+// 102: the signer's job (employee directory, or the sign-off role; "as reliever for" when relieving) and a note (the decision, the tests)
+function signBox(label, name, at, title, note){ return `<div class="sign-box"><div class="sl">${esc(label)}</div><div class="sv">${esc(name || '--')}</div>${title ? `<div class="st">${esc(title)}</div>` : ''}<div class="ss">${at ? fmtDateTime(at) : '--'}</div>${note ? `<div class="sn">${esc(note)}</div>` : ''}</div>`; }
 function resText(x, matchLimit){
   const limitDp = matchLimit ? limitDisplayDp(x.limit_text) : -1;
   const dp = limitDp >= 0 ? limitDp : resDp(x);
   if (x.value_reported === null || x.value_reported === undefined) return x.unit ? String(x.unit).charAt(0).toUpperCase() + String(x.unit).slice(1) : '--';
   if (x.unit === '%') return numDp(x.value_reported, dp) + '%';
-  if (x.unit === 'AV') return 'AV ' + numDp(x.value_reported, dp);
+  if (x.unit === 'AV') return 'AV ' + numDp(x.value_reported, dp) + '%';   // 102: QC reads AV in %
   if (x.unit === '% RT diff') return nfix(x.value_reported, limitDp >= 0 ? dp : 2) + '% RT difference';   // results stored before 23 Oct 2026
   if (x.unit === 'min RT') return 'RT ' + nfix(x.value_reported, limitDp >= 0 ? dp : 2) + ' min';
   if (x.unit === 'pH') return 'pH ' + nfix(x.value_reported, limitDp >= 0 ? dp : 2);                   // 058
@@ -2748,30 +2747,35 @@ const verdictText = p => (p === true ? 'COMPLIES' : p === false ? 'DOES NOT COMP
 const RT_ID_SPEC = 'HPLC retention time of sample peak matches that of the standard';
 const isRtIdent = x => !!x && (x.unit === 'min RT' || x.unit === '% RT diff');
 function resShown(x, matchLimit){ return isRtIdent(x) ? (x.pass === true ? 'Complies' : x.pass === false ? 'Does not comply' : '--') : resText(x, matchLimit); }
-function specShown(x){ return isRtIdent(x) ? RT_ID_SPEC : (x.limit_text || ''); }
+function specShown(x){ return isRtIdent(x) ? RT_ID_SPEC : x.unit === 'AV' ? avLimit(x.limit_text) : (x.limit_text || ''); }
 const testOfResult = n => (n === 'density' ? 'Weight per mL' : TEST_TYPES[n] || 'Microbiology');   // 071: the density comes with the assay
 
-// opt.only: assignment ids to show (one batch of a run, for the detailed batch report); opt.embedded: no letterhead
+// opt.only: assignment ids to show (one batch of a run, for the detailed batch report); opt.embedded: a part of the batch's Analysis Report
+// 102 (27 Nov 2026, QC review of the report): in the report a part is the test's name, its run details and its tables only (no worksheet,
+// engine, template or "standard reused" texts); one sample per batch -> no sample column; identification = the conclusion (and reason)
 function printWorksheetHtml(d, opt){
   opt = opt || {};
-  const a = d.analysis, c = a.calc || {}, inp = a.inputs || {}, test = a.test_type;
+  const a = d.analysis, c = a.calc || {}, inp = a.inputs || {}, test = a.test_type, emb = !!opt.embedded;
   const batchSamples = d.samples.filter(b => !opt.only || opt.only.map(String).includes(String(b.assignment_id)));
   const stages = [...new Set(batchSamples.map(b => b.stage || a.stage))], stageTitle = stages.join(', ') || a.stage;
   const f = formFor(stages.length === 1 ? stages[0] : 'Mixed stages', (d.templates[0] || {}).method_ref);
   const eq = d.equipment.find(q => String(q.id) === String(a.equipment_id));
   const samples = inp.samples || [];
   const show = sm => !opt.only || opt.only.map(String).includes(String(sm.assignment_id));
+  const S = !emb || samples.filter(show).length > 1;   // the sample column (several samples of this batch, or the worksheet print)
+  const sTh = (h) => (S ? `<th>${h || 'Sample'}</th>` : ''), sTd = (sm, extra) => (S ? `<td${extra || ''}>${esc(sm.label)}</td>` : '');
   const hplc = ['assay', 'dissolution', 'content_uniformity'].includes(test);
   const parts = d.templates.map(t => {
     const P = t.parameters || {}, r = (c.apis || {})[t.id] || {}, x = (inp.apis || {})[t.id] || {};
     const ws = d.standards.find(w => String(w.id) === String(x.ws_id));
-    let html = `<h4>${esc(t.api)} - template v${esc(t.version)}${t.form_ref ? ' (replaces ' + esc(t.form_ref) + ')' : ''}</h4>`;
-    const susp = printSuspPart(t, P, r, x, ws, samples, show, inp, test);   // 071: titration, IR, observation, weight variation by content
+    let html = emb ? (String(t.api).toLowerCase() === String(TEST_TYPES[test] || test).toLowerCase() ? '' : `<h4>${esc(t.api)}</h4>`) : `<h4>${esc(t.api)} - template v${esc(t.version)}${t.form_ref ? ' (replaces ' + esc(t.form_ref) + ')' : ''}</h4>`;
+    if (test === 'identification') return html + printIdentPart(t, P, r, x, samples, show, inp, S, sTh, sTd);
+    const susp = printSuspPart(t, P, r, x, ws, samples, show, inp, test, S, sTh, sTd);   // 071: titration, IR, weight variation by content
     if (susp !== null) return html + susp;
-    if (hplc && techOf(P) === 'uv_a1') html += `<table><tr><td>UV with a fixed specific absorbance: A(1%, 1 cm) = <b>${esc(P.a1pct)}</b>. No standard measured.</td></tr></table>`;
+    if (hplc && techOf(P) === 'uv_a1') html += `<table class="kv"><tr><th>Technique</th><td>UV, A(1%, 1 cm) = <b>${esc(P.a1pct)}</b></td></tr></table>`;
     else if (hplc){
       const s = r.sst || {};
-      if (x.std_from) html += `<table><tr><td>Standard reused from worksheet #${esc(x.std_from.analysis_id)} (the same solution, weight, dilution and injections).</td></tr></table>`;
+      if (x.std_from && !emb) html += `<table><tr><td>Standard reused from worksheet #${esc(x.std_from.analysis_id)} (the same solution, weight, dilution and injections).</td></tr></table>`;
       html += `<table><tr><th>Working standard</th><th>Potency</th><th>Weight</th><th>Dilution</th><th>${esc(techWords(P).std)}</th><th>Mean</th><th>SD</th><th>%RSD</th><th>SST</th></tr>
         <tr><td>${esc(ws ? ws.ws_no : r.ws_no || '--')}</td><td>${esc(ws ? ws.potency_pct + '%' : '--')}</td><td>${esc(x.std_weight || '--')} mg</td>
           <td>${esc(stepsText((P.std || {}).steps, 'mg'))}</td><td class="mono area-values">${esc((x.std_areas || []).filter(v => v !== '').join(', '))}</td>
@@ -2781,9 +2785,9 @@ function printWorksheetHtml(d, opt){
         ${(x.ws_changes || []).map(ch => `<tr><td colspan="9">Working standard changed from ${esc(ch.from_no || '?')} to ${esc(ch.to_no || 'none')}${ch.at ? ' (' + fmtDateTime(ch.at) + ')' : ''}: ${esc(ch.reason)}</td></tr>`).join('')}</table>`;
     }
     if (test === 'assay'){
-      html += `<table><tr><th>Sample</th><th>Average weight</th><th>Prep</th><th>Sample weight</th><th>${esc(techWords(P).spl)}</th><th>% of label claim</th><th>Result (mean)</th><th>Limit</th><th>Verdict</th></tr>
+      html += `<table><tr>${sTh()}<th>Average weight</th><th>Prep</th><th>Sample weight</th><th>${esc(techWords(P).spl)}</th><th>% of label claim</th><th>Result (mean)</th><th>Limit</th><th>Verdict</th></tr>
         ${samples.map((sm, si) => { if (!show(sm)) return ''; const v = (inp.values || {})[sm.key] || {}, preps = (v.preps || {})[t.id] || [], rs = (r.samples || [])[si] || {};
-          return preps.map((p, pi) => `<tr>${pi === 0 ? `<td rowspan="${preps.length}">${esc(sm.label)}</td><td rowspan="${preps.length}">${esc(v.avg_weight || '--')} mg</td>` : ''}
+          return preps.map((p, pi) => `<tr>${pi === 0 ? `${sTd(sm, ` rowspan="${preps.length}"`)}<td rowspan="${preps.length}">${esc(v.avg_weight || '--')} mg</td>` : ''}
             <td>${String.fromCharCode(97 + pi)}</td><td>${esc(p.weight || '--')} mg</td><td class="mono area-values">${esc((p.areas || []).join(', '))}</td>
             <td>${nfix(((rs.preparations || [])[pi] || {}).pct_reported, pdp(P))}%</td>
             ${pi === 0 ? `<td rowspan="${preps.length}"><b>${nfix(rs.reported, pdp(P))}%</b><div class="tiny">${nfix(rs.mg_reported, 2)} mg</div></td><td rowspan="${preps.length}">${esc(r.limit_text || '')}</td>
@@ -2792,91 +2796,113 @@ function printWorksheetHtml(d, opt){
       samples.forEach((sm, si) => {
         if (!show(sm)) return;
         const units = (((inp.values || {})[sm.key] || {}).units || {})[t.id] || [], rs = (r.samples || [])[si] || {};
-        html += `<table><tr><th>Sample ${esc(sm.label)}</th>${units.map((u, i) => `<th>${i + 1}</th>`).join('')}</tr>
+        html += `<table><tr><th>${S ? 'Sample ' + esc(sm.label) : UnitWord(P)}</th>${units.map((u, i) => `<th>${i + 1}</th>`).join('')}</tr>
           <tr><td>${techWords(P).Value}${units.some(u => Array.isArray(u) && u.length > 1) ? 's (mean used)' : ''}</td>${units.map(u => `<td class="mono">${esc(Array.isArray(u) ? u.join(' / ') : u)}</td>`).join('')}</tr>
           <tr><td>${test === 'dissolution' ? '% dissolved' : '% of label claim'}</td>${units.map((u, i) => `<td>${nfix((rs.units_reported || [])[i], pdp(P))}</td>`).join('')}</tr>
           ${test === 'dissolution' && rs.units_reported ? `<tr><td>Each ${unitWord(P)} (${esc(rs.limit_text || '')})</td>${units.map((u, i) => `<td><b>${(rs.units_below || []).includes(i + 1) ? 'BELOW' : 'COMPLIES'}</b></td>`).join('')}</tr>` : ''}</table>
           <table><tr>${test === 'dissolution'
             ? `<th>Mean</th><th>Min</th><th>Max</th><th>Limit</th><th>Verdict</th></tr><tr><td><b>${nfix(rs.reported, pdp(P))}%</b></td><td>${nfix(rs.min_unit, pdp(P))}%</td><td>${nfix(rs.max_unit, pdp(P))}%</td>
                <td>${esc(rs.limit_text || '')}${(rs.units_below || []).length ? ` - ${unitWord(P)} ` + rs.units_below.join(', ') + ' below' : ''}</td><td><b>${verdictText(rs.pass)}</b></td>`
-            : `<th>Mean (X)</th><th>SD</th><th>M</th><th>k</th><th>AV</th><th>Limit</th><th>Verdict</th></tr><tr><td>${nfix(rs.mean_reported, pdp(P))}%</td>
-               <td>${nfix(rs.sd, 3)}</td><td>${nfix(rs.m, pdp(P))}</td><td>${esc(rs.k || '--')}</td><td><b>${nfix(rs.av_reported, pdp(P))}</b></td><td>${esc(rs.limit_text || '')}</td><td><b>${verdictText(rs.pass)}</b></td>`}</tr></table>`;
+            : `<th>Mean (X&#772;)</th><th>SD</th><th>M</th><th>k</th><th>AV</th><th>Limit</th><th>Verdict</th></tr><tr><td>${nfix(rs.mean_reported, pdp(P))}%</td>
+               <td>${nfix(rs.sd, 3)}</td><td>${nfix(rs.m, pdp(P))}</td><td>${esc(rs.k || '--')}</td><td><b>${nfix(rs.av_reported, pdp(P))}%</b></td><td>${esc(avLimit(rs.limit_text))}</td><td><b>${verdictText(rs.pass)}</b></td>`}</tr></table>`;
       });
-    } else if (test === 'identification'){
-      html += `<table><tr><th>Sample</th><th>Standard RT (min)</th><th>Sample RT (min)</th><th>Conclusion</th></tr>
-        ${samples.map((sm, si) => { if (!show(sm)) return ''; const rs = (r.samples || [])[si] || {};
-          return `<tr><td>${esc(sm.label)}</td><td>${esc(x.std_rt || '--')}</td><td>${esc((((inp.values || {})[sm.key] || {}).rt || {})[t.id] || '--')}</td>
-            <td><b>${verdictText(rs.pass)}</b> (analyst)</td></tr>`; }).join('')}</table>`;
+      if (test === 'content_uniformity') html += AV_LEGEND;
     } else if (test === 'microbiology'){
-      html += `<table><tr><th>Sample</th><th>Parameter</th><th>Result</th><th>Limit</th><th>Verdict</th></tr>
-        ${samples.map((sm, si) => !show(sm) ? '' : ((r.samples || [])[si] || { rows: [] }).rows.map((row, ri) => `<tr>${ri === 0 ? `<td rowspan="${((r.samples || [])[si] || { rows: [] }).rows.length}">${esc(sm.label)}</td>` : ''}
+      html += `<table><tr>${sTh()}<th>Parameter</th><th>Result</th><th>Limit</th><th>Verdict</th></tr>
+        ${samples.map((sm, si) => !show(sm) ? '' : ((r.samples || [])[si] || { rows: [] }).rows.map((row, ri) => `<tr>${ri === 0 ? sTd(sm, ` rowspan="${((r.samples || [])[si] || { rows: [] }).rows.length}"`) : ''}
           <td>${esc(row.label)}</td><td>${row.value === null ? 'awaiting' : esc(typeof row.value === 'number' ? row.value + ' ' + (r.unit || 'cfu/g') : row.value)}</td><td>${esc(row.limit_text)}</td><td><b>${verdictText(row.pass)}</b></td></tr>`).join('')).join('')}</table>`;
     } else if (test === 'weight_variation'){   // 058
       samples.forEach((sm, si) => {
         if (!show(sm)) return;
         const w = (((inp.values || {})[sm.key] || {}).weights || {})[t.id] || [], rs = (r.samples || [])[si] || {};
-        html += `<table><tr><th>Sample ${esc(sm.label)}</th>${w.map((u, i) => `<th>${i + 1}</th>`).join('')}</tr>
+        html += `<table><tr><th>${S ? 'Sample ' + esc(sm.label) : 'Unit'}</th>${w.map((u, i) => `<th>${i + 1}</th>`).join('')}</tr>
           <tr><td>Weight (${esc(rs.unit || P.unit || 'g')})</td>${w.map(u => `<td class="mono">${esc(u)}</td>`).join('')}</tr>
           <tr><td>Difference from the average</td>${w.map((u, i) => `<td>${rs.deviations_reported ? nfix(rs.deviations_reported[i], 2) + '%' : '--'}</td>`).join('')}</tr></table>
           <table><tr><th>Average</th><th>Largest difference</th><th>Limit</th><th>Verdict</th></tr>
           <tr><td><b>${esc(rs.mean_reported != null ? rs.mean_reported + ' ' + (rs.unit || '') : '--')}</b></td><td>${rs.max_dev != null ? nfix(rs.max_dev, 2) + '%' : '--'}</td><td>${esc(rs.limit_text || '')}</td><td><b>${verdictText(rs.pass)}</b></td></tr></table>`;
       });
     } else if (test === 'ph'){   // 058
-      html += `<table><tr><th>Sample</th><th>Reading(s)</th><th>pH</th><th>Limit</th><th>Verdict</th></tr>
+      html += `<table><tr>${sTh()}<th>Reading(s)</th><th>pH</th><th>Limit</th><th>Verdict</th></tr>
         ${samples.map((sm, si) => { if (!show(sm)) return ''; const rs = (r.samples || [])[si] || {};
-          return `<tr><td>${esc(sm.label)}</td><td class="mono">${esc(((((inp.values || {})[sm.key] || {}).ph || {})[t.id] || []).join(', '))}</td><td><b>${rs.reported != null ? nfix(rs.reported, 2) : '--'}</b></td>
+          return `<tr>${sTd(sm)}<td class="mono">${esc(((((inp.values || {})[sm.key] || {}).ph || {})[t.id] || []).join(', '))}</td><td><b>${rs.reported != null ? nfix(rs.reported, 2) : '--'}</b></td>
             <td>${esc(rs.limit_text || '')}</td><td><b>${verdictText(rs.pass)}</b></td></tr>`; }).join('')}</table>`;
     }
     return html;
   }).join('');
-  return `<div class="${opt.embedded ? 'sheet-part' : 'sheet'}">
-    ${opt.embedded ? `<h3 class="part-title">${esc(TEST_TYPES[test] || test)} - worksheet #${a.id} <span class="tiny">(${esc(f[1])}, engine ${esc(c.engine_version || a.engine_version || '--')})</span></h3>`
-      : `<div class="letterhead">Orange Kalbe Limited - Quality Control Department</div>
+  const norun = ['microbiology', 'identification'].includes(test);
+  const runRow = `<table class="kv">${norun && !eq && !reagentList(a.reagents).length ? '' : `<tr><th>Instrument</th><td>${esc(eq ? eq.eq_no + ' ' + (eq.eq_type || '') : '--')}</td><th>Reagent / mobile phase lots</th><td>${reagentList(a.reagents).length ? reagentList(a.reagents).map(x => esc(x)).join('<br>') : '--'}</td></tr>`}
+      <tr><th>Started</th><td>${startedText(a)}</td><th>Ended (submitted)</th><td>${a.performed_at ? fmtDateTime(a.performed_at) : '--'}</td></tr></table>`;
+  if (emb) return `<div class="sheet-part"><h3 class="part-title">${esc(TEST_TYPES[test] || test)}</h3>${runRow}${printSharedPart(d, c, inp, samples, show, test, S, sTh, sTd)}${parts}</div>`;
+  return `<div class="sheet">
+    <div class="letterhead">Orange Kalbe Limited - Quality Control Department</div>
     <div class="sheet-head"><div><h2>${esc(f[0])}</h2><div class="small">${esc(TEST_TYPES[test] || test)}</div></div>
-      <div class="doc">${esc(f[1])}<br>Worksheet #${a.id}<br>Engine ${esc(c.engine_version || a.engine_version || '--')}</div></div>`}
+      <div class="doc">${esc(f[1])}<br>Worksheet #${a.id}<br>Engine ${esc(c.engine_version || a.engine_version || '--')}</div></div>
     ${a.status !== 'checked' ? `<p><b>Status: ${esc((WS_STATUS[a.status] || [a.status])[0])}</b>${a.status === 'in_progress' ? ' - draft, not submitted' : ''}</p>` : ''}
     <h4>Analysis details</h4>
     <table class="kv"><tr><th>Product</th><td>${esc(a.product_name)}</td><th>Stage</th><td>${esc(stageTitle)}</td></tr>
       <tr><th>Batch(es)</th><td>${esc(batchSamples.map(b => b.batch_no).join(', '))}</td><th>Requests</th><td>${esc(batchSamples.map(b => b.request_no).join(', '))}</td></tr>
-      ${test === 'microbiology' ? '' : `<tr><th>Instrument</th><td>${esc(eq ? eq.eq_no + ' ' + (eq.eq_type || '') : '--')}</td><th>Reagent / mobile phase lots</th><td>${reagentList(a.reagents).length ? reagentList(a.reagents).map(x => esc(x)).join('<br>') : '--'}</td></tr>`}
-      <tr><th>Started</th><td>${fmtDate(a.started_on)}</td><th>Ended</th><td>${fmtDate(a.ended_on)}</td></tr>
       <tr><th>Method</th><td>${esc([...new Set(d.templates.map(t => t.method_ref).filter(Boolean))].join(', ') || '--')}</td><th>Specification</th><td>${esc([...new Set(d.templates.map(t => t.spec_ref).filter(Boolean))].join(', ') || '--')}</td></tr></table>
+    ${runRow}
     <table><tr><th>Batch</th><th>Stage</th><th>QC number</th></tr>${batchSamples.map(b => `<tr><td>${esc(b.batch_no)}</td><td>${esc(b.stage || a.stage)}</td><td>${esc(b.qc_number || 'Not assigned')}</td></tr>`).join('')}</table>
-    ${printSharedPart(d, c, inp, samples, show, test)}
+    ${printSharedPart(d, c, inp, samples, show, test, S, sTh, sTd)}
     ${parts}
-    ${opt.embedded ? '' : `<div class="sign-grid">${signBox('Performed by (analyst)', a.performed_by, a.performed_at)}${signBox('Checked by (QC Supervisor)', a.checked_by, a.checked_at)}</div>`}
-    ${opt.embedded ? '' : `<p class="tiny" style="margin-top:14px">Generated by QSync from the stored record. Every value above was entered once; the results are those calculated and stored by the server (engine ${esc(c.engine_version || a.engine_version || '--')}). Signatures are electronic password sign-offs.</p>`}
+    <div class="sign-grid">${signBox('Performed by (analyst)', a.performed_by, a.performed_at)}${signBox('Checked by (QC Supervisor)', a.checked_by, a.checked_at)}</div>
   </div>`;
 }
+// the AV legend under content uniformity and weight variation by content (102: QC asked for the short forms)
+const AV_LEGEND = `<p class="legend">X&#772; = mean of the units; SD = standard deviation; M = reference value; k = acceptability constant;
+  AV = acceptance value = |M - X&#772;| + k x SD; L1 = the largest AV allowed (the limit).</p>`;
+// "AV NMT 15.0%" (results stored before engine 1.9.0 read "AV NMT 15")
+function avLimit(t){ const s = String(t || ''); return /^AV NMT [\d.]+$/.test(s) ? s + '%' : s; }
+// the analyst's start: date and time from 27 Nov 2026 (102), the date only before
+function startedText(a){
+  const m = String(a.started_at || '').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  if (m) return `${m[3]} ${MONTHS[Number(m[2]) - 1]} ${m[1]}, ${m[4]}:${m[5]}`;
+  return a.started_on ? fmtDate(a.started_on) : '--';
+}
+// identification: the analyst's conclusion per sample (and the reason when it does not comply); retention times / observations
+// recorded before 27 Nov 2026 are shown where they exist
+function printIdentPart(t, P, r, x, samples, show, inp, S, sTh, sTd){
+  const val = (sm, k) => ((((inp.values || {})[sm.key] || {})[k]) || {})[t.id];
+  const shown = samples.filter(show), rt = x.std_rt != null && x.std_rt !== '' || shown.some(sm => val(sm, 'rt') != null && val(sm, 'rt') !== '');
+  const obs = shown.some(sm => String(val(sm, 'obs') || '').trim());
+  const crit = isObservation(P) ? (P.criteria || 'As described in the method') : RT_ID_SPEC;
+  return `<table><tr>${sTh()}${rt ? '<th>Standard RT (min)</th><th>Sample RT (min)</th>' : ''}${obs ? '<th>Observation</th>' : ''}<th>Acceptance criteria</th><th>Conclusion</th></tr>
+    ${samples.map((sm, si) => { if (!show(sm)) return ''; const rs = (r.samples || [])[si] || {}, why = val(sm, 'reason');
+      return `<tr>${sTd(sm)}${rt ? `<td>${esc(x.std_rt || '--')}</td><td>${esc(val(sm, 'rt') || '--')}</td>` : ''}${obs ? `<td>${esc(val(sm, 'obs') || '--')}</td>` : ''}
+        <td>${esc(crit)}</td><td><b>${rs.pass === true ? 'Complies' : rs.pass === false ? 'Does not comply' : '--'}</b>${why ? `<div class="tiny">${esc(why)}</div>` : ''}</td></tr>`; }).join('')}</table>`;
+}
 // 071: the density (assay) and the weighing (weight variation by content), once per sample, before the APIs
-function printSharedPart(d, c, inp, samples, show, test){
+function printSharedPart(d, c, inp, samples, show, test, S, sTh, sTd){
+  S = S !== false; sTh = sTh || (() => '<th>Sample</th>'); sTd = sTd || (sm => `<td>${esc(sm.label)}</td>`);
   if (test === 'assay' && d.templates.some(t => usesDensity(t.parameters))){
-    return `<h4>Density (weight per mL)</h4><table><tr><th>Sample</th><th>Empty flask (A)</th><th>Flask + sample (B)</th><th>B - A</th><th>Flask volume</th><th>Weight per mL</th><th>Limit</th><th>Verdict</th></tr>
+    return `<h4>Density (weight per mL)</h4><table><tr>${sTh()}<th>Empty flask (A)</th><th>Flask + sample (B)</th><th>B - A</th><th>Flask volume</th><th>Weight per mL</th><th>Limit</th><th>Verdict</th></tr>
       ${samples.map((sm, si) => { if (!show(sm)) return ''; const v = ((inp.values || {})[sm.key] || {}).density || {}, r = (c.density || {})[si] || {};
-        return `<tr><td>${esc(sm.label)}</td><td>${esc(v.empty || '--')} g</td><td>${esc(v.full || '--')} g</td><td>${fmtN(r.sample_g, 4)} g</td><td>${esc(v.volume || '--')} mL</td>
+        return `<tr>${sTd(sm)}<td>${esc(v.empty || '--')} g</td><td>${esc(v.full || '--')} g</td><td>${fmtN(r.sample_g, 4)} g</td><td>${esc(v.volume || '--')} mL</td>
           <td><b>${fmtN(r.reported, 4)} g/mL</b></td><td>${esc(r.limit_text || '')}</td><td><b>${verdictText(r.pass)}</b></td></tr>`; }).join('')}</table>`;
   }
   if (test === 'weight_variation' && d.templates.some(t => isWvContent(t.parameters))){
     return samples.map((sm, si) => { if (!show(sm)) return ''; const w = ((inp.values || {})[sm.key] || {}).sachets || {}, s = (c.sachets || {})[si] || {};
       const g = w.gross || [];
-      return `<h4>Weighing - sample ${esc(sm.label)}</h4><table><tr><th>Unit</th>${g.map((x, i) => `<th>${i + 1}</th>`).join('')}<th>Mean</th></tr>
+      return `<h4>Weighing${S ? ' - sample ' + esc(sm.label) : ''}</h4><table><tr><th>Unit</th>${g.map((x, i) => `<th>${i + 1}</th>`).join('')}<th>Mean</th></tr>
         <tr><td>Gross (g)</td>${g.map(x => `<td class="mono">${esc(x)}</td>`).join('')}<td>NA</td></tr>
         <tr><td>Empty (g)</td>${(w.empty || []).map(x => `<td class="mono">${esc(x)}</td>`).join('')}<td>NA</td></tr>
-        <tr><td>Net (g)</td>${g.map((x, i) => `<td>${fmtN((s.nets || [])[i], 4)}</td>`).join('')}<td><b>${fmtN(s.mean_net_reported, 4)}</b></td></tr></table>
-        ${s.net_min != null ? `<p class="small">Mean net weight ${fmtN(s.mean_net_reported, 4)} g: ${s.net_in_limits ? 'within' : 'OUTSIDE'} ${esc(s.net_min)} to ${esc(s.net_max)} g (IPQA's limit, for information).</p>` : ''}`; }).join('');
+        <tr><td>Net (g)</td>${g.map((x, i) => `<td>${fmtN((s.nets || [])[i], 4)}</td>`).join('')}<td><b>${fmtN(s.mean_net_reported, 4)}</b></td></tr>
+        ${s.net_min != null ? `<tr><td>IPQA net weight limit</td><td colspan="${g.length + 1}">${esc(s.net_min)} to ${esc(s.net_max)} g: mean ${s.net_in_limits ? 'within' : 'OUTSIDE'}</td></tr>` : ''}</table>`; }).join('');
   }
   return '';
 }
 // one API of a 071 method, or null for the others
-function printSuspPart(t, P, r, x, wsd, samples, show, inp, test){
+function printSuspPart(t, P, r, x, wsd, samples, show, inp, test, S, sTh, sTd){
+  S = S !== false; sTh = sTh || (() => '<th>Sample</th>'); sTd = sTd || ((sm, extra) => `<td${extra || ''}>${esc(sm.label)}</td>`);
   if (test === 'assay' && isTitration(P)){
     const back = techOf(P) === 'titration_back';
-    let h = `<table><tr><td>${back ? 'Titration with a blank' : 'Direct titration'}${P.titrant ? ' (' + esc(P.titrant) + ')' : ''}: ${esc(claimText(P))}; ${esc(P.make_up_ml)} mL sample solution, ${esc(P.aliquot_ml)} mL per titration;
-      ${esc(P.eq_mg)} mg per mL of titrant. Factor <b>${esc(x.factor || '--')}</b>${back ? `; blank ${esc((x.blank || [])[0] ?? '--')} to ${esc((x.blank || [])[1] ?? '--')} mL` : ''}.</td></tr></table>`;
-    h += `<table><tr><th>Sample</th><th>Sample weight</th><th>mg in aliquot</th><th>Titration</th><th>Initial</th><th>Final</th><th>Titre</th><th>%</th><th>Result (mean)</th><th>Limit</th><th>Verdict</th></tr>
+    let h = `<table class="kv"><tr><th>Technique</th><td>${back ? 'Titration with a blank' : 'Direct titration'}${P.titrant ? ' (' + esc(P.titrant) + ')' : ''}</td><th>Claim</th><td>${esc(claimText(P))}</td></tr>
+      <tr><th>Sample solution</th><td>${esc(P.make_up_ml)} mL, ${esc(P.aliquot_ml)} mL per titration</td><th>Titrant</th><td>${esc(P.eq_mg)} mg per mL; factor <b>${esc(x.factor || '--')}</b>${back ? `; blank ${esc((x.blank || [])[0] ?? '--')} to ${esc((x.blank || [])[1] ?? '--')} mL` : ''}</td></tr></table>`;
+    h += `<table><tr>${sTh()}<th>Sample weight</th><th>mg in aliquot</th><th>Titration</th><th>Initial</th><th>Final</th><th>Titre</th><th>%</th><th>Result (mean)</th><th>Limit</th><th>Verdict</th></tr>
       ${samples.map((sm, si) => { if (!show(sm)) return ''; const v = (inp.values || {})[sm.key] || {}, runs = (v.titr || {})[t.id] || [], rs = (r.samples || [])[si] || {};
         return runs.map((q, i) => { const z = (rs.titrations || [])[i] || {};
-          return `<tr>${i === 0 ? `<td rowspan="${runs.length}">${esc(sm.label)}</td><td rowspan="${runs.length}">${esc(v.sol_weight || '--')} g</td><td rowspan="${runs.length}">${fmtN(rs.mg_aliquot, 2)} mg</td>` : ''}
+          return `<tr>${i === 0 ? `${sTd(sm, ` rowspan="${runs.length}"`)}<td rowspan="${runs.length}">${esc(v.sol_weight || '--')} g</td><td rowspan="${runs.length}">${fmtN(rs.mg_aliquot, 2)} mg</td>` : ''}
             <td>${i + 1}</td><td>${esc(q[0])}</td><td>${esc(q[1])}</td><td>${fmtN(z.titre, 2)}</td><td>${fmtN(z.pct_reported, pdp(P))}%</td>
             ${i === 0 ? `<td rowspan="${runs.length}"><b>${fmtN(rs.reported, pdp(P))}%</b></td><td rowspan="${runs.length}">${esc(rs.limit_text || '')}</td><td rowspan="${runs.length}"><b>${verdictText(rs.pass)}</b></td>` : ''}</tr>`; }).join(''); }).join('')}</table>`;
     return h;
@@ -2887,23 +2913,18 @@ function printSuspPart(t, P, r, x, wsd, samples, show, inp, test){
         <tr><td>${esc(w.ws_no || r.ws_no || '--')}</td><td>${esc(w.potency_pct != null ? w.potency_pct + '%' : '--')}</td><td>${esc(x.std_weight || '--')} mg</td><td>${esc(stepsText((P.std || {}).steps, 'mg'))}</td>
           <td class="mono">${esc((x.std_heights || []).join(', '))}</td><td>${fmtN(first.c_std, 4)} mg/mL</td></tr>
         ${(x.ws_changes || []).map(ch => `<tr><td colspan="6">Working standard changed from ${esc(ch.from_no || '?')} to ${esc(ch.to_no || 'none')}${ch.at ? ' (' + fmtDateTime(ch.at) + ')' : ''}: ${esc(ch.reason)}</td></tr>`).join('')}</table>
-      <table><tr><th>Sample</th><th>Sample weight</th><th>Sample peak height</th><th>Sample conc.</th><th>Result</th><th>Limit</th><th>Verdict</th></tr>
+      <table><tr>${sTh()}<th>Sample weight</th><th>Sample peak height</th><th>Sample conc.</th><th>Result</th><th>Limit</th><th>Verdict</th></tr>
         ${samples.map((sm, si) => { if (!show(sm)) return ''; const s = (((inp.values || {})[sm.key] || {}).ir || {})[t.id] || {}, rs = (r.samples || [])[si] || {};
-          return `<tr><td>${esc(sm.label)}</td><td>${esc(s.weight || '--')} g</td><td class="mono">${esc((s.heights || []).join(', '))}</td><td>${fmtN(rs.c_spl, 4)} mg/mL</td>
+          return `<tr>${sTd(sm)}<td>${esc(s.weight || '--')} g</td><td class="mono">${esc((s.heights || []).join(', '))}</td><td>${fmtN(rs.c_spl, 4)} mg/mL</td>
             <td><b>${fmtN(rs.reported, pdp(P))}%</b></td><td>${esc(rs.limit_text || '')}</td><td><b>${verdictText(rs.pass)}</b></td></tr>`; }).join('')}</table>`;
-  }
-  if (test === 'identification' && isObservation(P)){
-    return `<table><tr><th>Sample</th><th>Observation</th><th>Acceptance criteria</th><th>Conclusion</th></tr>
-      ${samples.map((sm, si) => { if (!show(sm)) return ''; const rs = (r.samples || [])[si] || {};
-        return `<tr><td>${esc(sm.label)}</td><td>${esc((((inp.values || {})[sm.key] || {}).obs || {})[t.id] || '--')}</td><td>${esc(P.criteria || '')}</td><td><b>${verdictText(rs.pass)}</b> (analyst)</td></tr>`; }).join('')}</table>`;
   }
   if (test === 'weight_variation' && isWvContent(P)){
     return samples.map((sm, si) => { if (!show(sm)) return ''; const rs = (r.samples || [])[si] || {}, af = rs.assay_from || {};
-      return `<table><tr><th>Sample ${esc(sm.label)}</th>${(rs.units_reported || []).map((u, i) => `<th>${i + 1}</th>`).join('')}</tr>
+      return `<table><tr><th>${S ? 'Sample ' + esc(sm.label) : 'Unit'}</th>${(rs.units_reported || []).map((u, i) => `<th>${i + 1}</th>`).join('')}</tr>
         <tr><td>% estimated content</td>${(rs.units_reported || []).map(u => `<td>${fmtN(u, 2)}</td>`).join('')}</tr></table>
-        <table><tr><th>Assay used</th><th>Mean</th><th>SD</th><th>M</th><th>k</th><th>AV</th><th>Limit</th><th>Verdict</th></tr>
-        <tr><td>${esc(af.value ?? '--')}%${af.analysis_id ? ' (worksheet #' + esc(af.analysis_id) + ')' : ''}</td><td>${fmtN(rs.mean_reported, 2)}%</td><td>${fmtN(rs.sd, 3)}</td><td>${fmtN(rs.m, 2)}</td><td>${esc(rs.k ?? '--')}</td>
-          <td><b>${fmtN(rs.av_reported, pdp(P))}</b></td><td>${esc(rs.limit_text || '')}</td><td><b>${verdictText(rs.pass)}</b></td></tr></table>`; }).join('');
+        <table><tr><th>Assay used</th><th>Mean (X&#772;)</th><th>SD</th><th>M</th><th>k</th><th>AV</th><th>Limit</th><th>Verdict</th></tr>
+        <tr><td>${esc(af.value ?? '--')}%</td><td>${fmtN(rs.mean_reported, 2)}%</td><td>${fmtN(rs.sd, 3)}</td><td>${fmtN(rs.m, 2)}</td><td>${esc(rs.k ?? '--')}</td>
+          <td><b>${fmtN(rs.av_reported, pdp(P))}%</b></td><td>${esc(avLimit(rs.limit_text))}</td><td><b>${verdictText(rs.pass)}</b></td></tr></table>`; }).join('') + AV_LEGEND;
   }
   return null;
 }
@@ -2930,84 +2951,93 @@ function ipqaSpec(p){
 function htmlDecode(t){
   return String(t == null ? '' : t).replace(/&(quot|#34|#39|apos|lt|gt|amp);/g, (m, k) => ({ quot: '"', '#34': '"', '#39': "'", apos: "'", lt: '<', gt: '>', amp: '&' })[k]);
 }
-// Shared batch details and Phase 1 physical checks for the Reports page.
-function labBatchHead(d, title, docNo, sub){
-  const r = d.request;
-  return `<div class="letterhead">Orange Kalbe Limited - Quality Control Department</div>
-    <div class="sheet-head"><div><h2>${esc(title)}</h2><div class="small">${sub}</div></div>
-      <div class="doc">${esc(docNo)}<br>Request No: ${esc(r.request_no)}<br>Status: ${esc(labStatusText(r.status))}</div></div>
-    <h4>Batch details</h4>
+// 102 (27 Nov 2026): the report's title follows the stage; the paper form numbers stay as they are until the SOP gives new ones
+const REPORT_TITLES = { 'Finished Product': 'Finished Product Analysis Report', 'Granulation': 'Granules Analysis Report',
+  'Mixing': 'Bulk Analysis Report', 'Compression': 'Core Tablet Analysis Report' };
+// (m) the letterhead, the title and the document number repeat at the top of every printed page (a table head repeats on each page)
+function reportFrame(title, docNo, body){
+  return `<div class="sheet"><table class="report-frame"><thead><tr><td>
+      <div class="letterhead">Orange Kalbe Limited - Quality Control Department</div>
+      <div class="sheet-head"><div><h2>${esc(title)}</h2></div><div class="doc">${esc(docNo || '')}</div></div></td></tr></thead>
+    <tbody><tr><td>${body}</td></tr></tbody></table></div>`;
+}
+// Batch details and the IPQA physical checks with their two sign-offs (checks done by IPQA, reviewed by the QA Supervisor)
+function labBatchHead(d){
+  const r = d.request, T = r.titles || {};
+  const rank = { identification: 0, assay: 1, dissolution: 2, content_uniformity: 3, weight_variation: 3, ph: 4, microbiology: 5 };
+  const done = [...new Set(r.assignments.filter(a => !a.cancelled).map(a => a.test_type))].sort((a, b) => (rank[a] ?? 4) - (rank[b] ?? 4)).map(x => TEST_TYPES[x] || x);
+  return `<h4>Batch details</h4>
     <table class="kv"><tr><th>Product</th><td>${esc(r.product_name)}</td><th>Batch No</th><td>${esc(r.batch_no)}</td></tr>
       <tr><th>Stage</th><td>${esc(r.stage)}</td><th>QC number</th><td>${esc(r.qc_number || 'Not assigned')}</td></tr>
-      <tr><th>Tests required</th><td colspan="3">${esc(r.test_required || '--')}</td></tr>
+      <tr><th>Tests done</th><td>${esc(done.join(', ') || '--')}</td><th>Sampled</th><td>${r.sampled_at ? fmtDate(r.sampled_at) : '--'}</td></tr>
       <tr><th>Batch size</th><td>${r.batch_size ? esc(r.batch_size + ' ' + (r.batch_size_unit || '')) : '--'}</td><th>Sample sent</th><td>${r.sample_qty ? esc(r.sample_qty + ' ' + (r.sample_qty_unit || '')) : '--'}</td></tr>
       <tr><th>Mfg Date</th><td>${fmtMonthYear(r.mfg_date)}</td><th>Exp Date</th><td>${fmtMonthYear(r.exp_date)}</td></tr>
-      <tr><th>Sample received by QC</th><td>${r.qc_received_at ? fmtDateTime(r.qc_received_at) : '--'}</td><th>Received by</th><td>${esc(r.qc_received_by || '--')}</td></tr></table>
-    <h4>Physical checks</h4>
+    </table>
+    <h4>Physical checks summary</h4>
     ${d.ipqa && d.ipqa.length ? `<table><tr><th>Parameter</th><th>Observed</th><th>Specification</th><th>Status</th></tr>
       ${d.ipqa.map(p => `<tr><td>${esc(htmlDecode(p.parameter))}</td><td>${esc(htmlDecode(p.value))} ${esc(p.value != null && /^[\d.]+$/.test(p.value) ? p.unit || '' : '')}</td><td>${esc(ipqaSpec(p))}</td><td><b>${esc(String(p.status || '').toUpperCase())}</b></td></tr>`).join('')}</table>`
-      : `<p class="small">No IPQA check at this stage${r.ipqa_signed_by ? '' : ' (this stage goes straight to QC)'}.</p>`}
-    ${r.qa_comments ? `<p class="small">QA Supervisor comments: ${esc(r.qa_comments)}</p>` : ''}`;
+      : `<p class="small">No IPQA check at this stage.</p>`}
+    ${r.ipqa_signed_by || r.qa_supervisor_signed_by ? `<div class="sign-grid">
+      ${r.ipqa_signed_by ? signBox('Checks done by', r.ipqa_signed_by, r.ipqa_signed_at, T.ipqa) : ''}
+      ${r.qa_supervisor_signed_by ? signBox('Reviewed by', r.qa_supervisor_signed_by, r.qa_supervisor_signed_at, T.qa, r.qa_comments) : ''}</div>` : ''}`;
 }
-function labStatusText(st){ return { pending_ipqa: 'Pending IPQA', pending_qa_review: 'Pending QA review', rejected: 'Rejected by QA', pending_qc_notify: 'Sent to QC',
-  sent_to_qc: 'Waiting for QC receipt', qc_received: 'In the QC lab', qc_released: 'QC released', qc_not_released: 'QC not released', qa_acknowledged: 'Closed (QA acknowledged)',
-  void: 'Void (wrongly raised)' }[st] || st; }
-function labOpenTests(r, category){
+function labStatusText(st){ return { pending_ipqa: 'Pending IPQA', pending_qa_review: 'Pending QA Supervisor review', rejected: 'Rejected by the QA Supervisor', pending_qc_notify: 'Sent to QC',
+  sent_to_qc: 'Waiting for QC receipt', qc_received: 'In the QC lab', qc_released: 'Reviewed by QC: released', qc_not_released: 'Reviewed by QC: not released',
+  qa_acknowledged: 'Closed (approved by the QA Manager)', void: 'Void (wrongly raised)' }[st] || st; }
+function labOpenTests(r, category, cols){
   const done = new Set((r.results || []).map(x => String(x.analysis_id)));
   const rank = { identification: 0, assay: 1, dissolution: 2, content_uniformity: 3, weight_variation: 3, ph: 4, microbiology: 5 };
   return r.assignments.slice().sort((a, b) => (rank[a.test_type] ?? 4) - (rank[b.test_type] ?? 4) || Number(a.id) - Number(b.id))
     .filter(a => !a.cancelled && (category === 'microbial' ? a.test_type === 'microbiology' : category === 'chemical' ? a.test_type !== 'microbiology' : true)
       && !(a.analysis_id && done.has(String(a.analysis_id)) && ['submitted', 'checked'].includes(a.analysis_status)))
-    .map(a => `<tr class="muted"><td>${esc(TEST_TYPES[a.test_type] || a.test_type)}</td><td colspan="5">${a.analysis_id ? 'Worksheet #' + a.analysis_id + ': ' + esc((WS_STATUS[a.analysis_status] || [a.analysis_status])[0]) : 'Not started'} (analyst ${esc(a.analyst)})</td></tr>`).join('');
+    .map(a => `<tr class="muted"><td>${esc(TEST_TYPES[a.test_type] || a.test_type)}</td><td colspan="${(cols || 5) - 1}">${a.analysis_id ? 'Worksheet #' + a.analysis_id + ': ' + esc((WS_STATUS[a.analysis_status] || [a.analysis_status])[0]) : 'Not started'} (analyst ${esc(a.analyst)})</td></tr>`).join('');
 }
-function labSignGrid(r, names, at){
-  return `<div class="sign-grid">
-      ${r.production_signed_by ? signBox('Requested by (Production)', r.production_signed_by, r.production_signed_at) : ''}
-      ${r.ipqa_signed_by ? signBox('IPQA done by', r.ipqa_signed_by, r.ipqa_signed_at) : ''}
-      ${r.qa_supervisor_signed_by ? signBox('Approved by (QA Supervisor)', r.qa_supervisor_signed_by, r.qa_signed_at) : ''}
-      ${signBox('Received by (QC Supervisor)', r.qc_received_by, r.qc_received_at)}
-      ${signBox('Performed by (analyst)', names('performed_by'), at('performed_at'))}
-      ${signBox('Checked by (QC Supervisor)', names('checked_by'), at('checked_at'))}
-      ${signBox('Approved by (QC Manager)', r.qc_manager, r.qc_manager_signed_at)}
-      ${signBox('Reviewed by (QA Manager)', r.qa_manager, r.qa_manager_signed_at)}
+// (l) Performed by (every analyst, with the tests they did), Checked by, Reviewed by (the QC Manager's decision), Approved by (the QA Manager)
+function labSignGrid(r){
+  const T = r.titles || {}, who = list => (list || []).map(p => ({ name: p.name, title: p.title, at: p.at, note: (p.tests || []).map(x => TEST_TYPES[x] || x).join(', ') }));
+  const multi = (label, people) => people.length ? people.map(p => signBox(label, p.name, p.at, p.title, p.note)).join('') : signBox(label, null, null);
+  const decision = r.qc_decision ? (r.qc_decision === 'released' ? 'Released for further processing' : 'Not released for further processing') : '';
+  return `<div class="sign-grid sign-4">
+      ${multi('Performed by', who(r.performers))}
+      ${multi('Checked by', who(r.checkers))}
+      ${signBox('Reviewed by', r.qc_manager, r.qc_manager_signed_at, T.qc_manager, [decision, r.qc_comments].filter(Boolean).join(' - '))}
+      ${signBox('Approved by', r.qa_manager, r.qa_manager_signed_at, T.qa_manager, r.qa_manager_comments)}
     </div>`;
 }
-// Reports: batch details, results and every test's raw values and calculation.
+// The Analysis Report: batch details and physical checks, the chemical and microbial summaries, then the analytical worksheet of every
+// test (raw values, standards, calculation), then the signatures. 102: no sample column, a test's rows merged across its APIs.
 function labDetailHtml(d, sheets){
   const r = d.request, f = formFor(r.stage, r.method_ref), results = r.results || [];
-  const live = r.assignments.filter(a => !a.cancelled);
-  const names = k => [...new Set(live.map(a => a[k]).filter(Boolean))].join(', ');
-  const at = k => live.map(a => a[k]).filter(Boolean).sort().slice(-1)[0];
-  const ids = live.map(a => a.id);
+  const live = r.assignments.filter(a => !a.cancelled), ids = live.map(a => a.id);
   const notStarted = live.filter(a => !a.analysis_id);
   const testByAnalysis = new Map(sheets.map(ws => [String(ws.analysis.id), ws.analysis.test_type]));
   const microIds = new Set(sheets.filter(ws => ws.analysis.test_type === 'microbiology').map(ws => String(ws.analysis.id)));
   const isMicro = x => microIds.has(String(x.analysis_id)) || x.result_name === 'microbiology';
   const resultType = x => testByAnalysis.get(String(x.analysis_id)) || x.result_name;
   const rank = { identification: 0, assay: 1, dissolution: 2, content_uniformity: 3, weight_variation: 3, ph: 4, microbiology: 5 };
-  const sortResults = list => list.slice().sort((a, b) => (rank[resultType(a)] ?? 4) - (rank[resultType(b)] ?? 4)
+  const sortResults = list => list.slice().sort((a, b) => (rank[resultType(a)] ?? 4) - (rank[resultType(b)] ?? 4) || String(testOfResult(a.result_name)).localeCompare(String(testOfResult(b.result_name)))
     || String(a.api || '').localeCompare(String(b.api || '')) || String(a.sample_label || '').localeCompare(String(b.sample_label || '')));
   const chemicalResults = sortResults(results.filter(x => !isMicro(x))), microbialResults = sortResults(results.filter(isMicro));
-  const resultsTable = (list, open, empty) => `<table><tr><th>Test</th><th>API / parameter</th><th>Sample</th><th>Result</th><th>Specification</th><th>Verdict</th></tr>
-      ${list.map(x => `<tr><td>${esc(testOfResult(x.result_name))}</td><td>${esc(x.api)}</td><td>${esc(x.sample_label)}</td><td><b>${esc(resShown(x, true))}</b></td>
-        <td>${esc(specShown(x))}</td><td><b>${verdictText(x.pass)}${x.oos_status ? ' (OOS ' + esc(x.oos_status) + ')' : ''}</b></td></tr>`).join('')}
-      ${open || (!list.length ? `<tr><td colspan="6">${empty}</td></tr>` : '')}</table>`;
-  const orderedSheets = sheets.slice().sort((a, b) => (rank[a.analysis.test_type] ?? 4) - (rank[b.analysis.test_type] ?? 4)
-    || Number(a.analysis.id) - Number(b.analysis.id));
-  return `<div class="sheet">
-    ${labBatchHead(d, 'Analysis Report', f[1] + ' / ' + f[3], 'Every test of this batch with its raw values, standards, calculation and sign-offs')}
+  // (d, g) Test | API | Result | Specification | Verdict; the test cell spans its APIs; a second sample of the batch (validation) is named after the API
+  const resultsTable = (list, open, empty) => {
+    const multi = new Set(list.map(x => x.result_name + '|' + x.api).filter((k, i, all) => all.indexOf(k) !== i));
+    const rows = list.map((x, i) => { const test = testOfResult(x.result_name), first = i === 0 || testOfResult(list[i - 1].result_name) !== test;
+      let span = 1; if (first) while (i + span < list.length && testOfResult(list[i + span].result_name) === test) span++;
+      return `<tr>${first ? `<td rowspan="${span}"><b>${esc(test)}</b></td>` : ''}<td>${esc(x.api)}${multi.has(x.result_name + '|' + x.api) ? ` <span class="tiny">(${esc(x.sample_label)})</span>` : ''}</td>
+        <td><b>${esc(resShown(x, true))}</b></td><td>${esc(specShown(x))}</td><td><b>${verdictText(x.pass)}${x.oos_status ? ' (OOS ' + esc(x.oos_status) + ')' : ''}</b></td></tr>`; }).join('');
+    return `<table class="summary"><tr><th>Test</th><th>API / parameter</th><th>Result</th><th>Specification</th><th>Verdict</th></tr>${rows}
+      ${open || (!list.length ? `<tr><td colspan="5">${empty}</td></tr>` : '')}</table>`;
+  };
+  const orderedSheets = sheets.slice().sort((a, b) => (rank[a.analysis.test_type] ?? 4) - (rank[b.analysis.test_type] ?? 4) || Number(a.analysis.id) - Number(b.analysis.id));
+  return reportFrame(REPORT_TITLES[r.stage] || 'Analysis Report', [f[1], f[3]].filter(Boolean).join(' / '), `
+    ${labBatchHead(d)}
     <h4>Chemical results summary</h4>
-    ${resultsTable(chemicalResults, labOpenTests(r, 'chemical'), 'No chemical results yet.')}
+    ${resultsTable(chemicalResults, labOpenTests(r, 'chemical', 5), 'No chemical results yet.')}
     <h4>Microbial results summary</h4>
-    ${resultsTable(microbialResults, labOpenTests(r, 'microbial'), 'No microbial results yet.')}
-    ${notStarted.length ? `<h4>Tests not started</h4><p class="small">${notStarted.map(a => esc((TEST_TYPES[a.test_type] || a.test_type) + ' (analyst ' + a.analyst + ')')).join(', ')}</p>` : ''}
-    <h4>Decision</h4>
-    <table class="kv"><tr><th>QC decision</th><td><b>${r.qc_decision ? (r.qc_decision === 'released' ? 'Released for further processing' : 'Not released for further processing') : 'Pending'}</b>${r.qc_comments ? '<div class="tiny">' + esc(r.qc_comments) + '</div>' : ''}</td>
-      <th>QA Manager</th><td>${r.qa_manager ? 'Acknowledged' + (r.qa_manager_comments ? ': ' + esc(r.qa_manager_comments) : '') : 'Pending'}</td></tr></table>
-    ${orderedSheets.map(ws => printWorksheetHtml(ws, { only: ids, embedded: true })).join('')}
-    <p class="tiny" style="margin-top:14px">Generated by QSync from the stored record, as complete as the batch's current stage. Worksheets that ran several batches show this batch's samples only. Results are those calculated and stored by the server.</p>
-    <h4>Signatures</h4>${labSignGrid(r, names, at)}
-  </div>`;
+    ${resultsTable(microbialResults, labOpenTests(r, 'microbial', 5), 'No microbial results yet.')}
+    ${notStarted.length ? `<p class="small">Not started: ${notStarted.map(a => esc((TEST_TYPES[a.test_type] || a.test_type) + ' (analyst ' + a.analyst + ')')).join(', ')}</p>` : ''}
+    ${orderedSheets.length ? `<h3 class="report-section">Analytical Worksheet</h3>${orderedSheets.map(ws => printWorksheetHtml(ws, { only: ids, embedded: true })).join('')}` : ''}
+    <h4>Signatures</h4>${labSignGrid(r)}`);
 }
 function viewLabDetail(id){
   const d = labGet('/request?id=' + id);

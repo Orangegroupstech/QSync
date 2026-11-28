@@ -438,6 +438,21 @@ html[data-theme="dark"] .tab.on{color:var(--brand)}
 .sign-box .sl{font-size:9.5px;text-transform:uppercase;letter-spacing:.06em;color:#666;font-weight:700}
 .sign-box .sv{font-size:12.5px;font-weight:700;margin-top:5px}
 .sign-box .ss{font-size:10.5px;color:#666;margin-top:2px;font-family:var(--mono)}
+.sign-box .st{font-size:11px;color:#444;margin-top:1px}
+.sign-box .sn{font-size:10.5px;color:#333;margin-top:4px;border-top:1px dashed #D6DAD8;padding-top:4px}
+/* 102: the Analysis Report - letterhead, title and document number repeat on every printed page (table head) */
+.sheet table.report-frame{border:0;margin:0}
+.sheet table.report-frame > thead > tr > td,.sheet table.report-frame > tbody > tr > td{border:0 !important;padding:0 !important;background:none !important}
+.sheet table.report-frame > thead{display:table-header-group}
+.sheet .report-section{font-size:15px;text-transform:uppercase;letter-spacing:.06em;color:var(--ink);border-top:2.5px solid var(--brand);padding-top:10px;margin:28px 0 4px}
+.sheet .legend{font-size:10.5px;color:#444;margin:-8px 0 14px;line-height:1.5}
+.sheet .sign-grid.sign-4{grid-template-columns:repeat(4,1fr)}
+@media print{
+  .sheet h3,.sheet h4,.sheet .part-title,.sheet .report-section{break-after:avoid;page-break-after:avoid}
+  .sheet-part table,.sign-box,.sheet .legend{break-inside:avoid;page-break-inside:avoid}
+  .sheet table tr{break-inside:avoid;page-break-inside:avoid}
+  .sheet .sign-grid.sign-4{grid-template-columns:repeat(4,1fr) !important}
+}
 .sign-box .esig{margin-top:7px;font-family:Georgia,serif;font-style:italic;font-size:15px;color:var(--ink);
   border-bottom:1px solid #D6DAD8;padding-bottom:4px}
 /* ---------- Responsive ---------- */
