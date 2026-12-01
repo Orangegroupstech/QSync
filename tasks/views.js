@@ -56,20 +56,33 @@ async function tkSave(body, okMsg){
 window.TK_COUNT = () => { const h = TK.cache.home; return h ? (h.reviews || []).length + (h.stock || 0) : 0; };
 
 /* ---------------- the output form (Daily output and Review) ---------------- */
-// entries: [{brand, output_cartons, downtime: [{minutes, reason, comment}]}]; one block per brand, a brand left empty is not sent
+// entries: [{brand, output_cartons (the day's total), night_cartons?, downtime: [{minutes, reason, comment, shift?}]}]; one block per brand,
+// a brand left empty is not sent. Day and night shift (110, 1 Dec 2026): the form takes each shift's cartons and sends the total + the night.
+const tkNumOk = v => /^\s*\d+(\.\d+)?\s*$/.test(String(v));
+function tkTotal(e){
+  const d = String(e.output).trim(), n = String(e.night || '').trim();
+  if (!n) return d;
+  if (!d) return n;
+  return tkNumOk(d) && tkNumOk(n) ? String(Math.round((Number(d) + Number(n)) * 100) / 100) : 'x';   // 'x': the server says what is wrong
+}
 function tkEntryForm(id, entries, can){
   const by = {}; (entries || []).forEach(e => { by[e.brand] = e; });
   const draft = TK.draft[id] = TK.draft[id] || TK_BRANDS.map(([b]) => {
-    const e = by[b] || {};
-    return { brand: b, output: e.output_cartons == null ? '' : String(Number(e.output_cartons)), downtime: (e.downtime || []).map(x => ({ minutes: x.minutes == null ? '' : String(Number(x.minutes)), reason: x.reason || '', comment: x.comment || '' })) };
+    const e = by[b] || {}, tot = e.output_cartons == null ? null : Number(e.output_cartons), nt = e.night_cartons == null ? null : Number(e.night_cartons);
+    return { brand: b, output: tot === null ? '' : String(nt === null ? tot : Math.round((tot - nt) * 100) / 100), night: nt === null ? '' : String(nt),
+             downtime: (e.downtime || []).map(x => ({ minutes: x.minutes == null ? '' : String(Number(x.minutes)), reason: x.reason || '', comment: x.comment || '', shift: x.shift === 'night' ? 'night' : 'day' })) };
   });
   const dis = can ? '' : 'disabled';
   return `<div class="grid g3" style="gap:12px">${draft.map((e, i) => `<div class="card" style="margin:0"><div class="card-b">
       <div class="strong" style="margin-bottom:8px">${esc(TK_BRANDS[i][1])}</div>
-      <div class="field"><label>End-of-day output (cartons)</label><input class="inp" inputmode="decimal" data-tk-out="${id}:${i}" value="${esc(e.output)}" placeholder="empty = not entered" ${dis}></div>
+      <div class="row" style="gap:8px;align-items:flex-end">
+        <div class="field" style="flex:1;margin:0"><label>Day shift (cartons)</label><input class="inp" inputmode="decimal" data-tk-out="${id}:${i}" value="${esc(e.output)}" placeholder="empty = not entered" ${dis}></div>
+        <div class="field" style="flex:1;margin:0"><label>Night shift ${tkInfo('The cartons the night shift made.\nLeave it empty when there was no night shift; the day\'s output is day + night.\nThe dashboard shows the split on hover.')}</label><input class="inp" inputmode="decimal" data-tk-night="${id}:${i}" value="${esc(e.night)}" placeholder="no night shift" ${dis}></div></div>
+      <div class="tiny muted" style="margin:4px 0 0">Day&#39;s output: <b data-tk-tot="${id}:${i}">${esc(tkTotal(e) === 'x' ? '?' : (tkTotal(e) || '-'))}</b> cartons</div>
       <div class="small strong" style="margin:8px 0 4px">Downtime</div>
       ${e.downtime.map((x, j) => `<div style="border:1px solid var(--line-2);border-radius:var(--r-sm);padding:8px;margin-bottom:6px">
-          <div class="row" style="gap:6px"><input class="inp" style="width:80px" inputmode="numeric" placeholder="min" data-tk-dm="${id}:${i}:${j}" value="${esc(x.minutes)}" ${dis}>
+          <div class="row" style="gap:6px"><select class="inp" style="width:86px" title="Shift" data-tk-ds="${id}:${i}:${j}" ${dis}><option value="day"${x.shift === 'night' ? '' : ' selected'}>Day</option><option value="night"${x.shift === 'night' ? ' selected' : ''}>Night</option></select>
+            <input class="inp" style="width:70px" inputmode="numeric" placeholder="min" data-tk-dm="${id}:${i}:${j}" value="${esc(x.minutes)}" ${dis}>
             <input class="inp" style="flex:1" placeholder="Reason" maxlength="200" data-tk-dr="${id}:${i}:${j}" value="${esc(x.reason)}" ${dis}>
             ${can ? `<button class="btn-icon" title="Remove" data-tk-ddel="${id}:${i}:${j}">${I.x}</button>` : ''}</div>
           <input class="inp" style="margin-top:6px" placeholder="Comment (what was done), optional" maxlength="500" data-tk-dc="${id}:${i}:${j}" value="${esc(x.comment)}" ${dis}></div>`).join('') || '<div class="tiny muted">No downtime.</div>'}
@@ -79,17 +92,21 @@ function tkEntryForm(id, entries, can){
 function tkEntryBind(id){
   const at = s => s.slice(id.length + 1).split(':').map(Number);   // the id has colons of its own (a date, a token)
   const d = () => TK.draft[id];
-  $$(`[data-tk-out^="${id}:"]`).forEach(el => el.oninput = () => { const [i] = at(el.dataset.tkOut); d()[i].output = el.value; });
+  const tot = i => { const t = $(`[data-tk-tot="${id}:${i}"]`), v = tkTotal(d()[i]); if (t) t.textContent = v === 'x' ? '?' : (v || '-'); };
+  $$(`[data-tk-out^="${id}:"]`).forEach(el => el.oninput = () => { const [i] = at(el.dataset.tkOut); d()[i].output = el.value; tot(i); });
+  $$(`[data-tk-night^="${id}:"]`).forEach(el => el.oninput = () => { const [i] = at(el.dataset.tkNight); d()[i].night = el.value; tot(i); });
+  $$(`[data-tk-ds^="${id}:"]`).forEach(el => el.onchange = () => { const [i, j] = at(el.dataset.tkDs); d()[i].downtime[j].shift = el.value; });
   $$(`[data-tk-dm^="${id}:"]`).forEach(el => el.oninput = () => { const [i, j] = at(el.dataset.tkDm); d()[i].downtime[j].minutes = el.value; });
   $$(`[data-tk-dr^="${id}:"]`).forEach(el => el.oninput = () => { const [i, j] = at(el.dataset.tkDr); d()[i].downtime[j].reason = el.value; });
   $$(`[data-tk-dc^="${id}:"]`).forEach(el => el.oninput = () => { const [i, j] = at(el.dataset.tkDc); d()[i].downtime[j].comment = el.value; });
-  $$(`[data-tk-dadd^="${id}:"]`).forEach(el => el.onclick = () => { const [i] = at(el.dataset.tkDadd); d()[i].downtime.push({ minutes: '', reason: '', comment: '' }); render(); });
+  $$(`[data-tk-dadd^="${id}:"]`).forEach(el => el.onclick = () => { const [i] = at(el.dataset.tkDadd); d()[i].downtime.push({ minutes: '', reason: '', comment: '', shift: 'day' }); render(); });
   $$(`[data-tk-ddel^="${id}:"]`).forEach(el => el.onclick = () => { const [i, j] = at(el.dataset.tkDdel); d()[i].downtime.splice(j, 1); render(); });
 }
 // what is sent: the brands with an output or a downtime line
 function tkEntries(id){
-  return (TK.draft[id] || []).filter(e => String(e.output).trim() !== '' || e.downtime.length)
-    .map(e => ({ brand: e.brand, output_cartons: String(e.output).trim(), downtime: e.downtime.map(x => ({ minutes: String(x.minutes).trim(), reason: x.reason.trim(), comment: x.comment.trim() })) }));
+  return (TK.draft[id] || []).filter(e => String(e.output).trim() !== '' || String(e.night || '').trim() !== '' || e.downtime.length)
+    .map(e => ({ brand: e.brand, output_cartons: tkTotal(e), night_cartons: String(e.night || '').trim(),
+                 downtime: e.downtime.map(x => ({ minutes: String(x.minutes).trim(), reason: x.reason.trim(), comment: x.comment.trim(), shift: x.shift === 'night' ? 'night' : '' })) }));
 }
 
 /* ---------------- To do ---------------- */
@@ -149,7 +166,7 @@ function viewTkOutput(){
     html: pageHead('Daily output', 'Zaiki, Mintacid and Cannon Para/Cannon PM: the end-of-day output in cartons and the downtime of the day, from the OKL file or typed in.')
       + waitBar + `<div class="card" style="margin-bottom:14px"><div class="card-b row" style="gap:10px;flex-wrap:wrap;align-items:flex-end">
           <div class="field" style="margin:0"><label>Production date</label><input class="inp" type="date" id="tkDay" value="${esc(d.day)}" max="${esc(d.today)}"></div>
-          <div class="small muted">${saved.length ? 'Saved: ' + saved.map(o => esc(o.brand) + ' ' + esc(tkNum(o.output_cartons)) + ' ctns').join(' · ') : 'Nothing saved for this day yet.'}</div></div></div>`
+          <div class="small muted">${saved.length ? 'Saved: ' + saved.map(o => esc(o.brand) + ' ' + esc(tkNum(o.output_cartons)) + ' ctns' + (o.night_cartons != null ? ' (night ' + esc(tkNum(o.night_cartons)) + ')' : '')).join(' · ') : 'Nothing saved for this day yet.'}</div></div></div>`
       + notice + form
       + (can ? `<div class="row" style="gap:8px;margin:12px 0 22px"><button class="btn btn-primary" id="tkOutSave" ${TK.busy ? 'disabled' : ''}>Save ${esc(tkDay(d.day))}</button>
           <span class="small muted">${tkInfo('A brand left empty (no output, no downtime) is not sent and keeps what it has.\nSaving a brand replaces its output and downtime for the day.')}</span></div>` : '')
@@ -292,6 +309,7 @@ const TK_HELP = [
     '<b>Waiting for you</b>: the Zaiki, Mintacid and Cannon PM review, stock reports to approve, and stops of 30+ minutes that have no action yet. <b>Review and save</b> and <b>Review and approve</b> open <b>Daily output</b> and <b>Stock reports</b> here. <b>Open</b> on Machine issues to check opens <b>Machine issues</b>.',
     '<b>Daily draft</b> (and <b>Weekly draft</b> on the first working day of the week): read the "Before you send" notes, press <b>Copy</b> and paste it into WhatsApp. Downtime in the drafts, the Daily Summary and the weekly report is <b>primary and secondary packaging machines only</b>: compression, granulation and the like are left out (the notes say which). A machine&#39;s stage is set in Process Improvement &gt; Settings &gt; Machines.',
     'The weekly % of each product = its quantity / (the daily target x 5).',
+    '<b>Day and night shifts</b>: the file has a DAY and a NIGHT row for the day ("30/11/2026 NIGHT"). The drafts, the Daily Summary and Daily output add them into one day; a night stop says "(night shift)". Raise the targets yourself for two-shift days. <b>Before you send</b> flags a row with no date, two rows without DAY / NIGHT, or the same figure on both rows: have the file corrected and press Check mailbox again.',
     '<b>Google Sheet</b>: <b>Open</b> the live sheet. When it moves to a new month, the finished month downloads here as Excel.']],
   ['wrench', 'Machine issues', [
     'Menu > <b>Machine issues</b>. One screen per report day. The machine stops in the OKL report wait here; nothing becomes an Engineering job until you press <b>Move to jobs</b>.',
@@ -306,7 +324,7 @@ const TK_HELP = [
     'For each, pick <b>What was it?</b>: Machine (a job for Engineering, new or linked), Machine (the operator fixed it), Operational (choose the reason), Idle, Planned, <b>Same stop as...</b> (it is counted once) or Not a stop, then <b>Save</b>. The OEE file&#39;s minutes are final; Engineering&#39;s jobs take them. An OEE line paired with the wrong stop: <b>Take off</b>.']],
   ['box', 'Daily output', [
     'Menu > <b>Daily output</b>: one page for the day&#39;s output of Zaiki, Mintacid and Cannon Para/Cannon PM, whether the OKL file brought it or you type it.',
-    'When the OKL file of a day comes in, that day shows in orange at the top (<b>From the OKL file, to check and save</b>) and opens with the file&#39;s figures in the form. Check each brand, correct what is wrong, <b>Save</b>; the next day waiting opens.',
+    'When the OKL file of a day comes in, that day shows in orange at the top (<b>From the OKL file, to check and save</b>) and opens with the file&#39;s figures in the form. Each brand has <b>Day shift</b> and <b>Night shift</b> cartons (night empty = one shift) and the day&#39;s output under them; each stop has <b>Day</b> or <b>Night</b>. Only primary and secondary packaging stops are brought in (no JCMCO or granulation). The dashboard shows day and night when you hover on a day. Check each brand, correct what is wrong, <b>Save</b>; the next day waiting opens.',
     'Any other day: pick the <b>Production date</b>, type the end-of-day output in cartons and <b>Add downtime</b> for each stop (minutes, reason, a comment if you want), <b>Save</b>. A brand left empty is not sent and keeps what it has; a brand you save replaces its output and downtime for that day.']],
   ['layers', 'Release evidence (Mintacid)', [
     'On <b>Daily output</b>, at the bottom: choose the Batch Release Certificate (PDF, JPG or PNG, up to 10 MB), type each batch number and press Enter, then <b>Upload the evidence</b>. QSync shows it on those batches. Final once uploaded; kept 14 days. The same file twice is refused.']],
