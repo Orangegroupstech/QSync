@@ -268,10 +268,72 @@
           || '<span class="small muted">No active staff are listed for ' + esc(cfg.department) + '. HR keeps the staff list.</span>'}</div></div>
       </div></div>`;
   }
+  /* ---- 109 (1 Dec 2026): "Your submissions, last 7 days" under the form (the only list on this page). Correct opens a
+     submission in THIS form, the way it was sent (date, night shift, holiday, groups with their people ticked): change the
+     groups, tick someone to add them, untick to remove, say what was wrong, Save correction. For 7 days after sending; the
+     server (okl_ot_edit) checks who, the rules and saves all or nothing; entries HR had confirmed go back to "Waiting to confirm". */
+  const MINE = { data: null, loading: false };
+  const auth = () => { try { return sessionStorage.getItem('okl.token') || ''; } catch (e) { return ''; } };
+  async function mineLoad(cfg) {     // draws into the box on the page when it answers (the console may have drawn the page again meanwhile)
+    if (MINE.loading) return; MINE.loading = true;
+    try {
+      const res = await fetch(cfg.api + '/webhook/okl/overtime/mine', { headers: { Authorization: auth() } });
+      const j = await res.json().catch(() => null);
+      MINE.data = res.ok && j && j.ok ? j : { error: (j && j.error) || 'Could not load your submissions (' + res.status + ').' };
+    } catch (e) { MINE.data = { error: 'Could not load your submissions: ' + e.message }; }
+    MINE.loading = false; mineDraw(cfg);
+  }
+  const fmtSent = v => { const d = new Date(v); return isNaN(d) ? '' : d.toLocaleString('en-GB', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
+  // a submission's people back into groups: one group per time and work, as it was sent
+  function groupsOf(rows) {
+    const by = {};
+    rows.forEach(r => { const k = (r.start || '') + '|' + (r.end || '') + '|' + (r.duty || ''); (by[k] = by[k] || { start: r.start || '', end: r.end || '', duty: r.duty || '', ids: [] }).ids.push(r.enroll_id); });
+    return Object.values(by);
+  }
+  const canSwitch = (cfg, dep) => dep === cfg.department || (!!cfg.onDept && (cfg.departments || []).includes(dep));
+  function mineHtml(cfg) {
+    const d = MINE.data;
+    if (!d) return '<div class="card" style="margin-top:18px"><div class="card-b small muted">Loading your submissions...</div></div>';
+    if (d.error) return `<div class="card" style="margin-top:18px"><div class="card-b small muted">${esc(d.error)}</div></div>`;
+    const list = d.submissions || [], n = SHOW.mine ? list.length : 8;
+    return `<div class="card" style="margin-top:18px" data-ot-minecard><div class="card-h"><div><h3>Your submissions, last 7 days</h3>
+      <div class="sub">Made a mistake? Click <b>Correct</b>: it opens in the form above, the way you sent it. You can correct a submission for 7 days after sending; HR sees what changed.</div></div></div>
+      ${list.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Day</th><th>Department</th><th>Who</th><th>Time</th><th>Sent</th><th></th></tr></thead><tbody>${list.slice(0, n).map(s => `<tr>
+        <td data-label="Day" class="small">${esc(dayName(String(s.work_date).slice(0, 10)))}<div class="tiny muted">${esc(String(s.day_type || '').replace('_', ' '))}${s.night ? ' night shift' : ''}</div></td>
+        <td data-label="Department" class="small">${esc(s.department || '')}</td>
+        <td data-label="Who" class="small">${esc(s.people)} ${s.people === 1 ? 'person' : 'people'} · ${esc(Math.round(Number(s.hours) * 100) / 100)} h<div class="tiny muted">${esc((s.rows || []).slice(0, 3).map(r => r.name).join(', ') + ((s.rows || []).length > 3 ? ' and ' + ((s.rows || []).length - 3) + ' more' : ''))}</div>${s.confirmed ? `<div class="tiny muted">${esc(s.confirmed)} confirmed by HR</div>` : ''}${s.edited ? '<div class="tiny muted">corrected</div>' : ''}</td>
+        <td data-label="Time" class="mono small">${groupsOf(s.rows || []).map(g => esc(g.start + ' - ' + g.end)).filter((v, i, a) => a.indexOf(v) === i).join('<br>')}</td>
+        <td data-label="Sent" class="small">${esc(fmtSent(s.sent))}<div class="tiny muted">correct until ${esc(fmtSent(s.until))}</div></td>
+        <td>${canSwitch(cfg, s.department) ? `<button type="button" class="btn btn-ghost btn-sm" data-ot-fix="${esc(s.batch_id)}">Correct</button>` : `<span class="tiny muted">Correct it from ${esc(s.department)}'s Submit overtime</span>`}</td></tr>`).join('')}</tbody></table></div>${more('mine', list.length, n)}`
+        : '<div class="card-b small muted">Nothing you submitted in the last 7 days.</div>'}</div>`;
+  }
+  function mineDraw(cfg) {
+    let box = null; try { box = $('[data-ot-mine]'); } catch (e) { /* the page was closed while the list loaded */ }
+    if (!box) return;
+    box.innerHTML = mineHtml(cfg);
+    $$('[data-ot-fix]', box).forEach(b => b.onclick = () => {
+      const s = ((MINE.data || {}).submissions || []).find(x => x.batch_id === b.dataset.otFix); if (!s) return;
+      const rows = s.rows || [];
+      STATES['ot:' + s.department] = { date: String(s.work_date).slice(0, 10), holiday: !!s.holiday, night: !!s.night, groups: groupsOf(rows), results: null,
+        fix: { batch_id: s.batch_id, sent: s.sent, people: rows.length, confirmed: s.confirmed || 0, reason: '', problems: null,
+               names: rows.map(r => ({ enroll_id: r.enroll_id, name: r.name || r.enroll_id })) } };
+      if (s.department !== cfg.department && cfg.onDept) cfg.onDept(s.department); else if (window.render) window.render();
+      if (window.scrollTo) try { window.scrollTo(0, 0); } catch (e) { /* jsdom */ }
+    });
+  }
+  function mineBind(cfg) { mineDraw(cfg); if (!MINE.data && !MINE.loading) mineLoad(cfg); }
+
   function overtime(cfg) {
     const st = state('ot:' + cfg.department, () => ({ date: today(), holiday: false, night: false, groups: [groupNew()], results: null }));
+    const fix = st.fix;
+    // correcting: someone on the submission who is no longer on the department's list still shows (and can be unticked)
+    if (fix) { const have = new Set((cfg.people || []).map(p => p.enroll_id)); const extra = fix.names.filter(p => !have.has(p.enroll_id));
+      if (extra.length) cfg = Object.assign({}, cfg, { people: (cfg.people || []).concat(extra) }); }
     const endIso = () => st.date ? addDays(st.date, 1) : '';
     const html = `<form class="ot-form" id="otForm" novalidate>
+      ${fix ? `<div class="notice" data-ot-fixing style="margin-bottom:12px"><div class="row between" style="gap:10px;flex-wrap:wrap"><div><b>Correcting your submission</b> sent ${esc(fmtSent(fix.sent))} (${esc(fix.people)} ${fix.people === 1 ? 'person' : 'people'}).
+        Change it the way you would submit it: the day, the groups, tick someone to add them, untick to remove. Then say what was wrong and <b>Save correction</b>.${fix.confirmed ? ` ${esc(fix.confirmed)} of these ${fix.confirmed === 1 ? 'was' : 'were'} already confirmed by HR: changed lines go back to HR to confirm.` : ''}</div>
+        <button type="button" class="btn btn-ghost btn-sm" data-ot-unfix>Cancel correction</button></div></div>` : ''}
       <div class="card" style="margin-bottom:12px"><div class="card-b"><div class="grid g3">
         <div class="field"><label for="otDate" data-ot-datelbl>${st.night ? 'Night shift started on' : 'Day of the overtime'}</label><input class="inp" type="date" id="otDate" max="${today()}" min="${addDays(today(), -31)}" value="${esc(st.date)}"></div>
         <div class="field ${st.night ? '' : 'hide'}" data-ot-endbox><label for="otEnd">Ended on (next morning)</label><input class="inp" type="date" id="otEnd" value="${esc(endIso())}" disabled></div>
@@ -282,13 +344,15 @@
       <div data-ot-groups>${st.groups.map((g, i) => groupHtml(cfg, st, g, i, st.groups.length)).join('')}</div>
       <div class="small muted" data-ot-sum style="margin:4px 0"></div>
       <button type="button" class="btn btn-ghost" data-ot-add>${ic(cfg, 'plus')} Add another group (other hours or task)</button>
-      <div class="err-msg hide" data-rq-err style="margin-top:10px"></div>
-      ${st.results ? `<div class="card" style="margin-top:12px"><div class="card-b"><div class="strong" style="margin-bottom:6px">Last submission</div>${st.results.map(r => `<div class="row between small" style="padding:3px 0;border-bottom:1px solid var(--line-2)"><span>${esc(r.name || r.enroll_id)}</span>
+      ${fix ? `<div class="field" style="margin-top:12px"><label for="otWhy">What was wrong?</label><input class="inp" id="otWhy" maxlength="200" value="${esc(fix.reason)}" placeholder="e.g. Wrong date: we worked on Saturday"></div>` : ''}
+      <div class="err-msg hide" data-rq-err style="margin-top:10px;white-space:pre-line"></div>
+      ${!fix && st.results ? `<div class="card" style="margin-top:12px"><div class="card-b"><div class="strong" style="margin-bottom:6px">Last submission</div>${st.results.map(r => `<div class="row between small" style="padding:3px 0;border-bottom:1px solid var(--line-2)"><span>${esc(r.name || r.enroll_id)}</span>
           <span class="${r.result === 'ok' ? '' : 'strong'}" style="${r.result === 'ok' ? '' : 'color:var(--danger)'}">${esc(RESULT[r.result] || r.result)}${r.hours != null ? ' · ' + esc(r.hours) + ' h' : ''}${r.day_type ? ' · ' + esc(String(r.day_type).replace('_', ' ')) + (r.night ? ' night shift' : '') : ''}</span></div>`).join('')}</div></div>` : ''}
-      <div class="row job-actions" style="gap:10px;margin-top:12px"><button type="button" class="btn btn-primary btn-lg" data-ot-send>${ic(cfg, 'check')} Submit overtime</button></div></form>`;
+      <div class="row job-actions" style="gap:10px;margin-top:12px"><button type="button" class="btn btn-primary btn-lg" data-ot-send>${ic(cfg, 'check')} ${fix ? 'Save correction' : 'Submit overtime'}</button>${fix ? '<button type="button" class="btn btn-ghost btn-lg" data-ot-unfix>Cancel</button>' : ''}</div></form><div data-ot-mine></div>`;
     function bind() {
       const box = $('#otForm'); if (!box) return;
-      const sum = () => { const ppl = st.groups.reduce((n, g) => n + g.ids.length, 0), tot = st.groups.reduce((n, g) => n + (hoursOf(g) || 0) * g.ids.length, 0);
+      mineBind(cfg);
+      const sum = () => { const ppl = st.groups.reduce((n, g) => n + g.ids.length, 0), tot = st.groups.reduce((n, g) => n + (hoursOf(g, st.night) || 0) * g.ids.length, 0);
         const e = $('[data-ot-sum]', box); if (e) e.textContent = ppl ? ppl + (ppl === 1 ? ' person, ' : ' people, ') + Math.round(tot * 100) / 100 + ' h in total. Recorded as ' + dayType(st) + '.' : ''; };
       // 14 Nov 2026: ticking a name updates the chips where they are (the list keeps its scroll and its "Find a name")
       const chips = () => {
@@ -317,6 +381,10 @@
       $('#otNight', box).onchange = e => { st.night = e.target.checked; nightUi(); };
       $('#otHol', box).onchange = e => { st.holiday = e.target.checked; sum(); };
       $('[data-ot-add]', box).onclick = () => { st.groups.push(groupNew()); draw(); };
+      const why = $('#otWhy', box); if (why) why.oninput = () => { fix.reason = why.value; };
+      // leave the correction: the form is empty again (nothing was changed)
+      $$('[data-ot-unfix]', box).forEach(b => b.onclick = () => { delete STATES['ot:' + cfg.department]; if (window.render) window.render(); });
+      if (fix && fix.problems) err(box, fix.problems);
       wire(); sum();
       const send = $('[data-ot-send]', box);
       send.onclick = async () => {
@@ -330,11 +398,12 @@
           if (hoursOf(g, st.night) == null) return err(box, n + (st.night ? 'a night shift can run at most 16 hours into the next morning. Check the times.'
             : 'the end is before the start. If the work ran past midnight, tick "Night shift".'));
           if (g.duty.trim().length < 3) return err(box, n + 'say what work was done.');
-          if (!g.ids.length) return err(box, n + 'tick who worked.');
+          if (!g.ids.length) return err(box, n + 'tick who worked.' + (fix ? ' To take a whole group off, use its Remove button.' : ''));
           groups.push({ start: g.start, end: g.end, duty: g.duty.trim(), enroll_ids: g.ids });
         }
         const seen = {}, twice = groups.flatMap(g => g.enroll_ids).find(id => (seen[id] = (seen[id] || 0) + 1) > 1);
         if (twice) return err(box, ((cfg.people || []).find(p => p.enroll_id === twice) || { name: twice }).name + ' is ticked in two groups. One entry per person per day.');
+        if (fix) return saveFix(groups);
         send.disabled = true;
         try {
           const r = await post(cfg.api + '/webhook/okl/overtime', { department: cfg.department, date: st.date, holiday: st.holiday, night: st.night, groups });
@@ -345,9 +414,29 @@
           delete STATES['ot:' + cfg.department];
           if (bad.length) Object.assign(state('ot:' + cfg.department, () => ({ date: st.date, holiday: st.holiday, night: st.night, groups: [groupNew()], results: null })), keep);
           else state('ot:' + cfg.department, () => ({ date: today(), holiday: false, night: false, groups: [groupNew()], results: keep.results }));
+          MINE.data = null;   // 109: the new submission shows under "Your submissions"
           if (cfg.onSent) cfg.onSent();
         } catch (e) { err(box, 'Not submitted: ' + e.message); send.disabled = false; }
       };
+      // 109: the correction goes to okl/overtime/edit; a refusal names each person and keeps everything as typed
+      async function saveFix(groups) {
+        if (fix.reason.trim().length < 3) return err(box, 'Say what was wrong (for HR), under "What was wrong?".');
+        send.disabled = true;
+        try {
+          const res = await fetch(cfg.api + '/webhook/okl/overtime/edit', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: auth() },
+            body: JSON.stringify({ batch_id: fix.batch_id, date: st.date, night: st.night, holiday: st.holiday, reason: fix.reason.trim(), groups }) });
+          if (res.status === 401) throw new Error('Your session has expired. Please sign in again.');
+          const j = await res.json().catch(() => null);
+          if (!res.ok || !j || !j.ok) {
+            fix.problems = ((j && j.error) || 'Not saved (' + res.status + ').') + ((j && j.problems) || []).map(p => '\n' + (p.name || p.enroll_id) + ': ' + p.error).join('');
+            err(box, fix.problems); send.disabled = false; return;
+          }
+          const parts = [j.changed + ' changed', j.added ? j.added + ' added' : '', j.removed ? j.removed + ' removed' : ''].filter(Boolean).join(', ');
+          cfg.toast('Overtime corrected', parts + (j.back_to_waiting ? '. ' + j.back_to_waiting + ' go back to HR to confirm.' : '.'), 'ok', 8000);
+          delete STATES['ot:' + cfg.department]; MINE.data = null;
+          if (cfg.onSent) cfg.onSent(); else if (window.render) window.render();
+        } catch (e) { err(box, 'Not saved: ' + e.message); send.disabled = false; }
+      }
     }
     return { html, bind };
   }
@@ -396,10 +485,11 @@
     if (!cfg.department && (cfg.departments || []).length === 1) cfg = Object.assign({}, cfg, { department: cfg.departments[0] });
     const f = kind === 'overtime' ? overtime(cfg) : requisition(cfg);
     const many = (cfg.departments || []).length > 1;
-    const picker = many ? `<div class="field" style="max-width:360px;margin-bottom:12px"><label for="rqDept">Department</label><select class="inp" id="rqDept"><option value="">Choose your department...</option>
+    const picker = many ? `<div class="field" style="max-width:360px;margin-bottom:12px"><label for="rqDept">Department</label><select class="inp" id="rqDept" ${kind === 'overtime' && cfg.department && (STATES['ot:' + cfg.department] || {}).fix ? 'disabled title="Finish or cancel the correction first"' : ''}><option value="">Choose your department...</option>
       ${cfg.departments.map(x => `<option ${x === cfg.department ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>` : '';
     const body = many && !cfg.department ? '<div class="notice">Choose the department first: the request goes to that department\'s approvers.</div>'
-      : f.html + (cfg.noRecent ? '' : kind === 'overtime' ? recentOvertime(recent, cfg.recentTitle) : recentRequisitions(recent, cfg.recentTitle));
+      // 109: the overtime page shows only "Your submissions, last 7 days" (under the form), not the department's list
+      : f.html + (cfg.noRecent || kind === 'overtime' ? '' : recentRequisitions(recent, cfg.recentTitle));
     const bind = () => {
       const sel = $('#rqDept'); if (sel) sel.onchange = () => { if (cfg.onDept) cfg.onDept(sel.value); };
       if (!many || cfg.department) f.bind();

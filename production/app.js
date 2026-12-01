@@ -415,7 +415,8 @@ const PROD_HELP = [
   ['users', 'Submit overtime', [
     'Menu > <b>Submit overtime</b>. Pick the day (within the last 31 days); tick public holiday if it was one. Worked through the night? Tick <b>Night shift</b>: pick the day it started, the date of the next morning shows, and an end such as 06:00 counts into the next morning.',
     'Set the start and end time and tick everyone who worked those hours. Other hours or other work? <b>Add another group</b>.',
-    '<b>Submit overtime</b>: it goes into the HR overtime log; the HR Manager is told of the day\'s submissions at midday.']],
+    '<b>Submit overtime</b>: it goes into the HR overtime log; the HR Manager is told of the day\'s submissions at midday.',
+    'Made a mistake (wrong day, times or people)? Under the form, <b>Your submissions, last 7 days</b>: click <b>Correct</b>. It opens in the form the way you sent it: change the day or the groups, tick someone to add them, untick to remove, say what was wrong and <b>Save correction</b>. You can do this for 7 days after sending; after that, ask HR. If HR had already confirmed it, the changed lines go back to HR to confirm.']],
   ['plus', 'Make a new test request', [
     'Menu > <b>Make a new test request</b> opens the test request form (the same form as QSync). It needs "submit" access to Test requests; ask an admin if it refuses.',
     'Fill in the product, batch and tests, then send. IPQA and QA take it from there.']],

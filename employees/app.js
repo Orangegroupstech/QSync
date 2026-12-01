@@ -1161,7 +1161,7 @@ function paintOtList(){
         <td data-label="Date">${esc(r.work_date)}</td><td data-label="Day type">${otTypeCell(r)}</td><td data-label="Name"><div class="strong">${esc(r.name)}</div><div class="tiny muted mono">${otIdLine(r.enroll_id)}</div></td><td data-label="Department">${esc(r.department||'--')}</td>
         <td data-label="Time" class="tnum">${esc(otTimes(r))}</td><td data-label="Hours" class="tnum strong">${esc(fmtHours(r.hours))}</td>
         <td data-label="Submitted by" class="small">${esc(r.submitted_by || r.recorded_by || '--')}</td>
-        <td data-label="Status">${r.status === 'void' ? `<span class="badge b-slate" title="${esc(r.void_reason||'')}">Void</span>` : '<span class="badge b-ok">Recorded</span>'}</td>
+        <td data-label="Status">${r.status === 'void' ? `<span class="badge b-slate" title="${esc(r.void_reason||'')}">Void</span>` : '<span class="badge b-ok">Recorded</span>'}${r.status !== 'void' && r.edit_note ? ` <span class="badge b-info" title="${esc(r.edit_note)}">Edited</span>` : ''}</td>
         ${canEdit ? `<td>${r.status === 'void' ? '' : `<div class="row" style="gap:6px"><button class="btn btn-ghost btn-sm" onclick="openEditOvertime(${Number(r.id)})">${I.edit} Edit</button><button class="btn btn-ghost btn-sm" onclick="openVoidOvertime(${Number(r.id)})">Void</button></div>`}</td>` : ''}</tr>`).join('')}</tbody></table></div>${foot}`;
 }
 async function loadOtList(){
@@ -1252,7 +1252,8 @@ function viewOvertimeWaiting(){
       + list.map(g => `<div class="card" style="margin-bottom:12px"><div class="card-h"><div><h3>${esc(g.department || '')} · ${esc(String(g.work_date).slice(0, 10))}</h3>
           <div class="sub">${esc(g.people)} ${g.people === 1 ? 'person' : 'people'} · ${esc(String(g.day_type || '').replace('_', ' '))} · submitted by ${esc(g.submitted_by || '')}</div></div>
           ${d.can_confirm ? `<button class="btn btn-primary btn-sm" onclick='otwConfirm(${esc(JSON.stringify(JSON.stringify(g.ids)))})'>${I.check} Confirm</button>` : ''}</div>
-        <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Who</th><th>Time</th><th style="text-align:right">Hours</th><th>Work</th></tr></thead><tbody>${(g.rows || []).map(r => `<tr><td data-label="Who">${esc(r.name || '')}</td>
+        ${(g.rows || []).some(r => r.edit_note) ? `<div class="card-b small" style="padding-bottom:0"><span class="badge b-info">Corrected after it was sent</span> <span class="muted">Who changed it, what it was before and why are under each name.</span></div>` : ''}
+        <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Who</th><th>Time</th><th style="text-align:right">Hours</th><th>Work</th></tr></thead><tbody>${(g.rows || []).map(r => `<tr><td data-label="Who">${esc(r.name || '')}${r.edit_note ? `<div class="tiny muted">${esc(r.edit_note)}</div>` : ''}</td>
           <td data-label="Time" class="mono small">${esc(r.start || '')} - ${esc(r.end || '')}${r.start && r.end && String(r.end) < String(r.start) ? ' <span class="tiny muted">night, +1 day</span>' : ''}</td><td data-label="Hours" style="text-align:right">${esc(r.hours)}</td><td data-label="Work" class="small">${esc(r.duty || '')}</td></tr>`).join('')}</tbody></table></div></div>`).join('');
   return { title:'Overtime', crumb:'Attendance', keepScroll: true,
     html: `${pageHead('Overtime', 'Hours submitted on the department forms: confirm what was submitted, then see the overview, day by day, totals by person and every entry.', `<button class="btn btn-ghost" onclick="OTW.data=null;oklWaiting.refresh('employees');render()">Refresh</button>`)}
@@ -2702,7 +2703,8 @@ const HELP = [
     'Menu > Attendance > <b>Submit overtime</b>. Pick the department first: its active staff appear.',
     'Pick the day (within the last 31 days); tick public holiday if it was one. Weekends are worked out by themselves. Worked through the night? Tick <b>Night shift</b>: pick the day it started, the date of the next morning shows, and an end such as 06:00 counts into the next morning.',
     'Set the start and end time and tick everyone who worked those hours. A person can be in one group per day. Other hours or other work? <b>Add another group</b>.',
-    '<b>Submit overtime</b>: it goes into the overtime records and the HR Manager is told of the day\'s submissions at midday.']],
+    '<b>Submit overtime</b>: it goes into the overtime records and the HR Manager is told of the day\'s submissions at midday.',
+    'Made a mistake (wrong day, times or people)? Under the form, <b>Your submissions, last 7 days</b>: click <b>Correct</b>. It opens in the form the way you sent it: change the day or the groups, tick someone to add them, untick to remove, say what was wrong and <b>Save correction</b>. You can do this for 7 days after sending; after that, ask HR. If HR had already confirmed it, the changed lines go back to HR to confirm.']],
   ['check', 'Overtime waiting to be confirmed (HR Manager)', [
     'Menu > Attendance > <b>Overtime</b>: the first tab, <b>Waiting to confirm</b>, carries a number until you confirm.',
     'Each card is one department\'s day. Check the people and hours, then <b>Confirm</b> (or <b>Confirm all</b>). The number goes down.',

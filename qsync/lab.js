@@ -670,6 +670,26 @@ function wsInit(d){
   ws.savedApis = JSON.parse(JSON.stringify((a.inputs || {}).apis || {}));   // the standards as last saved (a change needs a reason)
   wsEnsure();
 }
+// 108 (1 Dec 2026): weight variation by content. The assay of an API comes from the batch's assay worksheet whatever its state
+// (as the engine takes it): submitted / checked first, else saved (in progress / returned). Nothing is typed. None: why.
+const wvLc = x => String(x || '').trim().toLowerCase();
+function wvAssayOf(s, t){
+  const mine = list => (ws.ctx[list] || []).filter(a => Number(a.assignment_id) === Number(s.assignment_id) && wvLc(a.api) === wvLc(t.api));
+  let rows = mine('assays'); if (!rows.length) rows = mine('assays_saved');
+  const row = rows.length > 1 ? rows.find(a => wvLc(a.sample_label) === wvLc(s.label)) : rows[0];
+  if (row) return { row };
+  const sheet = (ws.ctx.assay_sheets || []).find(a => Number(a.assignment_id) === Number(s.assignment_id));
+  return { why: !Array.isArray(ws.ctx.assay_sheets) ? `No assay result for ${t.api} on this batch yet.`
+    : !sheet ? 'There is no assay test on this batch\'s request.'
+    : !sheet.analysis_id ? 'The assay worksheet of this batch has not been started yet.'
+    : `Assay worksheet #${sheet.analysis_id} has no saved result for ${t.api} yet: enter and save its readings first.` };
+}
+// where the assay came from: the worksheet (a link) and its state
+function wvFromText(a){
+  if (!a || !a.analysis_id) return '';
+  const st = (WS_STATUS[a.status] || [a.status || ''])[0];
+  return `From <a href="#/lab/worksheet/${esc(a.analysis_id)}">assay worksheet #${esc(a.analysis_id)}</a> (${esc(st)}${['in_progress', 'returned'].includes(a.status) ? ': saved, not submitted yet' : ''})`;
+}
 function wsEnsure(){
   const inp = ws.inputs, test = ws.ctx.analysis.test_type;
   if (!inp.apis || Array.isArray(inp.apis)) inp.apis = {};
@@ -844,7 +864,7 @@ function wsStandardCard(t, extraSub){
           ${offers.map(o => `<option value="${esc(o.analysis_id + ':' + o.template_id)}">${esc(o.label)}${o.started_on ? ' - ' + esc(fmtDate(o.started_on)) : ''}</option>`).join('')}</select>
         <div class="hint">${I.info}<span>Pick it when this test was run with the same standard solution as that worksheet: its weight, dilution and injection areas are used, nothing is typed again.</span></div></div>` : ''}
       <div class="grid g3">
-        ${ws.try ? `<div class="field"><label>Standard purity (%) from the Excel sheet</label>${inpNum(`apis.${tid}.try_purity`, 'placeholder="e.g. 99.62"')}</div>` : `<div class="field"><label>Working standard</label><select class="inp${wsMiss(a.ws_id)}" data-ws="${tid}" ${ro}><option value="">Choose...</option>
+        ${ws.try ? `<div class="field"><label>Standard purity (%)</label>${inpNum(`apis.${tid}.try_purity`, 'placeholder="e.g. 99.62"')}</div>` : `<div class="field"><label>Working standard</label><select class="inp${wsMiss(a.ws_id)}" data-ws="${tid}" ${ro}><option value="">Choose...</option>
           ${stdList.map(w => `<option value="${w.id}" ${String(a.ws_id) === String(w.id) ? 'selected' : ''} ${w.usable ? '' : 'disabled'}>${esc(w.ws_no)} - ${esc(w.substance)} - ${esc(w.potency_pct)}%${w.usable ? ' (exp ' + fmtDate(w.expiry_date) + ')' : ' (cannot be used: ' + (w.expiry_date ? 'expired' : 'no expiry date') + ')'}</option>`).join('')}</select></div>`}
         <div class="field"><label>Standard weight (mg)</label>${inpNum(`apis.${tid}.std_weight`, 'placeholder="' + esc((P.std || {}).nominal_mg || '') + '"')}
           <div class="hint">${I.info}<span>${esc(stepsText((P.std || {}).steps, 'mg'))}</span></div></div>
@@ -933,7 +953,7 @@ function wsIrPanel(t){
   return `<div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>${esc(t.api)} - standard (IR)</h3>
       <div class="sub">Template v${esc(t.version)} ${esc(t.method_ref || '')} - ${esc(claimText(P))} - ${esc(limitPct(P))}</div></div></div>
     <div class="card-b"><div class="grid g4">
-      ${ws.try ? `<div class="field"><label>Standard purity (%) from the Excel sheet</label>${inpNum(`apis.${tid}.try_purity`, 'placeholder="e.g. 94.5"')}</div>`
+      ${ws.try ? `<div class="field"><label>Standard purity (%)</label>${inpNum(`apis.${tid}.try_purity`, 'placeholder="e.g. 94.5"')}</div>`
         : `<div class="field"><label>Working standard</label><select class="inp${wsMiss(a.ws_id)}" data-ws="${tid}" ${ro}><option value="">Choose...</option>
         ${stdList.map(w => `<option value="${w.id}" ${String(a.ws_id) === String(w.id) ? 'selected' : ''} ${w.usable ? '' : 'disabled'}>${esc(w.ws_no)} - ${esc(w.substance)} - ${esc(w.potency_pct)}%${w.usable ? ' (exp ' + fmtDate(w.expiry_date) + ')' : ' (cannot be used: ' + (w.expiry_date ? 'expired' : 'no expiry date') + ')'}</option>`).join('')}</select></div>`}
       <div class="field"><label>Standard weight (mg)</label>${inpNum(`apis.${tid}.std_weight`, 'placeholder="' + esc((P.std || {}).nominal_mg || '') + '"')}
@@ -971,13 +991,19 @@ function wsIdentPanel(t){
 function wsWvContentPanel(t){
   const P = t.parameters || {}, tid = t.id, unit = P.dosage_form || 'sachet';
   return ws.inputs.samples.map((s, si) => { const n = (ws.inputs.values[s.key].sachets.gross || []).length;
+    // 108: the assay box, locked: filled from the batch's assay worksheet with where it came from; none yet -> empty, with why
+    const A = ws.try ? {} : wvAssayOf(s, t);
+    const assayBox = ws.try ? '' : `<div class="field" style="max-width:560px"><label>Assay of ${esc(t.api)} (%)</label>
+        <input class="inp tnum" id="assayv-${tid}-${si}" value="${A.row ? esc(A.row.value_reported) : ''}" disabled title="Taken from the assay worksheet">
+        <div class="small" id="assay-${tid}-${si}" style="margin-top:4px">${A.row ? wvFromText(A.row) : ''}</div>
+        ${A.row ? '' : `<div class="notice" style="margin-top:6px">${I.alert} <span>${esc(A.why)} The weight variation is worked out once the assay has a saved result.</span></div>`}</div>`;
     return `<div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>${esc(t.api)} - weight variation - sample ${esc(s.label)}</h3>
         <div class="sub">Template v${esc(t.version)} - content of each ${esc(unit)} = net / mean net x the assay; AV NMT ${esc(P.l1 ?? 15)}%, k ${esc(P.k1 ?? 2.4)}</div></div>
         <div id="mean-${tid}-${si}" class="strong" style="text-align:right">--</div></div>
-      <div class="card-b"><div class="small" style="margin-bottom:10px">Assay used: <span id="assay-${tid}-${si}">--</span></div>
-        ${ws.try ? `<div class="field" style="max-width:260px"><label>Assay of ${esc(t.api)} (%) from the Excel sheet</label>${inpNum(`apis.${tid}.try_assay`, 'placeholder="e.g. 97.2"')}</div>` : ''}
+      <div class="card-b">
+        ${ws.try ? `<div class="field" style="max-width:260px"><label>Assay of ${esc(t.api)} (%)</label>${inpNum(`apis.${tid}.try_assay`, 'placeholder="e.g. 97.2"')}</div>` : assayBox}
         <div class="lab-units">${Array.from({ length: n }, (x, i) => `<div class="lab-unit"><div class="tiny muted">${esc(unit.charAt(0).toUpperCase() + unit.slice(1))} ${i + 1}</div><div class="tnum strong" id="e-${tid}-${si}-${i}">--</div></div>`).join('')}</div>
-        <div class="hint" style="margin-top:8px">${I.info}<span>Enter the weights in the Weighing card above; ${ws.try ? 'type the assay result from the Excel sheet.' : 'the assay is the submitted assay worksheet of this batch.'}</span></div></div></div>`; }).join('');
+        <div class="hint" style="margin-top:8px">${I.info}<span>Enter the weights in the Weighing card above; ${ws.try ? 'type the assay result.' : 'the assay comes from the assay worksheet of this batch.'}</span></div></div></div>`; }).join('');
 }
 function wsApiPanel(t){
   const P = t.parameters || {}, tid = t.id, test = ws.ctx.analysis.test_type;
@@ -1361,8 +1387,12 @@ function wsPaintSusp(t, r, rs, si, m){
   if (test === 'identification' && isObservation(P)){ if (m) m.innerHTML = rs ? verdictBadge(rs.pass) : '--'; return true; }
   if (test === 'weight_variation' && isWvContent(P)){
     if (m) m.innerHTML = rs ? `mean <span class="tnum">${fmtN(rs.mean_reported, 2)}%</span> - SD ${fmtN(rs.sd, 3)} - M ${fmtN(rs.m, 2)} - AV <b class="tnum">${numDp(rs.av_reported, pdp(P))}%</b> ${verdictBadge(rs.pass)}` : '--';
-    const as = $(`#assay-${tid}-${si}`);
-    if (as) as.innerHTML = rs && rs.assay_from ? `<b class="tnum">${esc(rs.assay_from.value)}%</b>${rs.assay_from.analysis_id ? ` from <a href="#/lab/worksheet/${esc(rs.assay_from.analysis_id)}">assay worksheet #${esc(rs.assay_from.analysis_id)}</a> (${esc((WS_STATUS[rs.assay_from.status] || [rs.assay_from.status || ''])[0])})` : ' (typed)'}` : '--';
+    // 108: the calculation's assay (the latest the server found) refreshes the locked box and where it came from
+    const as = $(`#assay-${tid}-${si}`), av = $(`#assayv-${tid}-${si}`);
+    if (rs && rs.assay_from && rs.assay_from.analysis_id){
+      if (av) av.value = String(rs.assay_from.value);
+      if (as) as.innerHTML = wvFromText({ analysis_id: rs.assay_from.analysis_id, status: rs.assay_from.status });
+    }
     ((((ws.inputs.values[ws.inputs.samples[si].key] || {}).sachets) || {}).gross || []).forEach((x, i) => { const el = $(`#e-${tid}-${si}-${i}`);
       if (el) el.textContent = rs && rs.units_reported ? fmtN(rs.units_reported[i], 2) + '%' : '--'; });
     return true;
@@ -1795,7 +1825,7 @@ function tplStatusHtml(t){
   return `<span class="badge ${t.status === 'approved' ? 'b-ok' : t.status === 'draft' ? (t.stage_of_change === 'returned' ? 'b-danger' : 'b-warn') : 'b-slate'}">${esc(TPL_STAGE[t.stage_of_change] || t.status)}</span>
     ${t.returned_note && t.stage_of_change === 'returned' ? `<div class="tiny muted">${esc(t.returned_by || '')}: ${esc(t.returned_note)}</div>` : ''}
     ${t.status === 'draft' && (t.problems || []).length ? `<div class="tiny" style="color:var(--danger)" title="${esc((t.problems || []).join(' '))}">${I.alert} not complete (${t.problems.length})</div>` : ''}
-    ${t.status === 'draft' && TRY_TESTS.includes(t.test_type) ? (t.try_current ? `<div class="tiny" style="color:var(--ok, #16794C)">${I.check || ''} tried with Excel numbers</div>` : '<div class="tiny muted">not tried with Excel numbers</div>') : ''}`;
+    ${t.status === 'draft' && TRY_TESTS.includes(t.test_type) ? (t.try_current ? `<div class="tiny" style="color:var(--ok, #16794C)">${I.check || ''} tried out</div>` : '<div class="tiny muted">not tried out yet</div>') : ''}`;
 }
 // the buttons for one method version, for the person looking (the same everywhere: cell, Approvals)
 function tplActions(t, d, inModal){
@@ -1834,7 +1864,7 @@ function mdApprovalItems(d){
     return { key: 'tpl:' + t.id, what: `${t.product_name} - ${TEST_TYPES[t.test_type] || t.test_type}${ROW_TESTS.includes(t.test_type) ? '' : ' - ' + (t.api || 'no API')} v${t.version}`,
              kind: 'Method template', who: t.drafted_by, at: t.reviewed_at || t.submitted_at || t.drafted_at, where: TPL_STAGE[t.stage_of_change],
              badge: t.stage_of_change === 'returned' ? 'b-danger' : 'b-warn', note: t.stage_of_change === 'returned' ? `${t.returned_by || ''}: ${t.returned_note || ''}` : t.change_note || '',
-             forMe, acts: tplActions(t, d), tryNote: t.status === 'draft' && TRY_TESTS.includes(t.test_type) ? (t.try_current ? 'tried with Excel numbers' : 'not tried with Excel numbers') : '' };
+             forMe, acts: tplActions(t, d), tryNote: t.status === 'draft' && TRY_TESTS.includes(t.test_type) ? (t.try_current ? 'tried out' : 'not tried out yet') : '' };
   });
   return chg.concat(tpl).sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
 }
@@ -1849,7 +1879,7 @@ function mdApprovalsBody(items, qcs){
   const drafts = (d.templates || []).filter(t => t.stage_of_change === 'draft' && (t.drafted_by_id === d.me || t.drafted_by_id == null));
   return `<div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>Waiting for you (${mine.length})</h3><div class="sub">Approve, review, or correct and send again: the button is in the row</div></div></div>
       ${mine.length ? table(mine) : `<div class="card-b">${emptyState('checkCircle', 'Nothing waiting for you', '')}</div>`}</div>
-    ${qcs && drafts.length ? `<div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>Drafts not sent yet (${drafts.length})</h3><div class="sub">Yours, or made by the system: edit, try with Excel numbers, then send for review</div></div></div>
+    ${qcs && drafts.length ? `<div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>Drafts not sent yet (${drafts.length})</h3><div class="sub">Yours, or made by the system: edit, try it out, then send for review</div></div></div>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Method</th><th>Status</th><th></th></tr></thead><tbody>
       ${drafts.map(t => `<tr><td><b>${esc(t.product_name)} - ${esc(TEST_TYPES[t.test_type] || t.test_type)}${ROW_TESTS.includes(t.test_type) ? '' : ' - ' + esc(t.api || 'no API')} v${esc(t.version)}</b>${t.change_note ? `<div class="tiny muted">${esc(t.change_note)}</div>` : ''}</td>
         <td>${tplStatusHtml(t)}</td><td style="text-align:right;white-space:nowrap">${tplActions(t, d)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
@@ -2224,19 +2254,19 @@ function tplProblemsHtml(t){
 }
 function tplTryHtml(t){
   const r = t.try_run;
-  if (!r) return t.status === 'draft' ? `<div class="notice" style="margin-bottom:12px">${I.info} Not tried with Excel numbers.</div>` : '';
+  if (!r) return t.status === 'draft' ? `<div class="notice" style="margin-bottom:12px">${I.info} Not tried out yet.</div>` : '';
   const rows = (r.results || []).filter(x => x.result_name !== 'density').map((x, i) => { const e = (r.excel || [])[i] || (r.excel || [])[0] || {}; const same = tryMatches(x, e.value);
     return `<tr><td>${esc(x.api)}</td><td class="tnum strong">${esc(resText(x))}</td><td class="tnum">${esc(e.value ?? '--')}</td><td>${same ? '<span class="badge b-ok">Same</span>' : '<span class="badge b-danger">Different</span>' + (tryDpHint(x, e.value) ? `<div class="tiny muted">${esc(tryDpHint(x, e.value))}</div>` : '')}</td></tr>`; }).join('');
-  return `<div class="card" style="margin-bottom:12px"><div class="card-h"><div><h3>Tried with Excel numbers</h3>
+  return `<div class="card" style="margin-bottom:12px"><div class="card-h"><div><h3>Tried out</h3>
       <div class="sub">${esc(r.by || '')}, ${fmtDateTime(r.at)}${t.try_current === false ? ' - <b>the method changed after this try-out: try it again</b>' : ''}</div></div></div>
-    <div class="tbl-wrap"><table class="tbl" style="min-width:0" data-nosort><thead><tr><th>API</th><th>QSync</th><th>Excel</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+    <div class="tbl-wrap"><table class="tbl" style="min-width:0" data-nosort><thead><tr><th>API</th><th>QSync</th><th>Expected</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 // QSync's reported value against the Excel number, rounded the same way (the method's decimal places)
 // the reason a try-out differs only by its decimals: Excel shows more (or fewer) decimals than the method's "Reported to"
 function tryDpHint(x, excel){
   const ex = String(excel == null ? '' : excel).trim(); if (!ex || isNaN(Number(ex)) || !x || x.value_reported == null) return '';
   const dp = resDp(x), exDp = (ex.split('.')[1] || '').length;
-  return exDp > dp ? `Excel shows ${exDp} decimal places; this method reports ${dp}. Set "Reported to (decimal places)" to ${exDp} and try again.` : '';
+  return exDp > dp ? `The expected result has ${exDp} decimal places; this method reports ${dp}. Set "Reported to (decimal places)" to ${exDp} and try again.` : '';
 }
 function tryMatches(x, excel){
   if (excel === '' || excel == null || isNaN(Number(excel)) || x.value_reported == null) return false;
@@ -2249,7 +2279,7 @@ function mdTemplateView(id){
   const t = (labCache['/masterdata'].templates || []).find(x => x.id === id); if (!t) return;
   openModal({ title: `${t.api} - v${t.version} (${t.status})`, sub: `${t.product_name} ${t.stage} - ${TEST_TYPES[t.test_type] || t.test_type} - ${t.method_ref || ''} ${t.spec_ref || ''} ${t.form_ref || ''}`,
     body: tplProblemsHtml(t) + mdParamsHtml(t.parameters, t.test_type) + tplTryHtml(t) + (t.change_note ? `<div class="small muted">Change note: ${esc(t.change_note)}</div>` : ''),
-    footer: `${TRY_TESTS.includes(t.test_type) ? `<a class="btn btn-ghost" href="#/lab/master/try/${t.id}">Try it with Excel numbers</a>` : ''}<button class="btn btn-ghost" data-close>Close</button>` });
+    footer: `${TRY_TESTS.includes(t.test_type) ? `<a class="btn btn-ghost" href="#/lab/master/try/${t.id}">Try it out</a>` : ''}<button class="btn btn-ghost" data-close>Close</button>` });
 }
 // the tests a try-out is offered for (a number to compare with the Excel sheet)
 const TRY_TESTS = ['assay', 'dissolution', 'content_uniformity', 'weight_variation', 'ph'];
@@ -2323,7 +2353,7 @@ function mdTemplate(id, mode, preset){
       <div class="grid g3">
         <div class="field"><label for="tp_mref">Method ref</label><input class="inp" id="tp_mref" type="text" placeholder="e.g. QC/MOA/FP/002" value="${esc(src ? src.method_ref || '' : '')}"></div>
         <div class="field"><label for="tp_sref">Spec ref</label><input class="inp" id="tp_sref" type="text" placeholder="e.g. OKL/QC/SP/FP/002" value="${esc(src ? src.spec_ref || '' : '')}"></div>
-        <div class="field"><label for="tp_fref">Form / Excel ref</label><input class="inp" id="tp_fref" type="text" value="${esc(src ? src.form_ref || '' : '')}"></div></div>
+        <div class="field"><label for="tp_fref">Form ref</label><input class="inp" id="tp_fref" type="text" value="${esc(src ? src.form_ref || '' : '')}"></div></div>
       <div class="field"><label for="tp_note">Change note</label><input class="inp" id="tp_note" value="${esc(mode === 'edit' && src ? src.change_note || '' : '')}"></div>
       <div class="err-msg hide" id="tpErr" style="color:var(--danger)"></div>`,
     footer: `<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-ghost" id="tpTry">Save draft &amp; try</button><button class="btn btn-primary" id="tpOk">Save draft</button>`,
@@ -2587,7 +2617,7 @@ function mdTemplate(id, mode, preset){
           }
           close();
           if (tryAfter) { location.hash = '#/lab/master/try/' + res.id; labRefresh(); }
-          else { toast('Draft saved', TRY_TESTS.includes(test) ? 'Try it with Excel numbers, then send it for review.' + extra : 'Send it for review when ready.' + extra, 'ok', extra ? 9000 : 5000); labRefresh(); }
+          else { toast('Draft saved', TRY_TESTS.includes(test) ? 'Try it out, then send it for review.' + extra : 'Send it for review when ready.' + extra, 'ok', extra ? 9000 : 5000); labRefresh(); }
         } catch (e) { fail(e.message); }
       };
       const tryButton = $('#tpTry', w);
@@ -2604,7 +2634,7 @@ function mdCopyProduct(){
   openModal({ title: 'Copy methods from another product', size: 'narrow',
     body: `<div class="field"><label for="cpFrom">Copy the approved methods of</label><select class="inp" id="cpFrom">${withMethods.map(p => `<option>${esc(p)}</option>`).join('')}</select></div>
       <div class="field"><label for="cpTo">To</label><select class="inp" id="cpTo">${(md.products || []).map(p => `<option>${esc(p)}</option>`).join('')}</select></div>
-      <div class="hint">${I.info}<span>Each method becomes a draft for the new product. Then edit each draft (label claim, average weight, limits), try it with Excel numbers and send it for review. Methods the product already has are left alone.</span></div>
+      <div class="hint">${I.info}<span>Each method becomes a draft for the new product. Then edit each draft (label claim, average weight, limits), try it out and send it for review. Methods the product already has are left alone.</span></div>
       <div class="err-msg hide" id="cpErr" style="color:var(--danger)"></div>`,
     footer: `<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="cpOk">Copy as drafts</button>`,
     onMount: (w, close) => { $('#cpOk', w).onclick = async () => {
@@ -2647,12 +2677,12 @@ function viewLabTry(id){
   if (!ws || ws.try !== t.id || ws.src !== t){
     const keepIn = ws && ws.try === t.id ? ws.inputs : null;
     const P = t.parameters || {};
-    const names = Array.isArray(P.sample_names) && P.sample_names.length ? P.sample_names[0] : 'Excel';
+    const names = Array.isArray(P.sample_names) && P.sample_names.length ? P.sample_names[0] : 'Sample';
     ws = { id: 'try' + t.id, try: t.id, src: t, dirty: false, timer: null, run: {}, calc: null, tab: t.id,
            ctx: { analysis: { id: 0, test_type: t.test_type, stage: 'Finished Product', is_mine: true, status: 'in_progress' },
                   templates: [{ id: t.id, api: t.api, version: t.version, method_ref: t.method_ref, parameters: P }],
-                  standards: [{ id: -1, ws_no: 'Excel check', substance: t.api, potency_pct: '', usable: true }],
-                  samples: [{ assignment_id: 0, batch_no: 'Excel' }], std_sources: {}, equipment: [], attachments: [] },
+                  standards: [{ id: -1, ws_no: 'Typed purity', substance: t.api, potency_pct: '', usable: true }],
+                  samples: [{ assignment_id: 0, batch_no: 'Try-out' }], std_sources: {}, equipment: [], attachments: [] },
            inputs: keepIn || { samples: [{ key: 'x', assignment_id: 0, label: names }], apis: {}, values: {} } };
     ws.savedApis = {};
     wsEnsure();
@@ -2663,16 +2693,15 @@ function viewLabTry(id){
   return {
     title: 'Try a method', crumb: 'Administration',
     html: `${pageHead(`Try: ${esc(t.product_name)} - ${esc(TEST_TYPES[t.test_type] || t.test_type)} - ${esc(t.api)} v${esc(t.version)}`,
-        'Type one run from your Excel calculation sheet. QSync calculates it exactly as on a worksheet; compare its result with your Excel result.',
+        'Type one run of numbers whose result you know. QSync calculates it exactly as on a worksheet; compare its result with the expected result.',
         `<a class="btn btn-ghost" href="#/lab/master">${I.chevL} Lab master data</a>`)}
       ${tplProblemsHtml(t)}
-      <div class="notice" style="margin-bottom:16px">${I.info} <span>Nothing typed here goes on a batch. ${canSave ? 'When the results match, <b>Save this check</b>: the QC Manager sees it when approving.' : t.status === 'draft' ? 'This draft is with the approvers: the check can be tried but not saved.' : 'This method is approved: you can try it, nothing is saved.'}
-        Known Excel errors give a different number: Mixagrip CU (phenylephrine tablet 3 uses tablet 2's area), Medik 55 and Cannon PM dissolution (divide by the 6th standard injection, not the average).</span></div>
+      <div class="notice" style="margin-bottom:16px">${I.info} <span>Nothing typed here goes on a batch. ${canSave ? 'When the results match, <b>Save this check</b>: the QC Manager sees it when approving.' : t.status === 'draft' ? 'This draft is with the approvers: the check can be tried but not saved.' : 'This method is approved: you can try it, nothing is saved.'}</span></div>
       ${t.test_type === 'assay' ? wsDensityCard() : t.test_type === 'weight_variation' ? wsSachetsCard() : ''}
       ${wsApiPanel(ws.ctx.templates[0])}
       <div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>Results</h3><div class="sub">Calculated on the server (engine <span id="wsEngine"></span>)</div></div><span id="wsCalcState" class="small muted"></span></div><div id="wsResults" class="card-b"></div></div>
-      <div class="card"><div class="card-h"><div><h3>Your Excel result</h3><div class="sub">${esc(t.test_type === 'content_uniformity' || (t.test_type === 'weight_variation' && isWvContent(t.parameters)) ? 'The acceptance value (AV)' : t.test_type === 'weight_variation' ? 'The average weight' : t.test_type === 'ph' ? 'The pH' : 'The result (mean %)')} on the Excel sheet for the same numbers</div></div></div>
-        <div class="card-b"><div class="grid g3"><div class="field"><label for="tryEx">Excel result</label><input class="inp tnum" id="tryEx" inputmode="decimal" autocomplete="off" value="${esc(ex)}"></div>
+      <div class="card"><div class="card-h"><div><h3>Expected result</h3><div class="sub">${esc(t.test_type === 'content_uniformity' || (t.test_type === 'weight_variation' && isWvContent(t.parameters)) ? 'The acceptance value (AV)' : t.test_type === 'weight_variation' ? 'The average weight' : t.test_type === 'ph' ? 'The pH' : 'The result (mean %)')} these numbers should give</div></div></div>
+        <div class="card-b"><div class="grid g3"><div class="field"><label for="tryEx">Expected result</label><input class="inp tnum" id="tryEx" inputmode="decimal" autocomplete="off" value="${esc(ex)}"></div>
           <div class="field"><label>Compared</label><div id="tryCmp" style="padding-top:8px">--</div></div>
           <div class="field" style="align-self:end">${canSave ? `<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn btn-ghost" id="trySave">Save this check</button><button class="btn btn-primary" id="trySend">Save check &amp; send for review</button></div>` : ''}</div></div>
           ${tplTryHtml(t)}</div></div>`,
@@ -2684,9 +2713,9 @@ function viewLabTry(id){
       $('#tryEx').addEventListener('input', e => { tryExcel[t.id] = e.target.value; cmp(); });
       const saveTry = async () => {
         const val = $('#tryEx').value.trim();
-        if (!val){ toast('Enter your Excel result', 'Type the result your Excel sheet gives for these numbers.', 'err'); return; }
+        if (!val){ toast('Enter the expected result', 'Type the result these numbers should give.', 'err'); return; }
         if (!ws.calc || !ws.calc.ok){ toast('Run is not complete', 'Fill the required method inputs before saving or sending the check.', 'err', 7000); return; }
-        const excel = [{ label: (ws.inputs.samples[0] || {}).label || 'Excel', value: Number(val) }];
+        const excel = [{ label: (ws.inputs.samples[0] || {}).label || 'Sample', value: Number(val) }];
         await labPost('/template/try', { id: t.id, inputs: ws.inputs, excel, save: true });
         t.try_run = { by: (S.me && (S.me.name || S.me.display_name)) || '', at: new Date().toISOString(), inputs: ws.inputs,
           excel, results: ws.calc.results, engine_version: ws.calc.engine_version };
@@ -2923,7 +2952,7 @@ function printSuspPart(t, P, r, x, wsd, samples, show, inp, test, S, sTh, sTd){
       return `<table><tr><th>${S ? 'Sample ' + esc(sm.label) : 'Unit'}</th>${(rs.units_reported || []).map((u, i) => `<th>${i + 1}</th>`).join('')}</tr>
         <tr><td>% estimated content</td>${(rs.units_reported || []).map(u => `<td>${fmtN(u, 2)}</td>`).join('')}</tr></table>
         <table><tr><th>Assay used</th><th>Mean (X&#772;)</th><th>SD</th><th>M</th><th>k</th><th>AV</th><th>Limit</th><th>Verdict</th></tr>
-        <tr><td>${esc(af.value ?? '--')}%</td><td>${fmtN(rs.mean_reported, 2)}%</td><td>${fmtN(rs.sd, 3)}</td><td>${fmtN(rs.m, 2)}</td><td>${esc(rs.k ?? '--')}</td>
+        <tr><td>${esc(af.value ?? '--')}%${af.value != null && af.analysis_id ? ` <span class="tiny">(assay worksheet #${esc(af.analysis_id)})</span>` : ''}</td><td>${fmtN(rs.mean_reported, 2)}%</td><td>${fmtN(rs.sd, 3)}</td><td>${fmtN(rs.m, 2)}</td><td>${esc(rs.k ?? '--')}</td>
           <td><b>${fmtN(rs.av_reported, pdp(P))}%</b></td><td>${esc(avLimit(rs.limit_text))}</td><td><b>${verdictText(rs.pass)}</b></td></tr></table>`; }).join('') + AV_LEGEND;
   }
   return null;
@@ -2954,6 +2983,7 @@ function htmlDecode(t){
 // 102 (27 Nov 2026): the report's title follows the stage; the paper form numbers stay as they are until the SOP gives new ones
 const REPORT_TITLES = { 'Finished Product': 'Finished Product Analysis Report', 'Granulation': 'Granules Analysis Report',
   'Mixing': 'Bulk Analysis Report', 'Compression': 'Core Tablet Analysis Report' };
+const REPORT_FORMAT_NO = 'OKL/QCD/048/A1-00';
 // (m) the letterhead, the title and the document number repeat at the top of every printed page (a table head repeats on each page)
 function reportFrame(title, docNo, body){
   return `<div class="sheet"><table class="report-frame"><thead><tr><td>
@@ -3008,7 +3038,7 @@ function labSignGrid(r){
 // The Analysis Report: batch details and physical checks, the chemical and microbial summaries, then the analytical worksheet of every
 // test (raw values, standards, calculation), then the signatures. 102: no sample column, a test's rows merged across its APIs.
 function labDetailHtml(d, sheets){
-  const r = d.request, f = formFor(r.stage, r.method_ref), results = r.results || [];
+  const r = d.request, results = r.results || [];
   const live = r.assignments.filter(a => !a.cancelled), ids = live.map(a => a.id);
   const notStarted = live.filter(a => !a.analysis_id);
   const testByAnalysis = new Map(sheets.map(ws => [String(ws.analysis.id), ws.analysis.test_type]));
@@ -3030,7 +3060,8 @@ function labDetailHtml(d, sheets){
       ${open || (!list.length ? `<tr><td colspan="5">${empty}</td></tr>` : '')}</table>`;
   };
   const orderedSheets = sheets.slice().sort((a, b) => (rank[a.analysis.test_type] ?? 4) - (rank[b.analysis.test_type] ?? 4) || Number(a.analysis.id) - Number(b.analysis.id));
-  return reportFrame(REPORT_TITLES[r.stage] || 'Analysis Report', [f[1], f[3]].filter(Boolean).join(' / '), `
+  // 1 Dec 2026 (user): one format number on every Analysis Report, all products and stages
+  return reportFrame(REPORT_TITLES[r.stage] || 'Analysis Report', REPORT_FORMAT_NO, `
     ${labBatchHead(d)}
     <h4>Chemical results summary</h4>
     ${resultsTable(chemicalResults, labOpenTests(r, 'chemical', 5), 'No chemical results yet.')}
