@@ -69,6 +69,31 @@ async function prCopy(key){
   setTimeout(() => { if (PR.copied === key) { PR.copied = ''; if (prHere()) render(); } }, 2500);
 }
 
+// 111: a day in a few words, to compare the kept version with the sender's
+function prBrief(x){
+  x = x || {};
+  const iss = Array.isArray(x.issues) ? x.issues : [], mins = iss.reduce((s, i) => s + (Number(i.minutes) || 0), 0);
+  let ctns = 0; for (const g of Object.values(x.output || {})) ctns += Number((g || {})['Sec. Packaging']) || 0;
+  for (const b of Object.values(x.performance || {})) if (!Object.keys(x.output || {}).length) ctns += Number((b || {}).produced) || 0;
+  const a = x.attendance || {}, present = (Number(a.staff_present) || 0) + (Number(a.casual_present) || 0);
+  return [iss.length + ' stop' + (iss.length === 1 ? '' : 's') + (iss.length ? ' (' + mins + ' min)' : ''), Math.round(ctns).toLocaleString() + ' produced',
+          x.attendance ? present + ' present' : 'no attendance'].join(', ');
+}
+async function prHeld(spec){
+  const [company, day, what] = String(spec).split('|');
+  try {
+    await api(PR_API + 'held', { method: 'POST', body: { company, day, take: what === 'take' } });
+    toast(what === 'take' ? 'Sender\'s version taken' : 'Kept as it is', what === 'take' ? 'The Google Sheet shows it in a few seconds.' : 'The sender\'s change was dropped.', 'ok', 3500);
+  } catch (e) { toast('Not done', e.message, 'warn', 5000); }
+  await prLoad();
+  if (what === 'take') setTimeout(prLoad, 8000);
+}
+// the first Monday a month's own sheet starts with (the week of the 1st stays with the old month unless the 1st is a Sunday or Monday)
+function prMonthStart(iso){
+  const d = new Date(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, 1)), w = d.getUTCDay();
+  d.setUTCDate(1 + (w === 1 ? 0 : w === 0 ? 1 : 8 - w)); return d.toISOString().slice(0, 10);
+}
+
 async function prDownload(month, label){
   try {
     const res = await fetch(API_BASE + PR_API + 'month-file?month=' + encodeURIComponent(month), { headers: { Authorization: getToken() } });
@@ -119,7 +144,10 @@ function prFilesCard(d, can){
   if (PR.upBusy) upHtml = `<div class="small muted" style="margin-top:10px">Reading the file${PR.files.length === 1 ? '' : 's'}...</div>`;
   else if (up) {
     const lines = (up.files || []).map(f => f.error ? `<div style="color:var(--danger)">&#10007; <b>${esc(f.company || '')}</b> ${esc(f.file_name)}: ${esc(f.error)}</div>`
-      : `<div style="color:var(--ok)">&#10003; <b>${esc(f.company)}</b> ${esc([(f.new || []).length ? (f.new || []).length + ' new day' + ((f.new || []).length === 1 ? '' : 's') : '', (f.changed || []).length ? (f.changed || []).length + ' changed' : ''].filter(Boolean).join(', ') || 'nothing new (already in)')}.</div>`)
+      : `<div style="color:var(--ok)">&#10003; <b>${esc(f.company)}</b> ${esc([(f.new || []).length ? (f.new || []).length + ' new day' + ((f.new || []).length === 1 ? '' : 's') : '', (f.changed || []).length ? (f.changed || []).length + ' changed' : ''].filter(Boolean).join(', ') || 'nothing new (already in)')}.`
+        + ((f.held || []).length ? ` <span style="color:var(--warn)">${(f.held || []).length} change${(f.held || []).length === 1 ? '' : 's'} to days edited in the Google Sheet wait for you.</span>` : '')
+        + ((f.other || []).length ? ` <span class="muted">${(f.other || []).length} row${(f.other || []).length === 1 ? '' : 's'} of another month ignored.</span>` : '')
+        + ((f.ahead || []).length ? ` <span class="muted">${(f.ahead || []).length} day${(f.ahead || []).length === 1 ? '' : 's'} dated after today ignored.</span>` : '') + `</div>`)
       .concat((up.rejected || []).map(r => `<div style="color:var(--danger)">&#10007; ${esc(r.file_name || 'A file')}: ${esc(r.error)}</div>`));
     if (!lines.length) lines.push(`<div style="color:var(--danger)">&#10007; ${esc(up.error || 'Not uploaded.')}</div>`);
     upHtml = `<div class="small" style="margin-top:10px;line-height:1.6">${lines.join('')}</div>`;
@@ -163,6 +191,13 @@ function prTodoCard(d){
   const miOpen = window.MI && window.MI.data ? (window.MI.data.days || []).filter(x => x.open) : [];
   if (miOpen.length) row('Machine issues to check', miOpen.reduce((s2, x) => s2 + x.open, 0) + ' to do on ' + miOpen.map(x => esc(prDay(x.day))).join(', ')
     + '. Paste Engineering&#39;s report, check each issue, then Move to jobs; once the OEE file is in, reconcile the stops it does not agree on.', `<a class="btn btn-primary btn-sm" href="#/issues">Open</a>`);
+  // 111: a sender changed a day that is more than 7 days old, or one edited in the Google Sheet: the user chooses
+  (d.held || []).forEach(h => row(esc(h.company) + ' report, ' + esc(prDay(h.day)) + ': the sender changed this day',
+    (h.reason === 'edited in the Google Sheet' ? 'Someone edited this day in the Google Sheet, so the sender\'s change waits for you.'
+      : 'The change is for a day more than 7 days old, so it waits for you.')
+    + `<div class="tiny" style="margin-top:4px">Now: ${esc(prBrief(h.now))}<br>Sender's: ${esc(prBrief(h.sender))} <span class="muted">(${esc(h.file_name || '')}, ${esc(prWhen(h.received_at))})</span></div>`,
+    prCan() ? `<div class="row" style="gap:6px"><button class="btn btn-ghost btn-sm" data-held="${esc(h.company)}|${esc(h.day)}|keep">Keep what is there</button>`
+      + `<button class="btn btn-primary btn-sm" data-held="${esc(h.company)}|${esc(h.day)}|take">Take the sender's</button></div>` : ''));
   if (e.waiting) row('Machine names to choose', e.waiting + ' OKL stop' + (e.waiting === 1 ? '' : 's') + ' wait for Engineering to choose the machine (Engineering > Settings > Daily report machine names).',
     `<a class="btn btn-ghost btn-sm" href="${eng}">Open Engineering</a>`);
   return `<div class="card"><div class="card-h"><div><h3>Waiting for you</h3></div>${rows.length ? `<span class="badge b-warn">${rows.length}</span>` : ''}</div>
@@ -182,9 +217,19 @@ function prDraftCard(key, title, m){
 function prSheetCard(d){
   const sh = d.sheet || {}, month = sh.month ? PR_MONTH[Number(String(sh.month).slice(5, 7)) - 1] : '';
   const months = (d.months || []).map(f => `<button class="btn btn-ghost btn-sm" data-month="${esc(f.month)}" data-label="${esc(f.label)}">${I.arrowDown} ${esc(f.label)} (Excel)</button>`).join(' ');
+  // 111: while the week across two months is still going, the sheet stays on the old month (it has that week's new days too)
+  let stay = '';
+  if (sh.month && d.report_day && String(d.report_day).slice(0, 7) > String(sh.month).slice(0, 7)) {
+    const next = String(d.report_day).slice(0, 7) + '-01', start = prMonthStart(next), nm = PR_MONTH[+next.slice(5, 7) - 1];
+    stay = `<div class="notice info" style="margin-bottom:10px">${I.info}<div>The sheet stays on <b>${esc(month)}</b> until the week that runs into ${esc(nm)} is over: it has those ${esc(nm)} days too.
+      ${esc(nm)}'s sheet starts with <b>${esc(prLong(start))}</b> (its report comes in the next working day); ${esc(month)} is then kept here as Excel.</div></div>`;
+  }
+  const edits = (d.sheet_edits || []).slice(0, 8).map(x => esc(x.company) + ' ' + esc(prDay(x.day))).join(', ');
   return `<div class="card"><div class="card-h"><div><h3>Google Sheet</h3><div class="sub">${esc(month)}${sh.written_at ? ': updated ' + esc(prWhen(sh.written_at)) : ': fills when a file comes in'}</div></div>
       <a class="btn btn-ghost btn-sm" target="_blank" rel="noopener" href="https://docs.google.com/spreadsheets/d/11c43m-WEgAgTzcJr2nP0LQzr7De4ZVZ7MqngACq3Npg/edit">${I.externalLink} Open</a></div>
-    <div class="card-b small">${months ? `<div class="muted" style="margin-bottom:8px">Finished months, kept when the sheet moves on (for the Dropbox folder):</div>${months}` : '<span class="muted">The finished month can be downloaded here once the sheet moves to the next month.</span>'}</div></div>`;
+    <div class="card-b small">${stay}
+      ${edits ? `<div class="muted" style="margin-bottom:10px">Edited in the sheet (kept; the sender's later changes to these days wait for you): ${edits}</div>` : ''}
+      ${months ? `<div class="muted" style="margin-bottom:8px">Finished months, kept when the sheet moves on (for the Dropbox folder):</div>${months}` : '<span class="muted">The finished month can be downloaded here once the sheet moves to the next month.</span>'}</div></div>`;
 }
 
 function viewProdReport(){
@@ -216,5 +261,6 @@ function prBind(){
   const up = $('#prUp'); if (up) up.onclick = prUpload;
   $$('[data-copy]').forEach(b => { b.onclick = () => prCopy(b.dataset.copy); });
   $$('[data-month]').forEach(b => { b.onclick = () => prDownload(b.dataset.month, b.dataset.label); });
+  $$('[data-held]').forEach(b => { b.onclick = () => { b.disabled = true; prHeld(b.dataset.held); }; });
 }
 route('/report', viewProdReport);
