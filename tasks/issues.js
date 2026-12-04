@@ -36,12 +36,15 @@ function miMinutes(v){
 }
 function miParse(text){
   const raw = String(text || '').replace(/\r/g, '').replace(/[•●▪‣]/g, '*');
-  const res = { date: null, prepared_by: '', entries: [], pending: '', total_stated: null, flags: [] };
+  const res = { date: null, prepared_by: '', shift: '', entries: [], pending: '', total_stated: null, flags: [] };
   const dm = raw.match(/date\s*:\s*\[?\s*(\d{1,2})\s*[\/.\-]\s*(\d{1,2})\s*[\/.\-]\s*(\d{2,4})/i);
   if (dm) { const y = dm[3].length === 2 ? 2000 + +dm[3] : +dm[3]; if (+dm[2] >= 1 && +dm[2] <= 12 && +dm[1] >= 1 && +dm[1] <= 31) res.date = y + '-' + miTwo(dm[2]) + '-' + miTwo(dm[1]); }
   if (!res.date) res.flags.push('No date found ("Date: [19/11/2026]").');
   const pb = raw.match(/prepared\s*by\s*:\s*\[?([^\]\n]*)\]?/i);
   res.prepared_by = pb ? pb[1].trim() : '';
+  // 124: the shift, from the heading (before the first machine): "NIGHT SHIFT", "Morning shift", "Day shift"
+  const top = raw.split(/\n\s*1\s*[.)]/)[0];
+  res.shift = /\bnight\b|\bnite\b|\bn\s*\/\s*s\b/i.test(top) ? 'night' : /\bmorning\b|\bday\s*shift\b|\bd\s*\/\s*s\b/i.test(top) ? 'day' : '';
   // split: the summary, then one block per numbered machine ("1. WIFA", "2. . [WIFA]", "3. CHE-MEI 1")
   const sumAt = raw.search(/daily\s+summary/i);
   const body = sumAt >= 0 ? raw.slice(0, sumAt) : raw, summary = sumAt >= 0 ? raw.slice(sumAt) : '';
@@ -80,6 +83,14 @@ function miParse(text){
       e.flags.push('Says ' + e.minutes_stated + ' min; the times give ' + e.minutes + ' min.');
     if (!e.status) e.flags.push('No status given.');
     if (!e.action) e.flags.push('No action written.');
+    // 113: one entry with several times and as many problems ("1) ... 2) ..." or "a; b; c") = several stops: one entry each
+    const parts = e.windows.length > 1 ? miParts(e.problem) : [];
+    if (parts.length === e.windows.length) {
+      const mins = (String(f.downtime || '').match(/\d+\s*(?:h|hr|hrs|hour|hours|m|min|mins|minutes)\b[^,;\n]*/gi) || []).map(miMinutes);
+      e.windows.forEach((w, j) => res.entries.push(Object.assign({}, e, { problem: parts[j], windows: [w], minutes: (miHMm(w.to) - miHMm(w.from) + 1440) % 1440,
+        minutes_stated: mins.length === e.windows.length ? mins[j] : null, flags: e.flags.filter(x => !/^Says /.test(x)).concat(['One of ' + e.windows.length + ' problems written in one entry: read as its own stop.']) })));
+      return;
+    }
     res.entries.push(e);
   });
   const pend = summary.match(/pending[^:\n]*:\s*\[?([^\]\n]*)\]?/i);
@@ -92,27 +103,40 @@ function miParse(text){
   if (!res.entries.length) res.flags.push('No machine found. Each machine starts on its own line with a number: "1. WIFA".');
   return res;
 }
+// "1) cutter 2) sealing" / "cutter; sealing" / one per line -> the parts (only when clearly listed)
+function miParts(v){
+  const s = String(v || '').trim();
+  let parts = s.split(/\s*(?:^|\s)\(?\d{1,2}[.)]\s+/).map(x => x.trim()).filter(Boolean);
+  if (parts.length < 2) parts = s.split(/\s*(?:;|\n|\s\/\s)\s*/).map(x => x.trim()).filter(Boolean);
+  return parts.length >= 2 ? parts : [];
+}
 function miHMm(t){ const p = String(t || '').split(':'); return (+p[0]) * 60 + (+p[1] || 0); }
 if (typeof module !== 'undefined' && module.exports) { module.exports = { miParse, miTimes, miMinutes }; }
 
 /* ---------------- the page ---------------- */
 if (typeof window !== 'undefined') {
 
-const MI = { data: null, err: '', loading: false, day: '', busy: false, paste: '', parsed: null, repaste: false, showRaw: false, showMoved: false, howOpen: null,
+const MI = { data: null, err: '', loading: false, day: '', busy: false, paste: '', parsed: null, repaste: false, shift: '', showRaw: false, showMoved: false, howOpen: null,
   rc: {}, rcEdit: {} };   // 104: Reconcile choices being made (issue id -> {decision, reason, job, dup_of}); decisions reopened
 const MI_API = '/webhook/production/api/issues';
 const MI_EXAMPLE = 'ENGINEERING DAILY ACTIVITY REPORT FOR MAINTENANCE\n\nDate: [18/11/2026]\nPrepared by: [Chukwudi, Joseph and Victor]\n\n1. KUNGLONG 2\nProblem: [Power switch issue]\nOccurred: [09:42 am]\nResolved: [10:03 am]\nDowntime: [21 mins]\nAction Taken: [glued the push lever]\nStatus: Resolved\nFollow-up: [Spare part required]\n\n2. WIFA\nProblem: [Vibrating table]\nOccurred: [9:15AM] - [1:45PM]\nResolved: [11:53AM] - [2:10PM]\n...\n\nDAILY SUMMARY\nTotal Downtime: [254 mins]';
+// 113: what a stop was. Machine: the operator fixed it, or Engineering (a job to fill in Calls and jobs > To fill); Operational; Delete.
 const MI_DEC = {
-  job_fill: 'Fill the job\'s empty fields', job_new: 'New job, filled from Engineering\'s report', job_empty: 'New job for Engineering to fill',
-  keep: 'Not a job: keep it here', operator: 'Not a job: the operator fixed it', not_machine: 'Not a job: not a machine issue',
+  operator: 'Machine: the operator fixed it', job_new: 'Machine: Engineering fills it in', job_fill: 'Machine: Engineering (the job that exists)',
+  operational: 'Operational', delete: 'Delete (vague or a duplicate)',
+  job_empty: 'Machine: Engineering fills it in', keep: 'Kept here', not_machine: 'Operational',
 };
+const MI_DEC_BTN = [['operator', 'Operator fixed it', 'Machine stop the operator fixed: stays here; counts for Engineering and the RCAs'],
+  ['job_new', 'Engineering', 'Machine stop Engineering worked on: a job for them to fill in (Calls and jobs > To fill), with what their report said'],
+  ['operational', 'Operational', 'Not a machine fault (waiting, set-up, material...): never goes to Engineering'],
+  ['delete', 'Delete', 'Vague or the same stop twice: counted nowhere']];
 // 104: Reconcile with the OEE file (one record per stop; the OEE file's minutes are final once it is uploaded)
 const MI_RECON = { job: 'Machine: a job for Engineering (new or linked)', operator: 'Machine: the operator fixed it', operational: 'Operational (choose the reason)',
   idle: 'Idle', planned: 'Planned', duplicate: 'Same stop as...', not_stop: 'Not a stop' };
-const MI_NEED = { oee_only: ['Only in the OEE file', 'The OEE file has this stop; neither report does. Say what it was.'],
-  not_in_oee: ['Not in the OEE file', 'The reports have this stop; the OEE file of that day does not. Say what it was.'],
-  class: ['The OEE file calls it operational', 'It became an Engineering job, but the OEE file puts it under operational downtime. Say which is right.'] };
-const MI_STATUS = { live: 'Live', reported: 'Reported', reconciled: 'Reconciled' };
+const MI_NEED = {};
+const MI_STATUS = { live: 'Live', reported: 'Processed', reconciled: 'OEE file in' };
+const MI_FLAG = { no_report: 'OKL report not in', no_eng_report: 'Engineering\'s report not pasted', not_processed: 'Not processed', eng_total_wrong: 'Engineering\'s total does not add up',
+  oee_gap: 'Reports and the OEE file differ' };
 const MI_OEE_COLOR = '#6250d6';
 function miCan(){ return levelOf('tasks.issues') === 'edit'; }
 function miHere(){ const p = currentPath().split('?')[0]; return p === '/issues' || p === '/report/issues'; }
@@ -159,8 +183,8 @@ function miHow(){
       <div class="row" style="gap:14px;flex-wrap:wrap;align-items:flex-start">
         ${step(1, 'Pick the day', 'The days below. The OKL report\'s machine stops are already here once the file came in (Daily production report > Check mailbox).')}
         ${step(2, 'Paste Engineering\'s report', 'Copy their WhatsApp message as it is and paste it. Check what was read, then <b>Save</b>. Anything odd is marked in orange.')}
-        ${step(3, 'Check each issue, then Move to jobs', 'Each issue says what will happen. Change it where needed, then <b>Move to jobs</b>. Nothing reaches Engineering before that.')}
-        ${step(4, 'Reconcile with the OEE file', 'When the OEE file of the month is uploaded, the stops that do not match wait here. Say what each one was; the OEE minutes become final.')}
+        ${step(3, 'Say what each stop was, then Process', '<b>Operator fixed it</b>, <b>Engineering</b> (a job they fill in), <b>Operational</b> or <b>Delete</b>. Then <b>Process the day</b>. Nothing reaches Engineering before that.')}
+        ${step(4, 'The OEE file adds the rest', 'When the OEE file comes in, its planned, idle and operational time is added by itself and replaces the reports\' operational stops. Its machine time is only a check (Downtime check).')}
       </div>
       <div class="small muted" style="margin-top:10px">Full steps: <a href="#/help">How to use</a> > Machine issues.</div></div></div>`;
 }
@@ -184,29 +208,46 @@ function miDayBar(days){
     ${oklInfo('Shown: every day with something left to do, and the last 7 days. A finished older day folds away; open it with Older day.')}</div>`;
 }
 
+// 124 (4 Dec 2026): two Engineering reports a day, the morning (day) shift's and the night shift's; each is pasted on its own
+const MI_SHIFT = { day: 'morning', night: 'night' };
+function miEngReports(d){ return [['day', d.eng], ['night', d.eng_night]].filter(([, e]) => e); }
 function miEngCard(d, can){
-  const e = d.eng;
-  if (e && !MI.repaste && !MI.parsed) {
-    const ppl = (e.people || []).map(p => p.name ? `<b>${esc(p.said)}</b> = ${esc(p.name)}` : `<b>${esc(p.said)}</b> <span style="color:var(--warn)">(not found in Engineering)</span>`).join(', ');
+  const reps = miEngReports(d);
+  const pasting = can && (MI.parsed || MI.repaste || !reps.length);
+  const summary = reps.filter(([sh]) => !(pasting && MI.shift === sh)).map(([sh, e]) => {
+    const ppl = (e.people || []).map(p => p.name ? `<b>${esc(p.said)}</b> = ${esc(p.name)}`
+      : (p.many || []).length ? `<b>${esc(p.said)}</b> <span style="color:var(--warn)">(${p.many.length} people in Engineering: ${esc(p.many.join(' or '))}. Left off: ask them to write the surname, then paste again)</span>`
+      : `<b>${esc(p.said)}</b> <span style="color:var(--warn)">(not found in Engineering)</span>`).join(', ');
     const tot = e.total_stated != null && e.total != null && Math.abs(e.total_stated - e.total) > 2
       ? ` <span style="color:var(--warn)">(the summary says ${e.total_stated} min)</span>` : '';
-    return `<div class="card" style="margin-bottom:14px"><div class="card-h"><div><h3>Engineering's report ${I.check}</h3>
-        <div class="sub">Pasted ${esc(prWhen(e.pasted_at))}${e.pasted_by ? ' by ' + esc(e.pasted_by) : ''}. ${(d.issues || []).reduce((s, i) => s + i.lines.filter(l => l.kind === 'eng').length, 0)} machines, ${e.total || 0} min of repair time${tot}.</div></div>
-        ${can ? `<div class="row" style="gap:6px"><button class="btn btn-ghost btn-sm" id="miRaw">${MI.showRaw ? 'Hide the text' : 'Show the text'}</button><button class="btn btn-ghost btn-sm" id="miRepaste">Paste again</button></div>` : ''}</div>
+    const n = (d.issues || []).reduce((s, i) => s + i.lines.filter(l => l.kind === 'eng' && (l.shift || 'day') === sh).length, 0);
+    const open = MI.showRaw === sh;
+    return `<div class="card" style="margin-bottom:14px"><div class="card-h"><div><h3>Engineering's ${MI_SHIFT[sh]} report ${I.check}</h3>
+        <div class="sub">Pasted ${esc(prWhen(e.pasted_at))}${e.pasted_by ? ' by ' + esc(e.pasted_by) : ''}. ${n} machines, ${e.total || 0} min of repair time${tot}.</div></div>
+        ${can ? `<div class="row" style="gap:6px"><button class="btn btn-ghost btn-sm" data-mi-raw="${sh}">${open ? 'Hide the text' : 'Show the text'}</button><button class="btn btn-ghost btn-sm" data-mi-repaste="${sh}">Paste again</button></div>` : ''}</div>
       <div class="card-b small">
-        ${ppl ? `<div>Prepared by: ${ppl}. ${oklInfo('The people who wrote the report. They are put on the new jobs as the technicians.\nA name not found in Engineering is left off; check the spelling in their report or in HR.')}</div>` : ''}
+        ${ppl ? `<div>Prepared by: ${ppl}. ${oklInfo('The people who wrote this shift\'s report. They are put on its new jobs as the technicians, and get the WhatsApp about them.\nA name not found in Engineering is left off; check the spelling in their report or in HR.')}</div>` : ''}
         ${e.pending ? `<div style="margin-top:6px">Pending: ${esc(e.pending)}</div>` : ''}
-        ${MI.showRaw ? `<pre style="white-space:pre-wrap;margin-top:10px;font-size:12.5px;background:var(--surface-3, #F6F8F6);padding:10px;border-radius:var(--r-sm)">${esc(e.raw || '')}</pre>` : ''}
+        ${open ? `<pre style="white-space:pre-wrap;margin-top:10px;font-size:12.5px;background:var(--surface-3, #F6F8F6);padding:10px;border-radius:var(--r-sm)">${esc(e.raw || '')}</pre>` : ''}
       </div></div>`;
+  }).join('');
+  if (!can) return summary || `<div class="notice info" style="margin-bottom:14px">${I.info}<div>Engineering's report is not pasted for this day yet.</div></div>`;
+  if (!pasting) {
+    const missing = ['day', 'night'].find(sh => !reps.some(([x]) => x === sh));
+    return summary + (missing ? `<div style="margin:-4px 0 14px"><button class="btn btn-ghost btn-sm" data-mi-repaste="${missing}">${I.plus} Paste the ${MI_SHIFT[missing]} shift's report</button></div>` : '');
   }
-  if (!can) return e ? '' : `<div class="notice info" style="margin-bottom:14px">${I.info}<div>Engineering's report is not pasted for this day yet.</div></div>`;
   const p = MI.parsed;
+  const sh = MI.shift || (p && p.shift) || (d.eng ? 'night' : 'day');
   let preview = '';
   if (p) {
     const other = p.date && p.date !== MI.day;
+    const again = reps.some(([x]) => x === sh);
     preview = `<div style="margin-top:12px">
       ${p.flags.length ? `<div class="notice warn" style="margin-bottom:10px">${I.alert}<div>${p.flags.map(esc).join('<br>')}</div></div>` : ''}
       ${other ? `<div class="notice info" style="margin-bottom:10px">${I.info}<div>The report is dated <b>${esc(miDayLabel(p.date))}</b>, not ${esc(miDayLabel(MI.day))}. It will be saved to <b>${esc(miDayLabel(p.date))}</b>.</div></div>` : ''}
+      <div class="field" style="margin-bottom:8px"><span class="lbl">Which shift's report?</span>
+        <div class="seg">${['day', 'night'].map(x => `<button type="button" class="${sh === x ? 'on' : ''}" data-mi-shift="${x}">${x === 'day' ? 'Morning' : 'Night'}</button>`).join('')}</div>
+        <div class="tiny muted" style="margin-top:4px">${p.shift && !MI.shift ? 'Read from the report. ' : ''}${again ? `It replaces the ${MI_SHIFT[sh]} report's lines not processed yet.` : `Its writers become the technicians of its jobs.`}</div></div>
       <div class="small" style="margin-bottom:6px">Read: <b>${p.entries.length}</b> machine${p.entries.length === 1 ? '' : 's'}${p.prepared_by ? ', prepared by ' + esc(p.prepared_by) : ''}. Check them, then save.</div>
       <div class="tbl-wrap"><table class="tbl" style="min-width:640px"><thead><tr><th>Machine</th><th>Problem</th><th>Times</th><th>Minutes</th><th>Status</th></tr></thead><tbody>
       ${p.entries.map(x => `<tr><td><b>${esc(x.machine)}</b></td><td class="small">${esc(x.problem)}</td>
@@ -215,12 +256,12 @@ function miEngCard(d, can){
         <td class="small">${esc(x.status || '-')}${x.flags.length ? `<div style="color:var(--warn);margin-top:3px">${x.flags.map(esc).join('<br>')}</div>` : ''}</td></tr>`).join('')}
       </tbody></table></div>
       <div class="row" style="gap:8px;margin-top:10px">
-        <button class="btn btn-primary" id="miPasteSave" ${!p.entries.length || MI.busy ? 'disabled' : ''}>Save to ${esc(miDayLabel(p.date || MI.day))}</button>
+        <button class="btn btn-primary" id="miPasteSave" ${!p.entries.length || MI.busy ? 'disabled' : ''}>Save the ${MI_SHIFT[sh]} report to ${esc(miDayLabel(p.date || MI.day))}</button>
         <button class="btn btn-ghost" id="miPasteCancel">Cancel</button></div></div>`;
   }
-  return `<div class="card" style="margin-bottom:14px"><div class="card-h"><div><h3>Engineering's report</h3>
-      <div class="sub">${e ? 'Pasting again replaces the lines not moved yet.' : 'Paste their "Daily activity report for maintenance" for this day, exactly as they sent it.'}</div></div>
-      ${e ? `<button class="btn btn-ghost btn-sm" id="miPasteCancel">Cancel</button>` : ''}</div>
+  return summary + `<div class="card" style="margin-bottom:14px"><div class="card-h"><div><h3>Engineering's ${MI.shift ? MI_SHIFT[MI.shift] + ' ' : ''}report</h3>
+      <div class="sub">Paste their "Daily activity report for maintenance" for this day, exactly as they sent it: the morning and the night shift's reports one at a time.</div></div>
+      ${reps.length ? `<button class="btn btn-ghost btn-sm" id="miPasteCancel">Cancel</button>` : ''}</div>
     <div class="card-b">
       <textarea class="inp" id="miPaste" rows="${p ? 4 : 9}" style="width:100%;font-family:var(--mono);font-size:12.5px" placeholder="${esc(MI_EXAMPLE)}">${esc(MI.paste)}</textarea>
       ${p ? '' : `<button class="btn btn-primary" id="miRead" style="margin-top:10px">Read the report</button>`}
@@ -233,11 +274,11 @@ function miLineHtml(l, iss, d, can){
   const pick = !l.asset && can && !iss.moved_at
     ? `<div style="margin-top:6px"><select class="inp" data-mi-asset="${l.id}" style="min-width:200px;padding:5px 8px"><option value="">Choose the machine...</option>${(d.assets || []).map(a => `<option value="${esc(a.code)}">${esc(a.name)}</option>`).join('')}</select>
        <label class="tiny" style="display:block;margin-top:3px"><input type="checkbox" data-mi-remember="${l.id}" checked> Remember "${esc(l.machine_text || '')}" for next time</label></div>` : '';
-  const head = `<div class="tiny muted" style="text-transform:uppercase;letter-spacing:.05em;font-weight:700${l.kind === 'oee' ? ';color:' + MI_OEE_COLOR : ''}">${l.kind === 'prod' ? 'OKL production report' : l.kind === 'oee' ? 'OEE file' : 'Engineering\'s report'}</div>`;
+  const head = `<div class="tiny muted" style="text-transform:uppercase;letter-spacing:.05em;font-weight:700${l.kind === 'oee' ? ';color:' + MI_OEE_COLOR : ''}">${l.kind === 'prod' ? 'OKL production report' : l.kind === 'oee' ? 'OEE file' : 'Engineering\'s ' + (l.shift === 'night' ? 'night ' : d.eng_night ? 'morning ' : '') + 'report'}</div>`;
   const sep = l.kind === 'oee'
     ? (can && iss.lines.length > 1 ? `<button class="btn btn-ghost btn-sm" data-mi-oee-split="${l.id}" title="Not this stop: the OEE line becomes a stop of its own">Take off</button>` : '')
     : (can && !iss.moved_at && iss.lines.length > 1 ? `<button class="btn btn-ghost btn-sm" data-mi-split="${l.id}" title="Take this line out of the pair: it becomes an issue on its own">Separate</button>` : '');
-  const edit = can && !iss.moved_at && l.kind === 'eng' ? `<button class="btn btn-ghost btn-sm" data-mi-edit="${l.id}">Correct</button>` : '';
+  const edit = can && !iss.moved_at && l.kind === 'eng' ? `<button class="btn btn-ghost btn-sm" data-mi-edit="${l.id}">Correct</button>${(l.windows || []).length > 1 ? ` <button class="btn btn-ghost btn-sm" data-mi-engsplit="${l.id}" title="Several problems in one entry: one stop per time">Split</button>` : ''}` : '';
   const flags = (l.flags || []).length ? `<div class="small" style="color:var(--warn);margin-top:4px">${I.alert} ${(l.flags || []).map(esc).join('<br>')}</div>` : '';
   if (l.kind === 'oee') {
     const pickO = !l.asset && can
@@ -261,16 +302,18 @@ function miLineHtml(l, iss, d, can){
     <div class="small" style="margin-top:4px">${body}</div>${pick}${flags}</div>`;
 }
 
-function miChoices(iss){
-  const hasEng = iss.lines.some(l => l.kind === 'eng'), out = [];
-  if (iss.job_id) out.push('job_fill');
-  if (hasEng) out.push('job_new');
-  out.push('job_empty', 'keep');
-  if (!hasEng) out.push('operator');
-  out.push('not_machine');
-  return out;
+function miDecLabel(k, iss){ return k === 'job_fill' && iss.job_id ? 'Machine: Engineering (fills ' + iss.job_id + ')' : MI_DEC[k] || k; }
+function miDecButtons(iss){
+  const eff = iss.effective, sug = iss.decision === 'auto';
+  const btn = ([k, l, tip]) => {
+    const key = k === 'job_new' && iss.job_id ? 'job_fill' : k, on = eff === key || (k === 'job_new' && eff === 'job_fill');
+    const label = k === 'job_new' && iss.job_id ? 'Engineering (' + iss.job_id + ')' : l;
+    return `<button type="button" class="btn btn-sm ${on ? 'btn-primary' : 'btn-ghost'}" data-mi-dec-b="${iss.id}" data-v="${key}" title="${esc(tip)}" style="${on ? '' : 'border:1px solid var(--line)'}">${esc(label)}</button>`;
+  };
+  return `<div class="row" style="gap:6px;flex-wrap:wrap;align-items:center"><span class="tiny muted" style="text-transform:uppercase;letter-spacing:.05em;font-weight:700">Machine</span>${MI_DEC_BTN.slice(0, 2).map(btn).join('')}
+    <span class="tiny muted" style="margin-left:6px">or</span>${MI_DEC_BTN.slice(2).map(btn).join('')}
+    ${sug ? '<span class="tiny muted">(suggested)</span>' : `<button class="btn btn-ghost btn-sm" data-mi-dec-auto="${iss.id}">Back to suggested</button>`}</div>`;
 }
-function miDecLabel(k, iss){ return k === 'job_fill' && iss.job_id ? 'Fill ' + iss.job_id + '\'s empty fields' : MI_DEC[k]; }
 function miJobLine(j){
   const src = { call: 'floor call', stop: 'machine stop', console: 'console job', report: 'from a report', import: 'imported' }[j.source] || j.source;
   return esc(j.job_id) + ' · ' + esc(j.asset_name || j.asset_code || '') + ' · ' + esc(src) + (j.at ? ' ' + esc(prTime(j.at)) : '') + ' · ' + esc(j.status) + (j.what ? ' · ' + esc(String(j.what).slice(0, 50)) : '');
@@ -284,15 +327,28 @@ function miFactsHtml(iss, can){
   if (f.reason) reason = `Reason: <b>${esc(f.reason)}</b> <span class="muted">(${esc(how)})</span>${can ? ` <button class="btn btn-ghost btn-sm" data-mi-reason="${iss.id}">Change</button>` : ''}`;
   else if (iss.suggest) reason = `Reason: <span style="color:var(--warn)">${esc(iss.suggest)}?</span> <span class="muted">(closest in the reasons list)</span>${can ? ` <button class="btn btn-ghost btn-sm" data-mi-reason-ok="${iss.id}">Yes, that</button> <button class="btn btn-ghost btn-sm" data-mi-reason="${iss.id}">Choose another</button>` : ''}`;
   else reason = `Reason: <span class="muted">not in the reasons list</span>${can ? ` <button class="btn btn-ghost btn-sm" data-mi-reason="${iss.id}">Choose</button>` : ''}`;
-  const src = f.oee_minutes != null ? 'OEE file' : f.report_minutes != null ? 'daily report' : f.eng_minutes != null ? 'Engineering\'s report' : 'the job';
-  const differ = f.minutes_differ ? ` <span style="color:var(--warn)">(the report says ${f.report_minutes != null ? f.report_minutes : f.eng_minutes} min)</span>` : '';
-  const cls = { Machine: 'Machine downtime', Operational: 'Operational downtime', Idle: 'Idle', Planned: 'Planned', none: 'Not a stop', duplicate: 'Same stop as another (not counted)' }[f.class] || f.class || '';
+  // 125 (4 Dec 2026): one downtime figure: typed, else Engineering's report (all its lines), else the daily report
+  const src = { typed: 'typed', eng: 'Engineering\'s report', prod: 'daily report', oee: 'OEE file', job: 'the job' }[f.minutes_from] || '';
+  const edit = can && !iss.moved_at;
+  const pick = (label, v) => v == null ? '' : edit && v !== f.minutes
+    ? `<button class="btn btn-ghost btn-sm" data-mi-min-pick="${iss.id}" data-v="${v}" title="Use this">${label} ${v}</button>`
+    : `<span class="muted">${label} ${v}</span>`;
+  const both = f.report_minutes != null && f.eng_minutes != null;
+  const differ = both ? ` <span${f.report_minutes !== f.eng_minutes ? ' style="color:var(--warn)"' : ''}>${pick('Engineering', f.eng_minutes)} · ${pick('Daily report', f.report_minutes)}</span>`
+    : f.minutes_from === 'typed' ? ` <span class="muted">${f.eng_minutes != null ? 'Engineering ' + f.eng_minutes : f.report_minutes != null ? 'Daily report ' + f.report_minutes : ''}</span>` : '';
+  const minBox = edit
+    ? `<input class="inp" type="number" min="0" max="1440" step="1" data-mi-min="${iss.id}" value="${f.minutes != null ? f.minutes : ''}" style="width:78px;padding:4px 8px;display:inline-block"> min`
+      + (f.minutes_from === 'typed' ? ` <button class="btn btn-ghost btn-sm" data-mi-min-clear="${iss.id}" title="Back to the reports' figure">Undo typed</button>` : '')
+    : `<b>${f.minutes != null ? f.minutes : '?'} min</b>`;
+  const cls = { Machine: 'Machine downtime', Operational: 'Operational downtime', Idle: 'Idle', Planned: 'Planned', none: 'Not a stop', duplicate: 'Same stop as another (not counted)',
+    deleted: 'Deleted (not counted)', replaced: 'Replaced by the OEE file (not counted)' }[f.class] || f.class || '';
   return `<div class="small" style="margin-top:8px;display:flex;gap:14px;flex-wrap:wrap;align-items:center">
       <span>${reason} ${oklInfo('The reason from Settings > Downtime reasons (all spellings of a reason together), so RCAs and the Pareto count it once.\nA word match is only a suggestion until you say yes; then this spelling is remembered in the list.')}</span>
-      <span>${esc(cls)} · <b>${f.minutes != null ? f.minutes : '?'} min</b> <span class="muted">(${esc(src)})</span>${differ}</span></div>`;
+      <span>${esc(cls)} · ${minBox} <span class="muted">(${esc(src)})</span>${differ} ${oklInfo('The downtime of this stop: Engineering\'s report (all its lines added), else the daily production report. When they differ, tap the right one or type it.\nThat figure goes into the system: the job, the OEE dashboard and the RCAs.')}</span></div>`;
 }
 function miReconHtml(iss, d, can){
   const f = iss.facts || {};
+  if (!iss.recon && !iss.dup_of && !MI.rcEdit[iss.id]) return '';   // 113: no more Reconcile; decisions made before still show
   if (!f.oee_in || !iss.moved_at) return '';
   const done = iss.recon || iss.dup_of;
   if (done && !MI.rcEdit[iss.id]) {
@@ -338,15 +394,15 @@ function miIssueHtml(iss, d, can){
   const kind = (hasProd && hasEng ? '<span class="badge b-ok">In both reports</span>'
     : hasProd ? `<span class="badge b-warn">Only in the production report</span> ${oklInfo('Engineering did not report this stop. Often the operator fixed it.\nIt does not become a job unless you choose one. It stays here for the Process Improvement work.')}`
     : hasEng ? `<span class="badge">Only in Engineering's report</span>`
-    : `<span class="badge" style="background:#efedfb;color:${MI_OEE_COLOR}">Only in the OEE file</span>${iss.job_id ? ' <span class="badge b-info">+ floor call</span>' : ''}`) + oeeTag;
+    : `<span class="badge" style="background:#efedfb;color:${MI_OEE_COLOR}">OEE file</span>`) + oeeTag;
   let job = '';
   if (iss.job) job = `<div class="small" style="margin-top:8px">${I.check} Linked job: <a href="../engineering/#/jobs/${esc(iss.job.job_id)}" target="_blank" rel="noopener">${miJobLine(iss.job)}</a>
       ${oklInfo('A job that already exists for this machine on this day (a floor call, a stop or a job started in the console).\nOn Move to jobs only its EMPTY fields are filled; nothing in it is overwritten.')}</div>`;
   let ctl = '';
   if (moved) {
-    const what = { job_fill: 'Filled ' + (iss.job_id || ''), job_new: 'New job ' + (iss.job_id || ''), job_empty: 'Job ' + (iss.job_id || '') + ' for Engineering to fill',
-                   keep: 'Kept here', operator: 'Kept here: the operator fixed it', not_machine: 'Kept here: not a machine issue',
-                   oee: iss.job_id ? 'From the OEE file, with the floor call ' + iss.job_id : 'From the OEE file' }[iss.moved_as] || iss.moved_as;
+    const what = { job_fill: 'Engineering: fills ' + (iss.job_id || ''), job_new: 'Engineering: ' + (iss.job_id || '') + ' to fill in', job_empty: 'Engineering: ' + (iss.job_id || '') + ' to fill in',
+                   keep: 'Kept here', operator: 'Machine: the operator fixed it', not_machine: 'Operational', operational: 'Operational', delete: 'Deleted (counted nowhere)',
+                   oee: 'From the OEE file (' + String((iss.facts || {}).class || '').toLowerCase() + ')' }[iss.moved_as] || iss.moved_as;
     ctl = iss.moved_as === 'oee' ? `<div class="small muted" style="margin-top:8px">${esc(what)} · ${esc(prWhen(iss.moved_at))}${iss.job_id ? ` · <a href="../engineering/#/jobs/${esc(iss.job_id)}" target="_blank" rel="noopener">open</a>` : ''}</div>`
       : `<div class="small" style="margin-top:8px;color:var(--ok)">&#10003; ${esc(what)}${iss.job_id && iss.moved_as && iss.moved_as.indexOf('job') === 0 ? ` · <a href="../engineering/#/jobs/${esc(iss.job_id)}" target="_blank" rel="noopener">open</a>` : ''}
       <span class="muted">· ${esc(prWhen(iss.moved_at))}${iss.moved_by ? ' by ' + esc(iss.moved_by) : ''}</span></div>`;
@@ -359,17 +415,14 @@ function miIssueHtml(iss, d, can){
     const jobsSorted = jobs.slice().sort((a, b) => (b.asset_code === asset) - (a.asset_code === asset));
     const jobSel = `<select class="inp" data-mi-link="${iss.id}" style="padding:5px 8px;max-width:300px"><option value="">${iss.job_id ? 'No job (unlink)' : 'Link an existing job...'}</option>${
       jobsSorted.map(j => `<option value="${esc(j.job_id)}" ${j.job_id === iss.job_id ? 'selected' : ''}>${miJobLine(j)}</option>`).join('')}</select>`;
-    const dec = `<select class="inp" data-mi-dec="${iss.id}" style="padding:6px 8px;min-width:250px;font-weight:600">${miChoices(iss).map(k =>
-      `<option value="${k}" ${k === iss.effective ? 'selected' : ''}>${esc(miDecLabel(k, iss))}${k === iss.effective && iss.decision === 'auto' ? ' (suggested)' : ''}</option>`).join('')}</select>`;
     ctl = `<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center">
-      <span class="small strong">What happens:</span> ${dec}
-      ${oklInfo('What Move to jobs does with this issue. "(suggested)" is the page\'s own choice: fill the linked job, a new job when Engineering reported it, else keep it here.\nChange it and it stays as you set it.')}
-      ${iss.decision !== 'auto' ? `<button class="btn btn-ghost btn-sm" data-mi-dec-auto="${iss.id}">Back to suggested</button>` : ''}</div>
+      <span class="small strong">What was it?</span> ${oklInfo('Suggested: Engineering when it is in their report (or a floor call is linked), Operational when its reason is an operational one, else the operator fixed it.\nChange it and it stays as you set it. Nothing happens until you Process the day.')}</div>
+      <div style="margin-top:6px">${miDecButtons(iss)}</div>
       <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">${pairSel}${jobs.length || iss.job_id ? jobSel : ''}</div>`;
   } else {
     ctl = `<div class="small" style="margin-top:8px">Will be: <b>${esc(miDecLabel(iss.effective, iss))}</b></div>`;
   }
-  const waits = moved && (iss.facts || {}).need && !iss.recon;
+  const waits = false;
   return `<div class="card" style="margin-bottom:10px${moved && !waits ? ';opacity:.85' : ''}" data-mi-issue="${iss.id}"><div class="card-b">
     <div class="row between" style="gap:8px;flex-wrap:wrap;margin-bottom:8px"><div class="strong" style="font-size:15px">${esc(name)}</div><div>${kind}</div></div>
     <div class="row" style="gap:10px;flex-wrap:wrap;align-items:stretch">${lines.map(l => miLineHtml(l, iss, d, can)).join('')}</div>
@@ -380,14 +433,15 @@ function miMoveBar(d, can){
   const open = (d.issues || []).filter(i => !i.moved_at);
   if (!open.length || !can) return '';
   const n = k => open.filter(i => i.effective === k).length;
-  const parts = [[n('job_new'), 'new job', 'new jobs', ' filled from Engineering\'s report'], [n('job_empty'), 'job', 'jobs', ' for Engineering to fill'],
-                 [n('job_fill'), 'job', 'jobs', ' filled (empty fields only)'], [n('keep') + n('operator') + n('not_machine'), 'issue stays', 'issues stay', ' here, no job']]
+  const parts = [[n('job_new'), 'job', 'jobs', ' for Engineering to fill in'], [n('job_fill'), 'existing job', 'existing jobs', ' filled (empty fields only)'],
+                 [n('operator'), 'machine stop', 'machine stops', ' the operator fixed'], [n('operational'), 'operational stop', 'operational stops', ''],
+                 [n('delete'), 'deleted', 'deleted', '']]
     .filter(p => p[0]).map(p => '<b>' + p[0] + '</b> ' + (p[0] === 1 ? p[1] : p[2]) + p[3]);
-  const noEng = !d.eng ? `<div class="notice warn" style="margin-bottom:10px">${I.alert}<div>Engineering's report is not pasted for this day. You can still move: their entries can be pasted later and moved then.</div></div>` : '';
-  const noMachine = open.filter(i => ['job_new', 'job_empty'].includes(i.effective) && !i.lines.some(l => l.asset));
+  const noEng = !d.eng && !d.eng_night ? `<div class="notice warn" style="margin-bottom:10px">${I.alert}<div>Engineering's report is not pasted for this day. You can still move: their entries can be pasted later and moved then.</div></div>` : '';
+  const noMachine = open.filter(i => i.effective === 'job_new' && !i.lines.some(l => l.asset));
   return `<div class="card" style="margin:14px 0;border-color:var(--brand-100)"><div class="card-b">${noEng}
-    <div class="row between" style="gap:12px;flex-wrap:wrap"><div class="small">Move to jobs will make: ${parts.join(', ')}.${noMachine.length ? `<div style="color:var(--danger);margin-top:4px">${noMachine.length} issue${noMachine.length === 1 ? ' needs' : 's need'} the machine chosen first.</div>` : ''}</div>
-    <button class="btn btn-primary" id="miMove" ${MI.busy || noMachine.length ? 'disabled' : ''}>Move to jobs</button></div></div></div>`;
+    <div class="row between" style="gap:12px;flex-wrap:wrap"><div class="small">Processing the day makes: ${parts.join(', ')}.${noMachine.length ? `<div style="color:var(--danger);margin-top:4px">${noMachine.length} issue${noMachine.length === 1 ? ' needs' : 's need'} the machine chosen first.</div>` : ''}</div>
+    <button class="btn btn-primary" id="miMove" ${MI.busy || noMachine.length ? 'disabled' : ''}>Process the day</button></div></div></div>`;
 }
 
 function viewMachineIssues(){
@@ -408,23 +462,38 @@ function viewMachineIssues(){
       + (can ? miEngCard({ issues: [], assets: [] }, can) : '');
   else {
     const open = (d.issues || []).filter(i => !i.moved_at), moved = (d.issues || []).filter(i => i.moved_at);
-    const toRecon = moved.filter(i => (i.facts || {}).need || MI.rcEdit[i.id]), rest = moved.filter(i => !toRecon.includes(i));
+    const toRecon = moved.filter(i => MI.rcEdit[i.id]), rest = moved.filter(i => !toRecon.includes(i));
     const steps = ['live', 'reported', 'reconciled'], at = steps.indexOf(d.status);
-    const stepHtml = `<div class="row" style="gap:4px;align-items:center" title="Live: floor calls only. Reported: the reports are in and moved to jobs. Reconciled: the OEE file is in and every stop agrees.">${steps.map((s, k) =>
+    const stepHtml = `<div class="row" style="gap:4px;align-items:center" title="Live: floor calls only. Processed: every stop decided. OEE file in: its planned, idle and operational time added.">${steps.map((s, k) =>
       `<span class="tiny" style="padding:2px 9px;border-radius:10px;${k <= at ? 'background:var(--ok-bg);color:var(--ok);font-weight:700' : 'background:#eef0ee;color:var(--text-3)'}">${k < at ? '&#10003; ' : ''}${MI_STATUS[s]}</span>`).join('<span class="tiny muted">&rarr;</span>')}</div>`;
     const top = `<div class="row between" style="gap:10px;flex-wrap:wrap;margin-bottom:10px"><div class="row" style="gap:12px;flex-wrap:wrap;align-items:center"><h2 style="margin:0;font-size:18px">${esc(typeof prLong === 'function' ? prLong(d.day) : d.day)}</h2>${stepHtml}</div>
       <div class="small muted">${d.report ? 'OKL report in' : '<span style="color:var(--warn)">OKL report not in yet</span>'}${d.processed_at ? ' · moved ' + esc(prWhen(d.processed_at)) + (d.processed_by ? ' by ' + esc(d.processed_by) : '') : ''}${d.oee ? ' · OEE file in (' + esc(d.oee.file_name || '') + ')' : ' · OEE file not in yet'}</div></div>`;
     const list = open.length ? open.map(i => miIssueHtml(i, d, can)).join('')
       : `<div class="card"><div class="card-b">${emptyState('check', moved.length ? 'Everything on this day is moved' : 'No machine issues on this day',
           moved.length ? 'New lines appear here if the report changes or Engineering\'s report is pasted again.' : (d.report ? 'The OKL report has no machine stops for this day.' : 'Waiting for the OKL report or Engineering\'s report.'))}</div></div>`;
-    const reconHtml = d.oee ? `<div class="small strong" style="margin:18px 0 8px">Reconcile with the OEE file (${(d.recon_left || 0)} left) ${oklInfo('The OEE file of the month came in. Stops it does not agree on wait here: say what each one was.\nIts minutes are final; Engineering\'s numbers and the RCAs follow what you decide.')}</div>`
-      + (toRecon.length ? toRecon.map(i => miIssueHtml(i, d, can)).join('') : `<div class="card"><div class="card-b small">${I.check} Every stop of this day agrees with the OEE file.</div></div>`) : '';
+    const reconHtml = toRecon.map(i => miIssueHtml(i, d, can)).join('');
     const movedHtml = rest.length ? `<div style="margin-top:14px"><button class="btn btn-ghost btn-sm" id="miMovedToggle">${MI.showMoved ? 'Hide' : 'Show'} the ${rest.length} ${d.oee ? 'stops that agree' : 'moved'}</button>
       ${MI.showMoved ? `<div style="margin-top:10px">${rest.map(i => miIssueHtml(i, d, can)).join('')}</div>` : ''}</div>` : '';
-    main = top + miEngCard(d, can) + `<div class="small strong" style="margin:4px 0 8px">Issues to check (${open.length})</div>` + list
+    main = top + miCheckCard(d) + miEngCard(d, can) + `<div class="small strong" style="margin:4px 0 8px">Stops to decide (${open.length})</div>` + list
       + miMoveBar(d, can) + reconHtml + movedHtml;
   }
   return { title: 'Machine issues', crumb: 'My tasks', keepScroll: true, html: head + tabs + miHow() + miDayBar(days) + main, bind: miBind };
+}
+
+// 113: the day's minutes by source, and what is missing (Downtime check)
+function miCheckCard(d){
+  const c = d.check; if (!c) return '';
+  const bc = c.by_class || {}, m = k => (bc[k] || {}).minutes || 0;
+  const cell = (l, v, sub) => `<div style="flex:1 1 120px"><div class="tiny muted">${l}</div><div class="strong">${v}</div>${sub ? `<div class="tiny muted">${sub}</div>` : ''}</div>`;
+  const flags = (c.flags || []).map(f => `<span class="badge ${f === 'oee_gap' || f === 'eng_total_wrong' ? 'b-warn' : 'b-slate'}">${esc(MI_FLAG[f] || f)}</span>`).join(' ');
+  return `<div class="card" style="margin-bottom:14px"><div class="card-b">
+    <div class="row between" style="gap:8px;flex-wrap:wrap;margin-bottom:8px"><div class="small strong">Downtime check ${oklInfo('Each source\'s minutes for this day, and the decided totals.\nThe OEE file\'s machine minutes are only a check: machine stops come from the reports.')}</div><div>${flags || '<span class="badge b-ok">All in</span>'}</div></div>
+    <div class="row" style="gap:10px;flex-wrap:wrap">
+      ${cell('OKL report', c.report_min + ' min', c.report_n + ' stops')}
+      ${cell('Engineering\'s report', c.eng_in ? c.eng_min + ' min' : 'not pasted', c.eng_stated != null ? 'their total: ' + c.eng_stated + ' min' : '')}
+      ${cell('OEE file, machine', c.oee_in ? c.oee_machine_min + ' min' : 'not in', c.oee_in ? 'operational ' + c.oee_operational_min + ' · idle/planned ' + c.oee_idle_planned_min : '')}
+      ${cell('Machine (decided)', m('Machine') + ' min', 'operator ' + c.machine_operator_min + ' · Engineering ' + c.machine_engineering_min)}
+      ${cell('Operational', m('Operational') + ' min', 'idle ' + m('Idle') + ' · planned ' + m('Planned'))}</div></div></div>`;
 }
 
 function miEditLine(l){
@@ -476,7 +545,7 @@ function miReasonPick(iss){
 
 function miBind(){
   const on = (sel, ev, fn) => $$(sel).forEach(el => { el[ev] = () => fn(el); });
-  const pickDay = day => { MI.parsed = null; MI.paste = ''; MI.repaste = false; MI.showRaw = false; MI.rc = {}; MI.rcEdit = {}; MI.day = day; miLoad(MI.day); };
+  const pickDay = day => { MI.parsed = null; MI.paste = ''; MI.repaste = false; MI.shift = ''; MI.showRaw = false; MI.rc = {}; MI.rcEdit = {}; MI.day = day; miLoad(MI.day); };
   on('[data-mi-day]', 'onclick', el => pickDay(el.dataset.miDay));
   const od = $('#miOlder'); if (od) od.onchange = () => { if (od.value) pickDay(od.value); };
   // 104: reasons and Reconcile
@@ -504,23 +573,36 @@ function miBind(){
   const hc = $('#miHowClose'); if (hc) hc.onclick = () => { MI.howOpen = false; try { localStorage.setItem('okl.mi.how', 'closed'); } catch (e) { /* ignore */ } render(); };
   const ta = $('#miPaste'); if (ta) ta.oninput = () => { MI.paste = ta.value; };
   const rd = $('#miRead'); if (rd) rd.onclick = () => { MI.paste = $('#miPaste').value; if (!MI.paste.trim()) { toast('Nothing to read', 'Paste Engineering\'s report first.', 'warn'); return; } MI.parsed = miParse(MI.paste); render(); };
-  const pc = $('#miPasteCancel'); if (pc) pc.onclick = () => { MI.parsed = null; MI.paste = ''; MI.repaste = false; render(); };
-  const rp = $('#miRepaste'); if (rp) rp.onclick = () => { MI.parsed = null; MI.paste = ''; MI.repaste = true; render(); };
-  const raw = $('#miRaw'); if (raw) raw.onclick = () => { MI.showRaw = !MI.showRaw; render(); };
+  const pc = $('#miPasteCancel'); if (pc) pc.onclick = () => { MI.parsed = null; MI.paste = ''; MI.repaste = false; MI.shift = ''; render(); };
+  $$('[data-mi-repaste]').forEach(b => b.onclick = () => { MI.parsed = null; MI.paste = ''; MI.repaste = true; MI.shift = b.dataset.miRepaste; render(); });   // 124: per shift
+  $$('[data-mi-shift]').forEach(b => b.onclick = () => { MI.shift = b.dataset.miShift; render(); });
+  // 125: the stop's minutes
+  $$('[data-mi-min]').forEach(el => el.onchange = () => { const v = el.value.trim(); if (v !== '' && !(/^\d{1,4}$/.test(v) && +v <= 1440)) { toast('Minutes', 'Type 0 to 1440.', 'warn'); return; }
+    miSave({ op: 'minutes', issue: +el.dataset.miMin, minutes: v }, ['Minutes saved']); });
+  $$('[data-mi-min-pick]').forEach(b => b.onclick = () => miSave({ op: 'minutes', issue: +b.dataset.miMinPick, minutes: b.dataset.v }, ['Minutes saved']));
+  $$('[data-mi-min-clear]').forEach(b => b.onclick = () => miSave({ op: 'minutes', issue: +b.dataset.miMinClear, minutes: '' }, ['Back to the reports\' figure']));
+  $$('[data-mi-raw]').forEach(b => b.onclick = () => { MI.showRaw = MI.showRaw === b.dataset.miRaw ? false : b.dataset.miRaw; render(); });
   const ps = $('#miPasteSave'); if (ps) ps.onclick = async () => {
     const p = MI.parsed, day = p.date || MI.day;
     if (day !== MI.day && !(MI.data.days || []).some(x => x.day === day)) {
       if (!await confirmDialog('Save to ' + miDayLabel(day) + '?', 'The report is dated ' + esc(miDayLabel(day)) + '. The OKL report for that day is not in yet; its stops will join when it comes.', 'Save', 'primary')) return;
     }
     MI.day = day;
-    const r = await miSave({ op: 'paste', day, raw: MI.paste, prepared_by: p.prepared_by, pending: p.pending, total_stated: p.total_stated,
+    const shift = MI.shift || p.shift || (MI.data && MI.data.day === day && MI.data.eng ? 'night' : 'day');   // 124
+    const r = await miSave({ op: 'paste', day, shift, raw: MI.paste, prepared_by: p.prepared_by, pending: p.pending, total_stated: p.total_stated,
       entries: p.entries.map(e => ({ machine: e.machine, problem: e.problem, windows: e.windows, minutes_stated: e.minutes_stated, action: e.action, status: e.status, follow_up: e.follow_up, flags: e.flags })) },
       ['Engineering\'s report saved', p.entries.length + ' machines. Check each issue below.']);
-    if (r) { MI.parsed = null; MI.paste = ''; MI.repaste = false; }
+    if (r) { MI.parsed = null; MI.paste = ''; MI.repaste = false; MI.shift = ''; }
   };
   on('[data-mi-asset]', 'onchange', el => { if (!el.value) return; const id = +el.dataset.miAsset, rem = $(`[data-mi-remember="${id}"]`);
     miSave({ op: 'line', line: id, asset: el.value, remember: !!(rem && rem.checked) }, ['Machine chosen']); });
-  on('[data-mi-dec]', 'onchange', el => miSave({ op: 'decide', issue: +el.dataset.miDec, decision: el.value }));
+  on('[data-mi-dec-b]', 'onclick', el => miSave({ op: 'decide', issue: +el.dataset.miDecB, decision: el.dataset.v }));
+  on('[data-mi-engsplit]', 'onclick', async el => {
+    const id = +el.dataset.miEngsplit; let l = null; for (const i of MI.data.day.issues) { l = i.lines.find(x => x.id === id) || l; }
+    if (!l) return;
+    if (!await confirmDialog('Split into ' + l.windows.length + ' stops?', 'One stop for each time (' + l.windows.map(w => esc(w.from + '-' + w.to)).join(', ') + '). Correct the problem of each afterwards if it differs.', 'Split', 'primary')) return;
+    miSave({ op: 'eng_split', line: id }, ['Split', l.windows.length + ' stops now.']);
+  });
   on('[data-mi-dec-auto]', 'onclick', el => miSave({ op: 'decide', issue: +el.dataset.miDecAuto, decision: 'auto' }));
   on('[data-mi-pair]', 'onchange', el => { if (el.value) miSave({ op: 'pair', line: +el.dataset.miPair, issue: +el.value }, ['Paired']); });
   on('[data-mi-split]', 'onclick', el => miSave({ op: 'pair', line: +el.dataset.miSplit, issue: null }, ['Separated', 'It is an issue on its own now.']));
@@ -530,9 +612,9 @@ function miBind(){
   const mv = $('#miMove'); if (mv) mv.onclick = async () => {
     const d = MI.data.day, open = d.issues.filter(i => !i.moved_at);
     const list = open.map(i => { const l0 = i.lines[0] || {}; return '<li>' + esc((l0.asset_name || l0.machine_text || '') + ': ' + String(l0.problem || '').slice(0, 50)) + ' &rarr; <b>' + esc(miDecLabel(i.effective, i)) + '</b></li>'; }).join('');
-    if (!await confirmDialog('Move ' + miDayLabel(d.day) + ' to jobs?', '<ul class="small" style="margin:0;padding-left:18px;line-height:1.6">' + list + '</ul><div class="small muted" style="margin-top:8px">The jobs appear in Engineering at once. Moved issues cannot be changed here afterwards.</div>', 'Move to jobs', 'primary')) return;
+    if (!await confirmDialog('Process ' + miDayLabel(d.day) + '?', '<ul class="small" style="margin:0;padding-left:18px;line-height:1.6">' + list + '</ul><div class="small muted" style="margin-top:8px">The Engineering jobs go to Calls and jobs &gt; To fill. The people who wrote that shift&#39;s report get a WhatsApp within about 15 minutes, with what is left on each of their jobs. Processed stops cannot be changed here afterwards.</div>', 'Process the day', 'primary')) return;
     const r = await miSave({ op: 'move' });
-    if (r && r.moved) { const m = r.moved; toast('Moved to jobs', (m.made || []).length + ' new, ' + (m.filled || []).length + ' filled, ' + (m.kept || 0) + ' kept here.', 'ok', 6000); }
+    if (r && r.moved) { const m = r.moved; toast('Processed', (m.made || []).length + ' job(s) for Engineering to fill in, ' + (m.filled || []).length + ' filled, ' + (m.kept || 0) + ' stay here.', 'ok', 6000); }
   };
 }
 

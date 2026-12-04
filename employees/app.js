@@ -117,7 +117,11 @@ function meFromAuth(auth, scope){
 // Access per page (migration 016): 'edit' | 'submit' | 'view' | undefined. Admins may do everything.
 function levelOf(scope){ return !S || !S.me ? undefined : (S.me.is_admin ? 'edit' : S.me.access[scope]); }
 // 11 Nov 2026: My approvals (and How to use) need only the console: the list is the person's own (the server asks only for a sign-in).
-const PAGES = [["/my-approvals", "employees"], ["/requests", "employees.people"], ["/salary", "employees.salary"], ["/training", "employees.training"], ["/overtime", "employees.overtime"], ["/attendance", "employees.attendance"], ["/leave", "employees.leave"], ["/holidays", "employees.holidays"], ["/employees", "employees.people"], ["/dashboard", "employees.people"], ["/", "employees.people"]];   // route prefix -> page, first match wins
+const PAGES = [["/my-approvals", "employees"],
+  // 128: the Attendance and Leave tabs have their own access lines ("/attendance" and "/leave" stay the pages, for the menu)
+  ["/attendance/daily", "employees.attendance.daily"], ["/attendance/people", "employees.attendance.people"], ["/attendance/upload", "employees.attendance.upload"],
+  ["/attendance/history", "employees.attendance.upload"], ["/attendance/settings", "employees.attendance.upload"],
+  ["/leave/requests", "employees.leave.requests"], ["/leave/balances", "employees.leave.balances"], ["/leave/setup", "employees.leave.setup"], ["/requests", "employees.people"], ["/salary", "employees.salary"], ["/training", "employees.training"], ["/overtime", "employees.overtime"], ["/attendance", "employees.attendance"], ["/leave", "employees.leave"], ["/holidays", "employees.holidays"], ["/employees", "employees.people"], ["/dashboard", "employees.people"], ["/", "employees.people"]];   // route prefix -> page, first match wins
 function pageOf(path){
   const p = String(path == null ? currentPath() : path).split('?')[0];
   const hit = PAGES.find(([pre]) => pre === '/' ? p === '/' : (p === pre || p.startsWith(pre + '/')));
@@ -553,7 +557,9 @@ function trainMatrixTab(){
 
 function viewTraining(){
   const canEdit = canEditHere();
-  const tabs = [['sessions','Training sessions'],['catalogue','Competency catalogue'],['matrix','Skills matrix']];
+  const tabs = [['sessions','Training sessions'],['catalogue','Competency catalogue'],['matrix','Skills matrix']].filter(([k]) => oklTabOk('employees.training.' + k));   // 128
+  if (!tabs.length) return { title:'Training', crumb:'People', html: pageHead('Training', '') + oklTabDenied('the Training tabs') };
+  if (!tabs.some(([k]) => k === trainTab)) trainTab = tabs[0][0];
   const tabBar = `<div class="tabs">${tabs.map(([k,l]) => `<div class="tab ${trainTab===k?'on':''}" onclick="setTrainTab('${k}')">${esc(l)}</div>`).join('')}</div>`;
   const body = trainTab==='sessions' ? trainSessionsTab() : trainTab==='catalogue' ? trainCatalogueTab() : trainMatrixTab();
   const actions = (trainTab === 'sessions' && canEdit) ? `<button class="btn btn-primary" onclick="openAddTraining()">${I.plus} Add training session</button>` : '';
@@ -976,7 +982,15 @@ route('/overtime/submit', () => viewOvertimeSubmit());
 
 /* ---- Overtime: the log ---- */
 /* Shared page pattern for the HR pages (Overtime, Attendance): header with Export CSV, tabs, one filter strip. */
+// 128: a tab shows only when its own access line (or its page) lets the person open it
+const HR_TAB_SCOPE = { '/attendance': 'employees.attendance.overview', '/attendance/daily': 'employees.attendance.daily', '/attendance/people': 'employees.attendance.people',
+  '/attendance/upload': 'employees.attendance.upload', '/leave': 'employees.leave.overview', '/leave/requests': 'employees.leave.requests',
+  '/leave/balances': 'employees.leave.balances', '/leave/setup': 'employees.leave.setup' };
+function hrTabOk(path){ return oklTabOk(HR_TAB_SCOPE[path]); }
+// the tab the route asked for, or the first one the person may open (null: none)
+function hrTabPath(path, all){ return hrTabOk(path) ? path : (all.find(hrTabOk) || null); }
 function hrTabs(tabs, active){
+  tabs = tabs.filter(([, , p]) => hrTabOk(p));
   return `<div class="tabs">${tabs.map(([k, l, p]) => `<a class="tab ${active === k ? 'on' : ''}" href="#${p}" style="text-decoration:none">${l}</a>`).join('')}</div>`;
 }
 function hrFilterBar(s, p, extras, opt){      // p = element id prefix; s needs preset/from/to/type/q (department is a multi-select in #pDept)
@@ -1504,6 +1518,10 @@ function attTabs(tab){
   return hrTabs([['overview', 'Overview', '/attendance'], ['daily', 'Daily', '/attendance/daily'], ['people', 'By person', '/attendance/people'], ['setup', 'Upload & settings', '/attendance/upload']], tab);
 }
 function viewAttendance(tab){
+  const ATT = { overview: '/attendance', daily: '/attendance/daily', people: '/attendance/people', setup: '/attendance/upload' };
+  const okPath = hrTabPath(ATT[tab], Object.values(ATT));   // 128
+  if (!okPath) return { title:'Attendance', crumb:'People', html: pageHead('Attendance', '') + oklTabDenied('the Attendance tabs') };
+  if (okPath !== ATT[tab]) { location.replace('#' + okPath); return { title:'Attendance', crumb:'People', html:'' }; }
   initAttPeriod(); att.tab = tab;
   const filtered = ['overview', 'daily', 'people'].includes(tab);
   return {
@@ -2011,6 +2029,10 @@ function lvCsv(){
 /* ---- the Leave page ---- */
 function lvTabs(mode){ return hrTabs([['overview', 'Overview', '/leave'], ['requests', 'Requests', '/leave/requests'], ['balances', 'Balances', '/leave/balances'], ['setup', 'Setup', '/leave/setup']], mode); }
 function viewLeave(mode){
+  const LV = { overview: '/leave', requests: '/leave/requests', balances: '/leave/balances', setup: '/leave/setup' };
+  const okPath = hrTabPath(LV[mode], Object.values(LV));   // 128
+  if (!okPath) return { title:'Leave', crumb:'People', html: pageHead('Leave', '') + oklTabDenied('the Leave tabs') };
+  if (okPath !== LV[mode]) { location.replace('#' + okPath); return { title:'Leave', crumb:'People', html:'' }; }
   if (!lv.to) { const r = presetRange(lv.preset); lv.from = r[0]; lv.to = r[1]; }
   lv.mode = mode;
   const extras = `<div class="field" style="margin:0"><label for="lvLeaveType">Leave type</label><select class="inp" id="lvLeaveType"><option value="">All leave types</option></select></div>

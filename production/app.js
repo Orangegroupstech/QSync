@@ -78,7 +78,10 @@ function meFromAuth(auth, scope){
 // Access per page (migration 016): 'edit' | 'submit' | 'view' | undefined. Admins may do everything.
 function levelOf(scope){ return !S || !S.me ? undefined : (S.me.is_admin ? 'edit' : S.me.access[scope]); }
 // 11 Nov 2026: My approvals (and How to use) need only the console: the list is the person's own (the server asks only for a sign-in).
-const PAGES = [["/my-approvals", "production"], ["/report", "production"], ["/settings", "production.store_settings"], ["/store/settings", "production.store_settings"], ["/store/received", "production.store_received"], ["/store/issued", "production.store_issued"], ["/store/counts", "production.store_counts"], ["/store", "production.store"], ["/", "production.requests"]];   // route prefix -> page, first match wins
+const PAGES = [["/my-approvals", "production"], ["/report", "production"],
+  // 128: the settings tabs have their own access lines ("/settings" itself stays the page, for the menu)
+  ["/settings/stock", "production.store_settings.stock"], ["/settings/places", "production.store_settings.places"], ["/settings/other", "production.store_settings.other"],
+  ["/settings", "production.store_settings"], ["/store/settings", "production.store_settings"], ["/store/received", "production.store_received"], ["/store/issued", "production.store_issued"], ["/store/counts", "production.store_counts"], ["/store", "production.store"], ["/", "production.requests"]];   // route prefix -> page, first match wins
 function pageOf(path){
   const p = String(path == null ? currentPath() : path).split('?')[0];
   const hit = PAGES.find(([pre]) => pre === '/' ? p === '/' : (p === pre || p.startsWith(pre + '/')));

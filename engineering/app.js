@@ -100,7 +100,40 @@ function homePath(){
   return first ? first.items[0].path : '/ahu';
 }
 function canOpen(path){ const p = String(path == null ? currentPath() : path); return /^\/(help|requests\/approvals)(\?|$)/.test(p) ? true : /^\/requests(\/|\?|$)/.test(p) ? canRequest() : !!levelOf(pageOf(path)); }
-function canEditHere(){ return levelOf(pageOf()) === 'edit'; }
+function canEditHere(){ const t = engTabScope(currentPath()); return levelOf(t || pageOf()) === 'edit'; }
+// 128 (4 Dec 2026): tabs with their own access line (Users > Access: under their page). A tab follows its page until it is set
+// on its own, so nothing changes until an admin sets one. Calls and jobs (work queues) and one machine's tabs have no lines.
+function engTabGroups(){
+  return [
+    ['engineering.equipment', 'Equipment', [['list', '/equipment'], ['parts', '/equipment/parts'], ['checklists', '/equipment/checklists']]],
+    ['engineering.settings', 'Settings', ['jobs', 'pm', 'spares', 'count', 'report', 'watch', 'other'].map(k => [k, '/settings' + (k === 'jobs' ? '' : '/' + k)])],
+    ['engineering.spares', 'Spares', [['inventory', '/spares'], ['inbound', '/spares/inbound'], ['outbound', '/spares/outbound'], ['handovers', '/spares/handovers'], ['counts', '/spares/counts']]],
+    ['engineering.pm', 'Preventive maintenance', [['due', '/pm'], ['effectiveness', '/pm/effectiveness']]],
+    ['engineering.actions', 'Overview', [['reliability', '/overview'], ['response', '/overview/response'], ['preventive', '/overview/preventive'], ['followup', '/overview/followup'], ['watch', '/overview/watch']]],
+    ['engineering.checks', 'Periodic checks', [['week', '/checks'], ['all', '/checks?tab=all'], ['history', '/checks?tab=history']]],
+  ];
+}
+function engTabKey(path){
+  const [p, q] = String(path || '/').split('?');
+  if (p !== '/checks') return p;
+  const t = new URLSearchParams(q || '').get('tab');
+  return t === 'all' || t === 'schedules' ? '/checks?tab=all' : t === 'history' ? '/checks?tab=history' : '/checks';
+}
+function engTabFind(path){
+  const k = engTabKey(path);
+  for (const g of engTabGroups()) for (const t of g[2]) if (t[1] === k) return { group: g, key: t[0], scope: g[0] + '.' + t[0] };
+  return null;
+}
+function engTabScope(path){ const t = engTabFind(path); return t ? t.scope : null; }
+function engTabOk(path){ const t = engTabFind(path); return !t || oklTabOk(t.scope); }
+// the tab is closed to this person: open the first tab of the same page they may open, else say so
+function engTabGate(path){
+  const t = engTabFind(path);
+  if (!t || oklTabOk(t.scope)) return null;
+  const first = t.group[2].find(x => oklTabOk(t.group[0] + '.' + x[0]));
+  if (first) { location.replace('#' + first[1]); return { title: t.group[1], crumb: '', html: '' }; }
+  return { title: t.group[1], crumb: '', html: pageHead(t.group[1], '') + oklTabDenied('the ' + t.group[1] + ' tabs') };
+}
 
 const API_BASE = 'https://orangegroupsai.online';
 async function api(path, opts){
@@ -251,7 +284,6 @@ function navModel(){
     ] },
     { title:'Logs', items:[
       { path:'/ahu', label:'AHU Temperature Log', icon:'thermo' },
-      { path:'/outdoor', label:'Outdoor Units', icon:'thermo' },
     ] },
     { title:'Store', items:[
       { path:'/spares', label:'Spares', icon:'box' },
@@ -317,8 +349,9 @@ function renderShell(inner, meta){
 function botNav(path){
   const tab = (new URLSearchParams(currentPath().split('?')[1] || '')).get('tab') || '';
   const items = [
-    { href: '/jobs', label: 'Calls', icon: 'wrench', on: path === '/jobs' && !tab || /^\/jobs\/EJ/.test(path) && JB.backTo !== '/jobs?tab=other', n: jbCallsWaiting() },
-    { href: '/jobs?tab=other', label: 'Other jobs', icon: 'layers', on: path === '/jobs' && tab === 'other' || /^\/jobs\/(new|record)$/.test(path) },
+    { href: '/jobs', label: 'Calls', icon: 'wrench', on: path === '/jobs' && !tab || /^\/jobs\/EJ/.test(path) && !/tab=(fill|open)/.test(JB.backTo || ''), n: jbCallsWaiting() },
+    { href: '/jobs?tab=fill', label: 'To fill', icon: 'edit', on: path === '/jobs' && tab === 'fill' || /^\/jobs\/EJ/.test(path) && /tab=fill/.test(JB.backTo || ''), n: ((JB.board || {}).reports || []).length },
+    { href: '/jobs?tab=open', label: 'Open', icon: 'layers', on: path === '/jobs' && (tab === 'open' || tab === 'other') || /^\/jobs\/(new|record)$/.test(path) || /^\/jobs\/EJ/.test(path) && /tab=open/.test(JB.backTo || '') },
     { href: '/pm', label: 'PM', icon: 'checkCircle', on: /^\/pm/.test(path) },
     { href: '/checks', label: 'Checks', icon: 'check', on: /^\/checks/.test(path), n: CK.todayOpen || 0 },
   ].filter(x => canOpen(x.href.split('?')[0]));
@@ -402,6 +435,8 @@ function render(){
       if (!first) { noAccess(); return; }
     }
     const m = matchRoute(path);
+    const gate = m ? engTabGate(path) : null;   // 128: a tab with its own access line
+    if (gate) { if (gate.html) { app.innerHTML = renderShell(gate.html, gate); document.body.classList.remove('nav-open'); } return; }
     if (!m){
       // a link to a page that does not exist (an old e-mail, a typo): open this console's home page and say so, not a dead end
       if (path.split('?')[0] !== '/' && !window.__oklLost) { window.__oklLost = true; try { toast('That link is out of date', 'Opened the home page instead.', 'warn', 6000); } catch (e) { /* ignore */ } location.hash = '#/'; return; }
@@ -826,7 +861,7 @@ function eqByCode(code){ return (EQ.list || []).find(a => a.code === code); }
 function eqFiltered(){
   const q = EQ.q.trim().toLowerCase();
   return (EQ.list || []).filter(a => (!EQ.type || a.type === EQ.type) && (!EQ.area || (a.area || '') === EQ.area) && (!EQ.status || a.status === EQ.status)
-    && (!EQ.check || a.review) && (!q || [a.code, a.name, a.eq_no, a.floor_code, a.parent_name, a.area].join(' ').toLowerCase().includes(q)));
+    && (!EQ.check || a.review) && (!q || [a.code, a.name, a.eq_no, a.floor_code, a.parent_name, a.area].concat(a.nicknames || []).join(' ').toLowerCase().includes(q)));
 }
 function viewEquipment(){
   if (!EQ.list && !EQ.error) eqLoad();
@@ -851,7 +886,7 @@ function viewEquipment(){
       <div class="card-b filter-bar" style="border-bottom:1px solid var(--line-2);padding:14px 18px">
         <div class="row" style="gap:10px;flex-wrap:wrap">
           <div class="search filter-search"><span class="ic">${I.search}</span>
-            <input class="inp" id="eqQ" style="padding-left:34px;border-radius:20px" placeholder="Search code, name, EQ/PD number" value="${esc(EQ.q)}"></div>
+            <input class="inp" id="eqQ" style="padding-left:34px;border-radius:20px" placeholder="Search code, name, other name, EQ/PD number" value="${esc(EQ.q)}"></div>
           <select class="inp" id="eqType" style="width:auto">${opt('', EQ.type, 'All types')}${ASSET_TYPES.map(t => opt(t, EQ.type)).join('')}</select>
           <select class="inp" id="eqArea" style="width:auto">${opt('', EQ.area, 'All areas')}${areas.map(a => opt(a, EQ.area)).join('')}</select>
           <select class="inp" id="eqStatus" style="width:auto">${opt('Active', EQ.status)}${opt('Inactive', EQ.status)}${opt('', EQ.status, 'Active and inactive')}</select>
@@ -861,7 +896,7 @@ function viewEquipment(){
         <thead><tr><th>Code</th><th>Name</th><th>Type</th><th>Area</th><th>Part of</th><th>EQ/PD no</th><th>On the shop floor</th><th></th></tr></thead>
         <tbody>${shown.length ? shown.map(a => `<tr class="clickable" onclick="go('/equipment/${esc(a.code)}')">
           <td class="mono small" data-label="Code">${esc(a.code)}</td>
-          <td data-label="Name"><div class="strong">${esc(a.name)}</div>${a.children ? `<div class="tiny muted">${a.children} part${a.children === 1 ? '' : 's'}</div>` : ''}</td>
+          <td data-label="Name"><div class="strong">${esc(a.name)}</div>${(a.nicknames || []).length ? `<div class="tiny muted">also ${esc(a.nicknames.slice(0, 4).join(' · '))}${a.nicknames.length > 4 ? ' …' : ''}</div>` : ''}${a.children ? `<div class="tiny muted">${a.children} part${a.children === 1 ? '' : 's'}</div>` : ''}</td>
           <td data-label="Type">${esc(a.type)}</td><td data-label="Area">${esc(a.area || '--')}</td>
           <td data-label="Part of" class="small">${a.parent ? esc(a.parent_name || a.parent) : '--'}</td>
           <td data-label="EQ/PD no" class="mono small">${esc(a.eq_no || '--')}</td>
@@ -881,8 +916,8 @@ function viewEquipment(){
 route('/equipment', viewEquipment);
 function eqSet(k, v){ EQ[k] = (k === 'type' && EQ.type === v) ? '' : v; render(); }
 function eqDownload(){
-  downloadXlsx('Equipment', [{ name: 'Equipment', head: ['Code', 'Name', 'Type', 'Area', 'Part of', 'EQ/PD no', 'Floor code', 'PM interval (days)', 'Status', 'Notes'],
-    rows: eqFiltered().map(a => [a.code, a.name, a.type, a.area, a.parent_name || a.parent, a.eq_no, a.floor_code, a.pm_interval_days, a.status, a.notes]) }]);
+  downloadXlsx('Equipment', [{ name: 'Equipment', head: ['Code', 'Name', 'Type', 'Area', 'Part of', 'EQ/PD no', 'Floor code', 'PM interval (days)', 'Status', 'OEE stage', 'OEE group', 'Other names', 'Notes'],
+    rows: eqFiltered().map(a => [a.code, a.name, a.type, a.area, a.parent_name || a.parent, a.eq_no, a.floor_code, a.pm_interval_days, a.status, a.oee_stage, a.oee_group, (a.nicknames || []).join(', '), a.notes]) }]);
 }
 
 /* ---- one piece of equipment: its PM, KPIs (last 90 days), history (jobs and floor stops, failures flagged), actions, parts and readings.
@@ -944,7 +979,9 @@ function viewAsset(params){
         || empty(6, 'No parts on the PM plan.')}</tbody>
         ${planEdit ? `<tfoot><tr><td colspan="6" style="padding:12px 18px"><a href="javascript:void 0" onclick="ppOpen(null, '${esc(code)}')">${I.plus} Add a part to the plan</a></td></tr></tfoot>` : ''}`,
   }[cur]();
-  const facts = [['Code', a.code], ['Type', a.type], ['Area', a.area], ['Part of', a.parent_name || a.parent], ['EQ/PD no', a.eq_no], ['Shop floor code', a.floor_code], ['Status', a.status]].filter(x => x[1]);
+  const facts = [['Code', a.code], ['Type', a.type], ['Area', a.area], ['Part of', a.parent_name || a.parent], ['EQ/PD no', a.eq_no], ['Shop floor code', a.floor_code], ['Status', a.status],
+    ['OEE', a.oee_stage ? a.oee_stage + ' · ' + a.oee_group : ''], ['Also written as', (a.nicknames || []).join(' · ')],
+    ['By product', (a.by_product || []).map(r => r.name + ' + ' + r.product).join(' · ')]].filter(x => x[1]);
   return { title: a.name, crumb:'Equipment', keepScroll: true,
     html: `<div class="row between" style="margin-bottom:12px">${back}<div class="row" style="gap:8px">${dlButton(`apDownload('${esc(code)}')`)}
         ${canEditHere() ? `<button class="btn btn-ghost" onclick="eqOpen('${esc(code)}')">${I.edit} Edit</button>` : ''}
@@ -981,9 +1018,11 @@ function apDownload(code){
 // where a machine's PM failures come from (026): the floor app, the daily packaging report, or breakdown jobs only
 const FAIL_SRC = { floor: 'Floor app', report: 'Daily report', jobs: 'Breakdown jobs only' };
 const FAIL_FROM = { floor: 'failures from the floor app', report: 'failures from the daily report', jobs: 'failures from breakdown jobs only' };
+const OEE_STAGE_LIST = ['Granulation/Mixing', 'Compression', 'Primary Packaging', 'Secondary Packaging'];
 function eqOpen(code){
   const a = code ? eqByCode(code) : null, isNew = !a, canEdit = canEditHere(), dis = canEdit ? '' : 'disabled';
-  const v = a || { code: '', name: '', type: 'Machine', area: '', parent: '', eq_no: '', floor_code: '', pm_interval_days: '', status: 'Active', notes: '' };
+  const v = a || { code: '', name: '', type: 'Machine', area: '', parent: '', eq_no: '', floor_code: '', pm_interval_days: '', status: 'Active', notes: '', nicknames: [], oee_stage: '', oee_group: '' };
+  const groups = Array.from(new Set((EQ.list || []).map(x => x.oee_group).filter(Boolean))).sort();
   const parents = (EQ.list || []).filter(x => x.code !== v.code && x.status === 'Active').sort((p, q) => p.name.localeCompare(q.name));
   const kids = a ? (EQ.list || []).filter(x => x.parent === a.code) : [];
   const areas = Array.from(new Set((EQ.list || []).map(x => x.area).filter(Boolean))).sort();
@@ -1008,6 +1047,12 @@ function eqOpen(code){
           ${Object.entries(FAIL_SRC).map(([k, l]) => `<option value="${k}" ${v.failure_source === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
           <div class="hint">${I.info}<span>Floor app: only for lines the floor app logs (Zaiki, Mintacid). Daily report: production machines. Breakdown jobs only: AHUs, utilities and the like.</span></div></div>
       </div>
+      <div class="field"><label for="eqNick">Also written as</label><textarea class="inp" id="eqNick" rows="2" ${dis} placeholder="one per line, as the daily report, the Engineering report or the OEE file writes it">${esc((v.nicknames || []).join('\n'))}</textarea>
+        <div class="hint">${I.info}<span>Every spelling here means this machine everywhere: Machine issues, the OEE dashboard, Process Improvement. A spelling belongs to one machine only.${(v.by_product || []).length ? ' By product: ' + esc(v.by_product.map(r => r.name + ' + ' + r.product).join(', ')) + '.' : ''}</span></div></div>
+      <div class="grid g2">
+        <div class="field"><label for="eqOeeStage">OEE stage</label><select class="inp" id="eqOeeStage" ${dis}><option value="">(not in the OEE files)</option>${OEE_STAGE_LIST.map(t => `<option ${t === v.oee_stage ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+        <div class="field"><label for="eqOeeGroup">OEE group</label><input class="inp" id="eqOeeGroup" maxlength="40" list="eqOeeGroups" value="${esc(v.oee_group || '')}" ${dis} placeholder="Stripping, Cartoning, FBD..."><datalist id="eqOeeGroups">${groups.map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>
+      </div>
       <div class="field"><label for="eqNotes">Notes</label><textarea class="inp" id="eqNotes" rows="2" maxlength="500" ${dis}>${esc(v.notes || '')}</textarea></div>
       ${kids.length ? `<div class="small"><b>Parts (${kids.length}):</b> ${kids.map(k => `<a href="javascript:void 0" onclick="eqSwitch('${esc(k.code)}')">${esc(k.name)}</a>`).join(', ')}</div>` : ''}
       <div class="err-msg hide" data-err="eqName" style="margin-top:8px"></div>
@@ -1019,13 +1064,23 @@ function eqOpen(code){
         clearErrors(w);
         const asset = { is_new: isNew, code: ($('#eqCode', w).value || '').trim().toUpperCase(), name: $('#eqName', w).value.trim(), type: $('#eqTypeSel', w).value,
           area: $('#eqAreaIn', w).value.trim(), parent: $('#eqParent', w).value, eq_no: $('#eqEq', w).value.trim(), floor_code: $('#eqFloor', w).value.trim().toUpperCase(),
-          pm_interval_days: $('#eqPm', w).value.trim(), status: $('#eqStatusSel', w).value, notes: $('#eqNotes', w).value.trim(), failure_source: $('#eqFail', w).value };
+          pm_interval_days: $('#eqPm', w).value.trim(), status: $('#eqStatusSel', w).value, notes: $('#eqNotes', w).value.trim(), failure_source: $('#eqFail', w).value,
+          nicknames: $('#eqNick', w).value.split(/\n|,/).map(x => x.trim()).filter(Boolean), oee_stage: $('#eqOeeStage', w).value, oee_group: $('#eqOeeGroup', w).value.trim() };
+        if (asset.oee_stage && !asset.oee_group) return setErr('eqName', 'Give the OEE group (for example Stripping, Cartoning, FBD).', w);
         if (asset.failure_source === 'floor' && !asset.floor_code) return setErr('eqName', 'Failures can only come from the floor app when it has a shop floor machine code.', w);
         if (isNew && !/^[A-Z0-9][A-Z0-9_.-]{1,39}$/.test(asset.code)) return setErr('eqName', 'The code must be 2 to 40 capital letters, digits, dots, dashes or underscores.', w);
         if (asset.name.length < 2) return setErr('eqName', 'Give it a name.', w);
         sv.disabled = true;
-        try { await api('/webhook/engineering/api/equipment/save', { method:'POST', body:{ asset } }); close(); toast(isNew ? 'Added' : 'Saved', asset.name, 'ok'); AP = {}; await eqLoad(true); }
-        catch (err) { setErr('eqName', err.message, w); sv.disabled = false; }
+        const send = async () => { await api('/webhook/engineering/api/equipment/save', { method:'POST', body:{ asset } }); close(); toast(isNew ? 'Added' : 'Saved', asset.name, 'ok'); AP = {}; await eqLoad(true); };
+        try { await send(); }
+        catch (err) {
+          // a spelling another machine has: say so, and take it over only when asked (112)
+          if (/^Already the name of another machine/.test(err.message) && confirm(err.message.replace(' Remove it here, or take it over.', '') + '\n\nMove these names to ' + asset.name + '?')) {
+            asset.take_names = true;
+            try { await send(); return; } catch (e2) { err = e2; }
+          }
+          setErr('eqName', err.message, w); sv.disabled = false;
+        }
       };
     },
   });
@@ -1072,7 +1127,7 @@ async function ppLoad(){
 }
 function eqTabs(cur){
   return `<div class="tabs" style="margin-bottom:14px">${[['list', 'Equipment', '/equipment'], ['parts', 'PM parts plan', '/equipment/parts'], ['checklists', 'PM checklists', '/equipment/checklists']]
-    .map(([k, l, h]) => `<a class="tab ${k === cur ? 'on' : ''}" href="#${h}">${l}</a>`).join('')}</div>`;
+    .filter(t => engTabOk(t[2])).map(([k, l, h]) => `<a class="tab ${k === cur ? 'on' : ''}" href="#${h}">${l}</a>`).join('')}</div>`;
 }
 function ppParts(){ return ((PP.data || {}).parts || []).filter(p => fltMatch(PP.f, p.asset)); }
 function viewPmParts(){
@@ -1368,7 +1423,8 @@ const ENG_SET_TABS = [
 const engSetTab = key => { const t = ENG_SET_TABS.find(x => x[2].includes(key)); return t ? t[0] : 'other'; };
 function settingsTabs(cur){
   const n = rpWaitingCount(), other = (ES.list || []).some(x => engSetTab(x.key) === 'other');
-  const tabs = ENG_SET_TABS.filter(t => !(RCA_MOVED && t[0] === 'rca')).map(t => [t[0], t[1]]).concat(other ? [['other', 'Other']] : []);   // 098: RCA rules are in Process Improvement
+  const tabs = ENG_SET_TABS.filter(t => !(RCA_MOVED && t[0] === 'rca')).map(t => [t[0], t[1]]).concat(other ? [['other', 'Other']] : [])
+    .filter(([k]) => engTabOk('/settings' + (k === 'jobs' ? '' : '/' + k)));   // 098: RCA rules are in Process Improvement; 128: tab lines
   return `<div class="tabs" style="margin-bottom:14px">${tabs.map(([k, l]) => `<a class="tab ${cur === k ? 'on' : ''}" href="#/settings${k === 'jobs' ? '' : '/' + k}">${esc(l)}</a>`).join('')}`
     + (levelOf('engineering.jobs') === 'edit' ? `<a class="tab ${cur === 'names' ? 'on' : ''}" href="#/settings/report-names">Daily report machine names${n ? ` <span class="badge b-warn" style="padding:1px 7px">${n}</span>` : ''}</a>` : '') + '</div>';
 }
@@ -1531,7 +1587,7 @@ const spUseCell = x => x.trusted ? `${esc(x.use_per_week)}${x.trend === 'up' ? '
   : +((x.basis || {}).issue_days) ? '<span class="small muted">not enough use</span>' : '<span class="small muted">--</span>';
 function spTabs(cur){
   const n = (SP.handovers || []).length, tabs = [['/spares', 'Inventory'], ['/spares/inbound', 'Inbound'], ['/spares/outbound', 'Outbound'],
-    ['/spares/handovers', 'Hand-overs' + (n ? ' (' + n + ')' : '')], ['/spares/counts', 'Weekly count']];
+    ['/spares/handovers', 'Hand-overs' + (n ? ' (' + n + ')' : '')], ['/spares/counts', 'Weekly count']].filter(([h]) => engTabOk(h));   // 128
   return `<div class="tabs" style="margin-bottom:14px">${tabs.map(([h, l]) => `<a class="tab ${h === cur ? 'on' : ''}" href="#${h}">${esc(l)}</a>`).join('')}</div>`;
 }
 function spHead(sub, actions){ return pageHead('Spares', sub + (sub ? ' ' + spInfo(spRules().module, 'How the stock works') : ''), actions); }
@@ -2231,21 +2287,22 @@ function jbOnIt(j){ return (j.technicians || []).some(t => t.enroll_id === jbMe(
    and "Only mine" narrows the list. Old links (?tab=mine, open, reports) land on Other jobs. */
 function jbList(k){
   const b = JB.board || {};
-  const l = k === 'calls' ? (b.calls || []) : (b.open || []).concat(b.reports || []);
+  const l = k === 'calls' ? (b.calls || []) : k === 'fill' ? (b.reports || []) : (b.open || []);   // 114
   const mine = l.filter(jbOnIt), rest = l.filter(j => !jbOnIt(j));
   return JB.onlyMine ? mine : mine.concat(rest);
 }
 const jbCallsWaiting = () => ((JB.board || {}).calls || []).filter(j => j.status === 'called').length;
-function jbTabOf(){ const t = (new URLSearchParams(currentPath().split('?')[1] || '')).get('tab') || 'calls'; return t === 'history' ? 'history' : t === 'calls' ? 'calls' : 'other'; }
+// 114: Calls (live from the floor) / To fill (the machine stops sent from Machine issues) / Open (everything else not finished) / History
+function jbTabOf(){ const t = (new URLSearchParams(currentPath().split('?')[1] || '')).get('tab') || 'calls'; return t === 'history' ? 'history' : t === 'calls' ? 'calls' : t === 'fill' ? 'fill' : 'open'; }
 function jbBadge(j){
   const who = j.accepted_by_name ? (j.accepted_by === jbMe().enroll_id ? 'you' : j.accepted_by_name) : '';
   const working = (j.technicians || []).map(t => t.enroll_id === jbMe().enroll_id ? 'you' : t.name).join(', ');
   switch (j.status) {
     case 'called': return '<span class="badge b-warn"><span class="dot"></span>Not accepted</span>';
     case 'accepted': return `<span class="badge b-warn"><span class="dot"></span>On the way${who ? ' · ' + esc(who) : ''}</span>`;
-    case 'working': return `<span class="badge b-info"><span class="dot"></span>Working${working ? ' · ' + esc(working) : ''}</span>`;
+    case 'working': return j.outcome === 'monitoring' ? '<span class="badge b-info"><span class="dot"></span>Monitoring</span>' : `<span class="badge b-info"><span class="dot"></span>Working${working ? ' · ' + esc(working) : ''}</span>`;
     case 'waiting_part': return '<span class="badge b-slate"><span class="dot"></span>Waiting for part</span>';
-    case 'to_report': return '<span class="badge b-warn"><span class="dot"></span>To report</span>';
+    case 'to_report': return '<span class="badge b-warn"><span class="dot"></span>To fill in</span>';
     case 'done': return '<span class="badge b-ok">Done</span>';
     case 'cancelled': return '<span class="badge b-slate">Cancelled</span>';
   }
@@ -2273,8 +2330,8 @@ function jbAutoRefresh(on){
   if (on) JB.timer = setInterval(() => { if (currentPath().split('?')[0] === '/jobs' && !document.querySelector('#layers .overlay') && !JB.draft) jbLoad(true); else if (!/^\/jobs/.test(currentPath())) jbAutoRefresh(false); }, 30000);
 }
 function jbTabs(cur){
-  const b = JB.board || {}, nCalls = (b.calls || []).length, nOther = (b.open || []).length + (b.reports || []).length;
-  const tabs = [['calls', 'Calls', JB.board ? nCalls : null, jbCallsWaiting()], ['other', 'Other jobs', JB.board ? nOther : null, (b.reports || []).filter(j => !jbOnIt(j)).length], ['history', 'History']];
+  const b = JB.board || {}, nCalls = (b.calls || []).length, nFill = (b.reports || []).length, nOpen = (b.open || []).length;
+  const tabs = [['calls', 'Calls', JB.board ? nCalls : null, jbCallsWaiting()], ['fill', 'To fill', JB.board ? nFill : null, nFill], ['open', 'Open', JB.board ? nOpen : null, 0], ['history', 'History']];
   return `<div class="tabs jb-tabs" style="margin-bottom:14px">${tabs.map(([k, l, c, warn]) => `<a class="tab ${k === cur ? 'on' : ''}" href="#/jobs${k === 'calls' ? '' : '?tab=' + k}">${esc(l)}${c != null ? ` <span class="badge ${warn ? 'b-warn' : ''}" style="padding:1px 7px">${c}</span>` : ''}</a>`).join('')}</div>`;
 }
 function jbCard(j){
@@ -2282,9 +2339,9 @@ function jbCard(j){
   let btn = '';
   if (canAct && j.status === 'called') btn = `<button class="btn btn-primary btn-block" onclick="event.stopPropagation(); jbDo('${esc(j.job_id)}', 'accept')">I'm coming</button>`;
   else if (canAct && j.status === 'accepted' && mine) btn = `<button class="btn btn-primary btn-block" onclick="event.stopPropagation(); jbDo('${esc(j.job_id)}', 'arrive')">Start job</button>`;
-  else if (canAct && j.status === 'to_report') btn = `<button class="btn btn-primary btn-block" onclick="event.stopPropagation(); go('/jobs/${esc(j.job_id)}')">Fill in what was done</button>`;
+  else if (canAct && j.status === 'to_report') btn = `<button class="btn btn-primary btn-block" onclick="event.stopPropagation(); go('/jobs/${esc(j.job_id)}')">Fill it in</button>`;
   if (j.status === 'to_report') {
-    const what = ['From the daily report', j.area, j.report_product, 'down ' + dur(j.downtime_minutes)].filter(Boolean).map(esc).join(' · ');
+    const what = [j.area, j.report_product, 'down ' + dur(j.downtime_minutes), j.work_done ? 'their report is filled in: check it' : ''].filter(Boolean).map(esc).join(' · ');
     return `<div class="card job-card" onclick="go('/jobs/${esc(j.job_id)}')"><div class="card-b">
       <div class="row between" style="flex-wrap:nowrap;align-items:flex-start"><div class="strong" style="font-size:16px">${esc(j.machine_name || j.asset)}</div>
         <div class="mono small muted" style="white-space:nowrap">${esc(lagosDay(j.started_at).slice(0, 10))}</div></div>
@@ -2318,23 +2375,25 @@ function viewJobs(){
   if (!JB.board && !JB.error) jbLoad();
   JB.draft = null; JB.cat = null; JB.techs = null; jbAutoRefresh(true); pushCheck();
   const canStart = ['submit', 'edit'].includes(levelOf('engineering.jobs'));
-  const head = pageHead('Calls and jobs', 'Calls from the floor and the other jobs Engineering is working on. Tap a job to fill in what was done. This page refreshes by itself.',
+  const head = pageHead('Calls and jobs', 'Every machine downtime Engineering worked on: calls from the floor, the stops sent from Machine issues to fill in, and the jobs still open. This page refreshes by itself.',
     canStart ? `<button class="btn btn-primary" onclick="go('/jobs/new')">${I.plus} New job</button>` : '');
   if (JB.error) return { title:'Calls and jobs', crumb:'Maintenance', html: head + `<div class="card"><div class="card-b">${emptyState('alert', 'Could not load the jobs', esc(JB.error), `<button class="btn btn-primary" onclick="jbLoad(true)">Try again</button>`)}</div></div>` };
   if (!JB.board) return { title:'Calls and jobs', crumb:'Maintenance', html: head + jbTabs(tab) + `<div class="card"><div class="card-b small muted">Loading...</div></div>` };
   const b = JB.board, list = jbList(tab);
   const me = b.me || {};
   const notStaff = canStart && !me.staff ? `<div class="notice warn" style="margin-bottom:14px">${I.alert}<div>Your account is not linked to an Engineering employee, so you can look but not take calls. Ask an admin to link it (Users).</div></div>` : '';
-  const all = tab === 'calls' ? (b.calls || []) : (b.open || []).concat(b.reports || []), mineN = all.filter(jbOnIt).length;
+  const all = jbList(tab), mineN = all.filter(jbOnIt).length;
   const waiting = jbCallsWaiting(), toFill = (b.reports || []).length;
   const sum = `<div class="row jb-sum" style="gap:8px;margin-bottom:10px;flex-wrap:wrap">
       ${tab === 'calls' ? `<span class="badge ${waiting ? 'b-warn' : 'b-ok'}"><span class="dot"></span>${all.length} open call${all.length === 1 ? '' : 's'} · ${waiting} not accepted yet</span>`
-        : `<span class="badge"><span class="dot"></span>${all.length} open${toFill ? ' · ' + toFill + ' from the daily report to fill in' : ''}</span>`}
+        : tab === 'fill' ? `<span class="badge ${toFill ? 'b-warn' : 'b-ok'}"><span class="dot"></span>${toFill} to fill in: what failed, the cause, what was done, the parts, how it was left</span>`
+        : `<span class="badge"><span class="dot"></span>${all.length} open: being worked on, monitoring or waiting for a part</span>`}
       ${me.staff ? `<button type="button" class="chip ${JB.onlyMine ? 'on' : ''}" data-only-mine>Only mine (${mineN})</button>` : ''}
       <span class="small muted" style="margin-left:auto">updated ${hm(b.now)}</span></div>`;
   const empty = JB.onlyMine ? 'You are not on any of these. Clear "Only mine" to see them all.'
     : tab === 'calls' ? 'No open calls. New calls from the live floor app appear here.'
-    : 'No other open jobs. Jobs started here, PMs in progress and the machine stops from the daily packaging report (to fill in, for 3 days) appear here.';
+    : tab === 'fill' ? 'Nothing to fill in. The machine stops sent to Engineering from Machine issues appear here the day after.'
+    : 'No open jobs. Jobs started here, PMs in progress and jobs left on monitoring or waiting for a part appear here.';
   return {
     title:'Calls and jobs', crumb:'Maintenance', keepScroll: true,
     html: head + jbPushBanner() + notStaff + jbTabs(tab) + sum
@@ -2348,18 +2407,18 @@ route('/jobs', viewJobs);
 function jbBackPath(j){
   if (/^\/pm\/jobs\//.test(currentPath())) return JB.backTo && /^\/pm/.test(JB.backTo) ? JB.backTo : '/pm';
   if (JB.backTo) return JB.backTo;
-  return j && j.source === 'call' ? '/jobs' : j && j.type === 'preventive' ? '/pm' : '/jobs?tab=other';
+  return j && j.source === 'call' ? '/jobs' : j && j.type === 'preventive' ? '/pm' : j && j.status === 'to_report' ? '/jobs?tab=fill' : '/jobs?tab=open';
 }
 const BACK_LABEL = p => /^\/pm\/effectiveness/.test(p) ? 'PM effectiveness' : /^\/pm/.test(p) ? 'Preventive maintenance' : /^\/equipment/.test(p) ? 'Equipment'
-  : /^\/checks/.test(p) ? 'Periodic checks' : /^\/rca/.test(p) ? 'RCA' : /tab=other/.test(p) ? 'Other jobs' : /tab=history/.test(p) ? 'History' : 'Calls';
+  : /^\/checks/.test(p) ? 'Periodic checks' : /^\/rca/.test(p) ? 'RCA' : /tab=fill/.test(p) ? 'To fill' : /tab=(other|open)/.test(p) ? 'Open' : /tab=history/.test(p) ? 'History' : 'Calls';
 // leave: after closing, cancelling or "Save for later" the person is taken back to that list (043: staying on the job confused people)
 async function jbDo(id, action, extra, leave){
   try {
     const r = await api('/webhook/engineering/api/jobs/action', { method:'POST', body: Object.assign({ id, action }, extra || {}) });
     JB.one[id] = r.job; RC.data = null;   // closing a job can start an RCA: load the list again
-    if (['done', 'cancel', 'save'].includes(action)) { JB.cat = null; JB.techs = null; }
+    if (['done', 'cancel', 'save'].includes(action)) { JB.cat = null; JB.techs = null; JB.pu = null; JB.oc = null; }
     const back = jbBackPath(r.job);
-    toast({ accept: 'On your jobs', arrive: 'Started', wait: 'Waiting for the part', resume: 'Back on it', done: 'Job closed', cancel: 'Job cancelled', save: 'Saved', reopen: 'Reopened' }[action] || 'Done',
+    toast({ accept: 'On your jobs', arrive: 'Started', wait: 'Waiting for the part', resume: 'Back on it', done: r.job.status === 'done' ? 'Job closed' : 'Saved: still open', cancel: 'Job cancelled', save: 'Saved', reopen: 'Reopened' }[action] || 'Done',
       r.job.job_id + (leave ? ' · back to ' + BACK_LABEL(back) : ''), 'ok');
     if (r.job.type === 'preventive') PM.data = null;
     if (leave) { JB.board = null; go(back); jbLoad(true); return r.job; }
@@ -2425,7 +2484,7 @@ function viewJob(params, ctx){
   if (can && me.staff && j.status === 'called') actions = `<button class="btn btn-primary btn-lg" onclick="jbDo('${esc(id)}', 'accept')">I'm coming</button>`;
   else if (can && me.staff && j.status === 'accepted' && !onIt) actions = `<button class="btn btn-primary btn-lg" onclick="jbDo('${esc(id)}', 'arrive')">Join this job</button>`;
   else if (can && me.staff && j.status === 'accepted') actions = `<button class="btn btn-primary btn-lg" onclick="jbDo('${esc(id)}', 'arrive')">Start job (I'm at the machine)</button>`;
-  else if (canWrite && rep) actions = `<button class="btn btn-primary btn-lg" onclick="jbSave('${esc(id)}', 'done')">${I.check} Save and close</button>`;
+  else if (canWrite && rep) actions = `<button class="btn btn-primary btn-lg" onclick="jbSave('${esc(id)}', 'done')">${I.check} Save</button>`;
   else if (can && me.staff && !onIt && (j.status === 'working' || j.status === 'waiting_part')) actions = `<button class="btn btn-ghost btn-lg" onclick="jbDo('${esc(id)}', 'arrive')">Join this job</button>`;
   else if (canWrite && j.status === 'working') actions = `${isCall ? `<button class="btn btn-ghost btn-lg" onclick="jbWait('${esc(id)}')">Waiting for part</button>` : ''}<button class="btn btn-primary btn-lg" onclick="jbSave('${esc(id)}', 'done')">Job done</button>`;
   else if (canWrite && j.status === 'waiting_part') actions = `<button class="btn btn-ghost btn-lg" onclick="jbDo('${esc(id)}', 'resume')">Back on it</button><button class="btn btn-primary btn-lg" onclick="jbSave('${esc(id)}', 'done')">Job done</button>`;
@@ -2438,8 +2497,8 @@ function viewJob(params, ctx){
       <div class="row between" style="align-items:flex-start;flex-wrap:nowrap"><div><h2 style="font-size:20px;margin:0">${j.asset ? `<a href="#/equipment/${esc(j.asset)}" style="color:inherit">${esc(j.machine_name || j.asset_name || j.asset)}</a>` : esc(j.machine_name || j.machine_code)}</h2>
         <div class="small muted" style="margin-top:4px">${[j.area || j.stage, j.stop_reason, j.called_by_name ? 'called by ' + j.called_by_name : ''].filter(Boolean).map(esc).join(' · ')}</div></div>${jbBadge(j)}</div>
       ${!j.asset ? `<div class="notice warn" style="margin-top:12px">${I.alert}<div>The floor machine <b>${esc(j.machine_code)}</b> is not in the equipment register. Choose the equipment below before closing the job.</div></div>` : ''}
-      ${j.source === 'report' ? `<div class="notice ${rep ? 'warn' : ''}" style="margin-top:12px">${I.info}<div><b>From the daily packaging report</b>${j.report_product ? ' (' + esc(j.report_product) + ')' : ''}, ${esc(lagosDay(j.started_at).slice(0, 10))}:
-          ${esc(j.call_note || '')}. Machine down ${dur(j.downtime_minutes)}.${rep ? ' Say what failed and what was done, then save it.' : ''}</div></div>`
+      ${j.source === 'report' ? `<div class="notice ${rep ? 'warn' : ''}" style="margin-top:12px">${I.info}<div><b>A machine stop sent from Machine issues</b>${j.report_product ? ' (' + esc(j.report_product) + ')' : ''}, ${esc(lagosDay(j.started_at).slice(0, 10))}:
+          ${esc(j.call_note || '')}. Machine down ${dur(j.downtime_minutes)}.${rep ? (j.work_done ? ' What your daily report said is filled in below: check it, then add what is missing.' : '') + ' Say what failed, the cause, what was done, the parts used and how it was left, then save.' : ''}</div></div>`
         : j.call_note ? `<div class="small" style="margin-top:8px"><b>${j.source === 'call' ? 'Operator\'s note' : 'Note'}:</b> ${esc(j.call_note)}</div>` : ''}
       ${j.backfilled ? `<div class="small muted" style="margin-top:8px">Recorded from old records (no checklist).</div>` : ''}
     </div></div>
@@ -2458,7 +2517,10 @@ function viewJob(params, ctx){
       ${checks.length ? `<div class="card" style="margin-bottom:14px"><div class="card-h"><div><h3>PM checklist</h3><div class="sub">Tick each item, or mark it not done and say why (for example, the material is not available).</div></div></div>
         <div class="card-b" id="jbChk">${chkHtml(checks, JB.chk.S, dis)}</div></div>` : ''}
       <div class="field"><label for="jbDone">${checks.length ? 'Anything else done? (optional)' : 'What was done?'}</label><textarea class="inp" id="jbDone" rows="3" maxlength="2000" ${dis} placeholder="${checks.length ? 'e.g. Also changed the belt' : 'e.g. Replaced the seal kit and tested ten cycles'}">${esc(j.work_done === 'PM checklist completed.' ? '' : (j.work_done || ''))}</textarea></div>
-      ${j.type === 'breakdown' ? `<div class="field"><label for="jbCause">Cause (optional)</label><input class="inp" id="jbCause" maxlength="1000" ${dis} placeholder="e.g. Air cylinder seal worn" value="${esc(j.cause || '')}"></div>` : ''}
+      ${j.type === 'breakdown' ? `<div class="field"><label for="jbCause">Cause</label><input class="inp" id="jbCause" maxlength="1000" ${dis} placeholder="e.g. Air cylinder seal worn" value="${esc(j.cause || '')}"></div>` : ''}
+      ${j.type === 'breakdown' ? `<div class="field"><span class="lbl">Parts used?</span><div class="row" style="gap:8px">${[['yes', 'Yes: add them below'], ['no', 'No parts']].map(([v, l]) => `<button type="button" class="chip big-chip ${jbPick('pu', j) === v ? 'on' : ''}" data-pu="${v}" ${dis}>${l}</button>`).join('')}</div></div>
+        <div class="field"><span class="lbl">How was it left?</span><div class="row" style="gap:8px">${[['fixed', 'Fixed'], ['monitoring', 'Monitoring'], ['waiting_part', 'Waiting for part']].map(([v, l]) => `<button type="button" class="chip big-chip ${jbPick('oc', j) === v ? 'on' : ''}" data-oc="${v}" ${dis}>${l}</button>`).join('')}</div>
+          <div class="tiny muted" style="margin-top:4px">Fixed closes the job. Monitoring or waiting for a part keeps it under Open until it is fixed.</div></div>` : ''}
       ${people.length && !dis ? `<div class="field"><span class="lbl">Who worked on it?</span><div class="row jb-people" style="gap:6px">${people.map(p => `<button type="button" class="chip big-chip ${techs.includes(p.enroll_id) ? 'on' : ''}" data-tech="${esc(p.enroll_id)}">${esc(p.name)}</button>`).join('')}</div>
         <div class="tiny muted" style="margin-top:4px">Optional: tap the others who worked on it (tap again to take someone off). Alone? Leave it as it is.</div></div>` : ''}
       <div class="err-msg hide" data-err="jbDone"></div>
@@ -2474,12 +2536,14 @@ function viewJob(params, ctx){
         : '<span class="small muted">None added.</span>'}</div></div>
     ${isCall && !closed ? `<div class="small muted" style="margin-bottom:10px">The operator restarts the machine on the floor. Closing the job here does not.</div>` : ''}
     <div class="row job-actions" style="gap:10px">${actions}
-      ${canWrite && !closed && !rep && j.status !== 'called' && j.status !== 'accepted' ? `<button class="btn btn-ghost" onclick="jbSave('${esc(id)}', 'save')">Save, finish later</button>` : ''}
+      ${canWrite && !closed && j.status !== 'called' && j.status !== 'accepted' ? `<button class="btn btn-ghost" onclick="jbSave('${esc(id)}', 'save')">Save, finish later</button>` : ''}
       ${can && !closed && (onIt || mgr || j.status === 'called') && !(isCall && j.status !== 'called' && !mgr) ? `<button class="btn btn-ghost" style="margin-left:auto" onclick="jbCancel('${esc(id)}')">Cancel job</button>` : ''}
     </div>`,
     bind(){
       // the pick is kept until the job is saved (a redraw must not drop it)
       $$('[data-cat]').forEach(b => b.onclick = () => { if (b.disabled) return; JB.cat = { id, at: j.updated_at, c: b.dataset.cat }; $$('[data-cat]').forEach(x => x.classList.remove('on')); b.classList.add('on'); });
+      ['pu', 'oc'].forEach(k => $$('[data-' + k + ']').forEach(b => b.onclick = () => { if (b.disabled) return; JB[k] = { id, at: j.updated_at, v: b.dataset[k] };
+        $$('[data-' + k + ']').forEach(x => x.classList.toggle('on', x === b)); }));
       $$('.jb-people [data-tech]').forEach(b => b.onclick = () => { const k = b.dataset.tech, L = JB.techs.list; JB.techs.touched = true;
         JB.techs.list = L.includes(k) ? L.filter(x => x !== k) : L.concat(k); b.classList.toggle('on', JB.techs.list.includes(k)); });
       chkBind($('#jbChk'), checks, JB.chk.S, dis);
@@ -2490,9 +2554,12 @@ route('/jobs/:id', params => params.id === 'new' ? viewJobNew() : params.id === 
   : params.id === 'report' ? (location.replace('#/settings/report-names'), { title:'Settings', crumb:'Setup', html:'' }) : viewJob(params));
 route('/pm/jobs/:id', params => viewJob(params, { back: '/pm/effectiveness', label: 'PM effectiveness' }));
 
+// 114: a pick on the job page (parts used, how it was left), kept until saved
+function jbPick(k, j){ const x = JB[k]; return x && x.id === j.job_id && x.at === j.updated_at ? x.v : (k === 'pu' ? j.parts_used : j.outcome) || ''; }
 function jbFormValues(){
-  const cat = $('[data-cat].on'), a = $('#jbAsset');
+  const cat = $('[data-cat].on'), a = $('#jbAsset'), pu = $('[data-pu].on'), oc = $('[data-oc].on');
   return { failure_category: cat ? cat.dataset.cat : '', cause: ($('#jbCause') || {}).value || '', work_done: ($('#jbDone') || {}).value || '',
+           parts_used: pu ? pu.dataset.pu : undefined, outcome: oc ? oc.dataset.oc : undefined,
            asset: a ? spAssetFrom(a.value) : undefined, technicians: $('.jb-people') && JB.techs ? JB.techs.list.slice() : undefined };
 }
 async function jbSave(id, action, opts){
@@ -2506,13 +2573,23 @@ async function jbSave(id, action, opts){
   }
   if (action === 'done') {
     if (j.type === 'breakdown' && !v.failure_category) return setErr('jbDone', 'Pick what failed.');
+    if (j.type === 'breakdown' && j.status !== 'done') {
+      if (v.cause.trim().length < 3) return setErr('jbDone', 'Say what caused it.');
+      if (!v.parts_used) return setErr('jbDone', 'Say whether parts were used.');
+      if (v.parts_used === 'yes' && !(j.parts || []).some(p => p.status !== 'cancelled')) return setErr('jbDone', 'Add the parts used (Add parts), or tap No parts.');
+      if (!v.outcome) return setErr('jbDone', 'Say how it was left: fixed, monitoring or waiting for a part.');
+    }
     if (v.work_done.trim().length < 5 && !(checks.length && j.type === 'preventive')) return setErr('jbDone', 'Say what was done.');
     if (!j.asset && !(EQ.list || []).some(x => x.code === v.asset)) return setErr('jbDone', 'Choose the machine or equipment from the list.');
     const waiting = (j.parts || []).filter(p => p.status === 'waiting').length;
-    const ok = await confirmDialog('Close the job', `Close <b>${esc(j.job_id)}</b> on ${esc(j.machine_name || '')}?${waiting ? ` ${waiting} part${waiting === 1 ? ' is' : 's are'} still waiting for the storekeeper; that is fine.` : ''}`, 'Job done');
+    const keepOpen = j.type === 'breakdown' && v.outcome && v.outcome !== 'fixed';
+    const ok = await confirmDialog(keepOpen ? 'Save, keep it open' : 'Close the job', keepOpen
+      ? `<b>${esc(j.job_id)}</b> stays under Open as <b>${v.outcome === 'monitoring' ? 'monitoring' : 'waiting for a part'}</b> until it is fixed.`
+      : `Close <b>${esc(j.job_id)}</b> on ${esc(j.machine_name || '')}?${waiting ? ` ${waiting} part${waiting === 1 ? ' is' : 's are'} still waiting for the storekeeper; that is fine.` : ''}`, keepOpen ? 'Save' : 'Job done');
     if (!ok) return;
   }
   if (v.asset === '') delete v.asset;
+  if (!v.parts_used) delete v.parts_used; if (!v.outcome) delete v.outcome;
   if (v.technicians && !v.technicians.length) delete v.technicians;     // nobody picked: the people already on it stay (optional, 7 Nov)
   // closing and "Save for later" go back to the list the job came from (043)
   try { await jbDo(id, action, v, !(opts && opts.stay)); } catch (e) { setErr('jbDone', e.message); }
@@ -2592,7 +2669,7 @@ function viewJobNew(ctx){
   if (!JB.board && !JB.loading) jbLoad();
   const draftKey = currentPath().split('?')[0] + '?' + (qs.get('asset') || '');
   if (!JB.draft || JB.draft.key !== draftKey) {
-    const kind = ctx.pm || qs.get('type') === 'preventive' ? 'pm' : 'fix';
+    const kind = ctx.pm ? 'pm' : 'fix';   // 114: New job is a fix only
     JB.draft = { key: draftKey, kind, when: kind === 'pm' || ctx.mode === 'record' ? 'record' : 'start',
       cat: '', parts: [plNew()], partsFor: '', techs: [], asset: qs.get('asset') || '', note: '', work: '', chk: null, date: todayIso(), t0: '', t1: '' };
   }
@@ -2601,7 +2678,7 @@ function viewJobNew(ctx){
   if (isPm && !PP.data) { PP.data = 'loading'; ppLoad(); }
   if (isPm && !PM.data) { PM.data = 'loading'; pmLoad(); }
   const fromPm = ctx.pm || (JB.backTo && /^\/pm/.test(JB.backTo));
-  const backPath = fromPm ? '/pm' : JB.backTo && /^\/(jobs|checks)/.test(JB.backTo) ? JB.backTo : '/jobs?tab=other';
+  const backPath = fromPm ? '/pm' : JB.backTo && /^\/(jobs|checks)/.test(JB.backTo) ? JB.backTo : '/jobs?tab=open';
   const where = { back: backPath, label: BACK_LABEL(backPath), crumb: fromPm ? 'Preventive maintenance' : 'Maintenance' };
   const back = `<a class="btn btn-ghost btn-sm" href="#${where.back}">${I.chevL} ${esc(where.label)}</a>`;
   const assetCode = spAssetFrom(d.assetText != null ? d.assetText : d.asset);
@@ -2610,7 +2687,7 @@ function viewJobNew(ctx){
   if (isPm && mode === 'record' && eqByCode(assetCode) && d.partsFor !== assetCode && PM.data && PM.data !== 'loading' && !d.parts.some(l => l.sku)) {
     const due = jnPlanParts(assetCode); if (due.length) d.parts = due.map(p => Object.assign(plNew(p.sku), { qty: num(p.qty) })); d.partsFor = assetCode;
   }
-  const title = 'New job';
+  const title = ctx.pm ? 'Start or record a PM' : 'New job';
   const sub = 'Pick what it is and when. A call from the floor is taken from Calls, not here.';
   const people = (SP.people || []).filter(p => p.enroll_id !== me.enroll_id);
   const popt = { id: 'jnLines', optional: true };
@@ -2624,9 +2701,9 @@ function viewJobNew(ctx){
                     : (mode === 'start' ? 'A fix starting now: the job opens, fill in what failed and what was done when you finish.' : 'A fix already done: what failed, what was done, and when.');
   return {
     title, crumb: where.crumb, keepScroll: true,
-    html: back + pageHead(title, sub, isPm && levelOf('engineering.jobs') === 'edit' ? `<button class="btn btn-ghost" onclick="go('/pm/backfill')">Record past PMs</button>` : '') + `
+    html: back + pageHead(title, sub) + `
     <form id="jnForm" novalidate>
-      <div class="field"><span class="lbl">What is it?</span>${seg('kind', [['fix', 'Fix (something broke)'], ['pm', 'Preventive (PM)']])}</div>
+      ${ctx.pm ? '' : `<div class="small muted" style="margin-bottom:10px">A fix (something broke). A preventive maintenance is started or recorded in Preventive maintenance.</div>`}
       <div class="field"><span class="lbl">When?</span>${seg('when', [['start', 'Starting now'], ['record', 'Already finished']])}<div class="tiny muted" style="margin-top:6px">${esc(what)}</div></div>
       <div class="field"><label for="jnAsset">Which machine or equipment?</label><input class="inp" id="jnAsset" list="jnAssets" value="${esc(d.assetText != null ? d.assetText : (d.asset && eqByCode(d.asset) ? eqByCode(d.asset).name + ' (' + d.asset + ')' : ''))}" placeholder="Type to search: compressor, Kunlong, AHU 1.4..."><datalist id="jnAssets">${spAssetOptions()}</datalist></div>
       ${!isPm && mode === 'record' ? `<div class="field"><span class="lbl">What failed?</span><div class="row" style="gap:8px">${cats.map(c => `<button type="button" class="chip big-chip ${d.cat === c ? 'on' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}</div></div>` : ''}
@@ -2634,6 +2711,7 @@ function viewJobNew(ctx){
       ${pmLoading ? '<div class="small muted" style="margin-bottom:12px">Loading the checklist...</div>' : ''}
       ${isPm && mode === 'record' && !pmLoading && eqByCode(assetCode) && !items.length ? `<div class="small muted" style="margin-bottom:12px">This equipment has no PM checklist yet: say what was done below.</div>` : ''}
       ${items.length ? `<div class="card" style="margin-bottom:14px"><div class="card-h"><div><h3>PM checklist</h3><div class="sub">Tick each item, or mark it not done and say why.</div></div></div><div class="card-b" id="jnChk">${chkHtml(items, d.chk.S, '')}</div></div>` : ''}
+      ${!isPm && mode === 'record' ? `<div class="field"><label for="jnCause">Cause</label><input class="inp" id="jnCause" maxlength="1000" value="${esc(d.cause || '')}" placeholder="e.g. Air cylinder seal worn"></div>` : ''}
       ${mode === 'record' ? `<div class="field"><label for="jnDone">${items.length ? 'Anything else done? (optional)' : 'What was done?'}</label><textarea class="inp" id="jnDone" rows="3" maxlength="2000" placeholder="${isPm ? 'e.g. Greased the bearings, changed the belts' : 'e.g. Re-tensioned the belt and topped up the oil'}">${esc(d.work || '')}</textarea></div>` : ''}
       ${people.length ? `<div class="field"><span class="lbl">Who else ${mode === 'start' ? 'is working on it' : 'worked on it'}? (optional: leave it if it is only you)</span><div class="row" style="gap:6px">${people.map(p => `<button type="button" class="chip ${d.techs.includes(p.enroll_id) ? 'on' : ''}" data-tech="${esc(p.enroll_id)}">${esc(p.name)}</button>`).join('')}</div></div>` : ''}
       ${mode === 'record' ? `<div class="field"><span class="lbl">Parts used <span class="muted" style="font-weight:500">(optional; the storekeeper confirms the hand-over)</span></span>${plHtml(d.parts, popt)}
@@ -2647,8 +2725,8 @@ function viewJobNew(ctx){
       $$('[data-when]').forEach(b => b.onclick = () => { keep(); d.when = b.dataset.when; render(); });
       $$('[data-cat]').forEach(b => b.onclick = () => { d.cat = b.dataset.cat; $$('[data-cat]').forEach(x => x.classList.toggle('on', x === b)); });
       $$('[data-tech]').forEach(b => b.onclick = () => { const k = b.dataset.tech; d.techs = d.techs.includes(k) ? d.techs.filter(x => x !== k) : d.techs.concat(k); b.classList.toggle('on'); });
-      function keep(){ const a = $('#jnAsset'); if (a) d.assetText = a.value; [['#jnNote', 'note'], ['#jnDone', 'work'], ['#jnDate', 'date'], ['#jnT0', 't0'], ['#jnT1', 't1']].forEach(([id, k]) => { const el = $(id); if (el) d[k] = el.value; }); }
-      ['#jnNote', '#jnDone', '#jnDate', '#jnT0', '#jnT1'].forEach(id => { const el = $(id); if (el) el.addEventListener('input', keep); });
+      function keep(){ const a = $('#jnAsset'); if (a) d.assetText = a.value; [['#jnNote', 'note'], ['#jnDone', 'work'], ['#jnCause', 'cause'], ['#jnDate', 'date'], ['#jnT0', 't0'], ['#jnT1', 't1']].forEach(([id, k]) => { const el = $(id); if (el) d[k] = el.value; }); }
+      ['#jnNote', '#jnDone', '#jnCause', '#jnDate', '#jnT0', '#jnT1'].forEach(id => { const el = $(id); if (el) el.addEventListener('input', keep); });
       const a = $('#jnAsset');
       if (a) { a.addEventListener('input', keep); if (isPm && mode === 'record') a.addEventListener('change', () => { keep(); render(); }); }
       if (items.length) chkBind($('#jnChk'), items, d.chk.S, '');
@@ -2662,6 +2740,7 @@ function viewJobNew(ctx){
         if (mode === 'start') job.note = String(d.note || '').trim();
         else {
           if (!isPm && !d.cat) return setErr('jnDone', 'Pick what failed.');
+          if (!isPm && String(d.cause || '').trim().length < 3) return setErr('jnDone', 'Say what caused it.');
           if (items.length) { const c = chkCheck(items, d.chk.S, true); if (c.error) return setErr('jnDone', c.error); job.checks = c.checks; }
           if (String(d.work || '').trim().length < 5 && !items.length) return setErr('jnDone', 'Say what was done.');
           if (!d.date) return setErr('jnDone', 'Enter the date.');
@@ -2672,14 +2751,14 @@ function viewJobNew(ctx){
           if (new Date(job.finished_at) > new Date(Date.now() + 5 * 60000)) return setErr('jnDone', 'The finish time is in the future.');
           const chk = plCheck(d.parts, popt);
           if (chk.error) return setErr('jnDone', 'Parts: ' + chk.error);
-          Object.assign(job, { failure_category: isPm ? '' : d.cat, work_done: String(d.work || '').trim(), parts: chk.lines.map(p => ({ sku: p.sku, qty: p.qty })) });
+          Object.assign(job, { failure_category: isPm ? '' : d.cat, cause: isPm ? '' : String(d.cause || '').trim(), work_done: String(d.work || '').trim(), parts: chk.lines.map(p => ({ sku: p.sku, qty: p.qty })) });
         }
         $('#jnGo').disabled = true;
         try { const r = await api('/webhook/engineering/api/jobs/start', { method:'POST', body:{ job } }); JB.draft = null; JB.one[r.job.job_id] = r.job; AP = {};
               if (isPm) PM.data = null;
               toast(mode === 'record' ? (isPm ? 'PM recorded' : 'Fix recorded') : (isPm ? 'PM started' : 'Fix started'), r.job.job_id + (mode === 'record' ? ' · back to ' + where.label : ''), 'ok');
               JB.board = null; jbLoad(true);
-              if (mode === 'record') go(where.back); else { JB.backTo = fromPm ? '/pm' : '/jobs?tab=other'; go((fromPm ? '/pm/jobs/' : '/jobs/') + r.job.job_id); } }
+              if (mode === 'record') go(where.back); else { JB.backTo = fromPm ? '/pm' : '/jobs?tab=open'; go((fromPm ? '/pm/jobs/' : '/jobs/') + r.job.job_id); } }
         catch (e) { setErr('jnDone', e.message); $('#jnGo').disabled = false; }
       };
     },
@@ -2739,7 +2818,7 @@ function viewBackfill(){
       };
     } };
 }
-route('/pm/backfill', viewBackfill);
+route('/pm/backfill', () => { location.replace('#/pm/record'); return { title: 'Record a PM', crumb: 'Preventive maintenance', html: '' }; });   // 4 Dec 2026: one way to record a PM (viewBackfill kept, unused)
 
 /* ---- machine names from the daily packaging report (round 3; the upload and the hand entry were taken out 3 Nov 2026: the
    e-mail listener and Home > Daily production read the files). The report e-mail adds its machine stops by itself; a stop
@@ -2923,9 +3002,10 @@ function viewPm(tab){
   const d = PM.data, ready = d && d !== 'loading' && !d.error;
   const head = pageHead('Preventive maintenance', tab === 'due' ? 'What is due on every piece of equipment that is maintained. Set an interval per item in Equipment; the rest use the default.'
       : 'How long each PM held before the equipment broke down again.',
-    (ready ? dlButton(`pmDownload('${tab}')`) : '') + (mgr ? `<button class="btn btn-ghost" onclick="go('/pm/backfill')">Record past PMs</button>` : '')
+    (ready ? dlButton(`pmDownload('${tab}')`) : '')   // 4 Dec 2026: no "Record past PMs": Record a PM takes any past date
     + (canStart ? `<button class="btn btn-primary" onclick="go('/pm/record')">${I.plus} Record a PM</button>` : ''))
-    + `<div class="tabs" style="margin-bottom:14px"><a class="tab ${tab === 'due' ? 'on' : ''}" href="#/pm">PM due</a><a class="tab ${tab === 'eff' ? 'on' : ''}" href="#/pm/effectiveness">PM effectiveness</a></div>`;
+    + `<div class="tabs" style="margin-bottom:14px">${[['due', '/pm', 'PM due'], ['eff', '/pm/effectiveness', 'PM effectiveness']].filter(t => engTabOk(t[1]))   // 128
+        .map(([k, h, l]) => `<a class="tab ${tab === k ? 'on' : ''}" href="#${h}">${l}</a>`).join('')}</div>`;
   if (d === 'loading') return { title:'Preventive maintenance', crumb:'Maintenance', html: head + `<div class="card"><div class="card-b small muted">Loading...</div></div>` };
   if (d.error) return { title:'Preventive maintenance', crumb:'Maintenance', html: head + `<div class="card"><div class="card-b">${emptyState('alert', 'Could not load', esc(d.error))}</div></div>` };
   const due = d.due || [], eff = pmEffFiltered();
@@ -3166,7 +3246,7 @@ function viewOverview(tab){
       <div class="field" style="margin:0"><span class="lbl">Equipment</span><div class="row" style="gap:8px;flex-wrap:wrap">${fltHtml(OV.f, 'ov')}${fltOn(OV.f) ? `<button class="btn btn-ghost btn-sm" onclick="OV.f = { type: '', area: '', asset: '' }; OV.data = null; render()">Clear</button>` : ''}</div></div></div>
       ${fltOn(OV.f) ? `<div class="tiny muted" style="margin:-4px 0 10px">Filtered to the equipment chosen. The store figures (Store) are for the whole store.</div>` : ''}`;
   const head = pageHead('Overview', 'Maintenance at a glance for the period you pick.', d && d !== 'loading' && !d.error ? dlButton('ovDownload()') : '') + filters
-    + `<div class="tabs" style="margin-bottom:14px">${OV_TABS.map(([k, l, h]) => `<a class="tab ${k === tab ? 'on' : ''}" href="#${h}">${l}</a>`).join('')}</div>`;
+    + `<div class="tabs" style="margin-bottom:14px">${OV_TABS.filter(t => engTabOk(t[2])).map(([k, l, h]) => `<a class="tab ${k === tab ? 'on' : ''}" href="#${h}">${l}</a>`).join('')}</div>`;
   const bind = () => {
     const p = $('#ovPreset'); if (p) p.onchange = e => ovSet('preset', e.target.value);
     fltBind(OV.f, 'ov', () => { OV.data = null; render(); });
@@ -3285,7 +3365,7 @@ function viewOutdoor(){
         <td data-label="Checked" class="small">${u.checked_on ? esc(u.checked_on) + `<div class="tiny muted">${esc(u.checked_by || '')}${u.timing && u.timing !== 'On time' ? ' · ' + esc(u.timing) : ''}</div>` : ''}</td>
         <td data-label="Status">${badge(u.status)}</td></tr>`).join('')}</tbody></table></div></div>` };
 }
-route('/outdoor', viewOutdoor);
+route('/outdoor', () => { location.replace('#/equipment'); return { title:'Equipment', crumb:'', html:'' }; });   // 115: Outdoor units removed (readings stay on each unit's page)
 function odDownload(){
   const d = OD.data || {};
   downloadXlsx('Outdoor units ' + String(d.month || '').slice(0, 7), [{ name: 'Outdoor units', head: ['Unit', 'Code', 'Running', 'Amps', 'Low psi', 'High psi', 'T1', 'Evap', 'Superheat', 'T2', 'Cond', 'Subcooling', 'Checked on', 'Checked by', 'Timing', 'Status', 'Note'],
@@ -3316,7 +3396,7 @@ function viewWatch(top){
   if (!WW.data) { WW.data = 'loading'; wwLoad(); }
   const d = WW.data;
   const head = (top || (pageHead('Overview', 'Maintenance at a glance.')
-    + `<div class="tabs" style="margin-bottom:14px">${OV_TABS.map(([k, l, h]) => `<a class="tab ${k === 'watch' ? 'on' : ''}" href="#${h}">${l}</a>`).join('')}</div>`))
+    + `<div class="tabs" style="margin-bottom:14px">${OV_TABS.filter(t => engTabOk(t[2])).map(([k, l, h]) => `<a class="tab ${k === 'watch' ? 'on' : ''}" href="#${h}">${l}</a>`).join('')}</div>`))
     + `<div class="row filter-bar" style="gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:flex-end"><div class="field" style="margin:0"><label for="wwTo">7 days up to</label>
        <input class="inp" type="date" id="wwTo" value="${esc(WW.to || todayIso())}" max="${todayIso()}" style="width:auto"></div>
        <div class="small muted">The machines with the most breakdown trouble, ranked by time lost (each stop also counts 30 min). Every Friday at 11:00 this goes by e-mail to the Engineering Manager (copies: Settings).</div></div>`;
@@ -3365,17 +3445,20 @@ function viewChecks(){
   if (jobs && !JB.board && !JB.loading && !JB.error) jbLoad();     // who "me" is (the board knows)
   JB.backTo = '/checks';
   const mgr = levelOf('engineering.checks') === 'edit', d = CK.data;
-  const t0 = (new URLSearchParams(currentPath().split('?')[1] || '')).get('tab'), tab = t0 === 'schedules' || (t0 === 'watch' && jobs) ? t0 : 'week';
-  const head = pageHead('Periodic checks', 'Everything due on set days in one place: the periodic checks (like cleaning the AHU pre-filters every Wednesday and Saturday), the PMs due and the weekend watch. The owner of a check gets a WhatsApp reminder at its time and marks it from the link in it.',
+  // 115 (user 2 Dec 2026): checks only (PMs are in Preventive maintenance, the weekend watch in the Overview)
+  const t0 = (new URLSearchParams(currentPath().split('?')[1] || '')).get('tab'), tab = t0 === 'all' || t0 === 'schedules' ? 'schedules' : t0 === 'history' ? 'history' : 'week';
+  if (t0 === 'watch') { location.replace('#/overview/watch'); return { title:'Weekend watch', crumb:'', html:'' }; }
+  const head = pageHead('Periodic checks', 'The checks done on set days (like cleaning the AHU pre-filters every Wednesday and Saturday). The owner of a check gets a WhatsApp reminder at its time and marks it from the link in it.',
       mgr ? `<button class="btn btn-ghost" onclick="ckAssign()">${I.users} Give checks to someone</button> <button class="btn btn-primary" onclick="ckOpen(null)">${I.plus} New periodic check</button>` : '')
-    + `<div class="tabs" style="margin-bottom:14px"><a class="tab ${tab === 'week' ? 'on' : ''}" href="#/checks">This week</a>${jobs ? `<a class="tab ${tab === 'watch' ? 'on' : ''}" href="#/checks?tab=watch">Weekend watch</a>` : ''}<a class="tab ${tab === 'schedules' ? 'on' : ''}" href="#/checks?tab=schedules">Schedules${d && d.routines ? ` <span class="badge" style="padding:1px 7px">${d.routines.filter(r => r.active).length}</span>` : ''}</a></div>`;
-  if (tab === 'watch') { const v = viewWatch(head); v.title = 'Periodic checks'; return v; }
+    + `<div class="tabs" style="margin-bottom:14px">${[['week', '/checks', 'This week'], ['schedules', '/checks?tab=all', `All checks${d && d.routines ? ` <span class="badge" style="padding:1px 7px">${d.routines.filter(r => r.active).length}</span>` : ''}`], ['history', '/checks?tab=history', 'History']]
+        .filter(t => engTabOk(t[1])).map(([k, h, l]) => `<a class="tab ${tab === k ? 'on' : ''}" href="#${h}">${l}</a>`).join('')}</div>`;   // 128: tab lines
+  if (tab === 'history') return ckHistoryView(head, null);
   if (d === 'loading') return { title:'Periodic checks', crumb:'Maintenance', html: head + `<div class="card"><div class="card-b small muted">Loading...</div></div>` };
   if (d.error) return { title:'Periodic checks', crumb:'Maintenance', html: head + `<div class="card"><div class="card-b">${emptyState('alert', 'Could not load', esc(d.error), `<button class="btn btn-primary" onclick="CK.data = null; render()">Try again</button>`)}</div></div>` };
   if (tab === 'schedules') {
     const rs = d.routines || [];
     return { title:'Periodic checks', crumb:'Maintenance', keepScroll: true,
-      html: head + (rs.length ? `<div class="grid g2">${rs.map(r => `<div class="card ${mgr ? 'job-card' : ''}" ${mgr ? `onclick="ckOpen(${r.id})"` : ''} style="${r.active ? '' : 'opacity:.6'}"><div class="card-b">
+      html: head + (rs.length ? `<div class="grid g2">${rs.map(r => `<div class="card job-card" onclick="go('/checks/r/${r.id}')" style="${r.active ? '' : 'opacity:.6'}"><div class="card-b">
           <div class="row between" style="flex-wrap:nowrap;align-items:flex-start"><div class="strong" style="font-size:15px">${esc(r.title)}</div>${r.active ? '' : '<span class="badge b-slate">Off</span>'}</div>
           <div class="small" style="margin-top:4px">${esc(ckDays(r))} at ${esc(r.remind_at)}${r.ends_on ? ' · until ' + esc(r.ends_on) : ''}</div>
           ${(r.asset_names || []).length ? `<div class="small muted">On: ${esc(r.asset_names.join(', '))}</div>` : ''}
@@ -3401,7 +3484,7 @@ function viewChecks(){
     </div></div>`; };
   const group = (title, list) => list.length ? `<div class="strong" style="margin:14px 0 8px">${esc(title)}</div><div class="grid g3 job-grid">${list.map(card).join('')}</div>` : '';
   const days = arr => Array.from(new Set(arr.map(c => c.due_on)));
-  const pm = d.pm || [], canPm = ['submit', 'edit'].includes(levelOf('engineering.jobs'));
+  const pm = [], canPm = false;   // 115: PMs are in Preventive maintenance
   const pmHtml = pm.length ? `<div class="strong" style="margin:18px 0 8px">PMs due <span class="muted" style="font-weight:500">(overdue, or due within 7 days)</span></div>
     <div class="card"><div class="card-b" style="padding:6px 14px">${pm.map(x => `<div class="row between" style="padding:8px 0;border-bottom:1px solid var(--line-2);gap:8px">
       <div><a class="strong" href="#/equipment/${esc(x.asset)}">${esc(x.name)}</a><div class="tiny muted">${esc(x.area || '')} · due ${esc(x.due_date || '')}${x.last_pm ? ' · last PM ' + esc(x.last_pm) : ''}</div></div>
@@ -3409,14 +3492,61 @@ function viewChecks(){
         ${canPm ? `<button class="btn btn-ghost btn-sm" onclick="JB.backTo = '/checks'; go('/pm/record?asset=${encodeURIComponent(x.asset)}')">Record PM</button>` : ''}</div></div>`).join('')}</div></div>` : '';
   const auto = `<div class="card" style="margin-top:18px"><div class="card-h"><div><h3>Sent by itself</h3><div class="sub">The reminders and messages Engineering gets without anyone sending them.</div></div></div><div class="card-b small" style="padding-top:4px">
     <div style="padding:5px 0;border-bottom:1px solid var(--line-2)"><b>Periodic checks</b>: a WhatsApp to the owner at the check's time, with a link to mark it done or say why not. At 16:00 the Engineering Manager hears of the checks of the day not marked.</div>
-    <div style="padding:5px 0;border-bottom:1px solid var(--line-2)"><b>PM coming up</b>: an e-mail each morning (07:30) of the PMs due soon, linking to this page.</div>
-    <div style="padding:5px 0"><b>Weekend watch</b>: Friday 11:00, an e-mail to the Engineering Manager (copied to the technicians and the Settings list) of the machines to look at over the weekend (tab "Weekend watch").</div></div></div>`;
+    <div style="padding:5px 0;border-bottom:1px solid var(--line-2)"><b>PM coming up</b>: an e-mail each morning (07:30) of the PMs due soon (Preventive maintenance), to the Engineering Manager and the technicians.</div>
+    <div style="padding:5px 0"><b>Weekend watch</b>: Friday 11:00, an e-mail to the Engineering Manager and the technicians (Overview &gt; Weekend watch).</div></div></div>`;
   return { title:'Periodic checks', crumb:'Maintenance', keepScroll: true,
     html: head + (today.length ? group('Today', today) : `<div class="card"><div class="card-b">${emptyState('check', 'No periodic checks today', (d.routines || []).length ? '' : mgr ? 'Add one with "New periodic check".' : '')}</div></div>`)
       + days(next).map(day => group(ckDayLabel(day, d.today), next.filter(c => c.due_on === day))).join('')
       + pmHtml
       + (past.length ? `<div class="strong" style="margin:18px 0 8px">The last 7 days</div><div class="grid g3 job-grid">${past.map(card).join('')}</div>` : '') + auto };
 }
+// 115: the history of the checks for a month (all of them, or one check), with Excel. A check's own page: its schedule and history.
+let CKH = { month: '', data: null, key: '' };
+function ckMonthRange(m){ const [y, mo] = m.split('-').map(Number); const last = new Date(Date.UTC(y, mo, 0)).getUTCDate(); return [m + '-01', m + '-' + String(last).padStart(2, '0')]; }
+function ckHistoryView(head, rid){
+  if (!CKH.month) CKH.month = todayIso().slice(0, 7);
+  const key = CKH.month;
+  if (CKH.key !== key) { CKH.key = key; CKH.data = null; const [a, b] = ckMonthRange(CKH.month);
+    api('/webhook/engineering/api/checks?from=' + a + '&to=' + (b > todayIso() ? todayIso() : b)).then(r => { if (CKH.key === key) { CKH.data = r; render(); } }).catch(e => { CKH.data = { error: e.message }; render(); }); }
+  const d = CKH.data;
+  const bar = `<div class="row filter-bar" style="gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:flex-end"><div class="field" style="margin:0"><label for="ckhM">Month</label>
+      <input class="inp" type="month" id="ckhM" value="${esc(CKH.month)}" max="${todayIso().slice(0, 7)}" style="width:auto"></div>
+      ${d && d.checks ? `<button class="btn btn-ghost" onclick="ckHistoryXlsx(${rid || 'null'})">${I.arrowDown} Excel</button>` : ''}</div>`;
+  const bind = () => { const m = $('#ckhM'); if (m) m.onchange = e => { CKH.month = e.target.value || todayIso().slice(0, 7); render(); }; };
+  if (!d) return { title:'Periodic checks', crumb:'Maintenance', html: head + bar + `<div class="card"><div class="card-b small muted">Loading...</div></div>`, bind };
+  if (d.error) return { title:'Periodic checks', crumb:'Maintenance', html: head + bar + `<div class="card"><div class="card-b">${emptyState('alert', 'Could not load', esc(d.error))}</div></div>`, bind };
+  const rows = (d.checks || []).filter(c => (!rid || c.routine_id === rid) && c.due_on <= d.today).sort((a, b) => b.due_on.localeCompare(a.due_on) || a.title.localeCompare(b.title));
+  const n = k => rows.filter(c => c.status === k).length;
+  return { title:'Periodic checks', crumb:'Maintenance', keepScroll: true, bind,
+    html: head + bar + `<div class="row" style="gap:8px;margin-bottom:10px;flex-wrap:wrap"><span class="badge b-ok">Done ${n('done')}</span><span class="badge b-slate">Not done ${n('not_done')}</span><span class="badge b-danger">Missed ${n('missed')}</span>${n('due') ? `<span class="badge b-warn">To do ${n('due')}</span>` : ''}</div>
+      <div class="card"><div class="tbl-wrap"><table class="tbl" style="min-width:720px"><thead><tr><th>Day</th>${rid ? '' : '<th>Check</th>'}<th>Status</th><th>Who</th><th>Note</th><th>Marked</th></tr></thead><tbody>
+      ${rows.map(c => `<tr><td class="small" data-sort="${esc(c.due_on)}">${esc(ckDayLabel(c.due_on, d.today))}</td>${rid ? '' : `<td><a href="#/checks/r/${c.routine_id}" class="strong">${esc(c.title)}</a>${(c.asset_names || []).length ? `<div class="tiny muted">${esc(c.asset_names.join(', '))}</div>` : ''}</td>`}
+        <td>${CK_STATE[c.status] || esc(c.status)}</td><td class="small">${esc((c.done_by || []).join(', ') || c.recorded_by || (c.people || []).map(p => p.name).join(', '))}</td>
+        <td class="small">${esc(c.note || '')}</td><td class="small">${c.done_at ? esc(dayHm(c.done_at)) : ''}</td></tr>`).join('') || `<tr><td colspan="6" class="muted">Nothing in this month.</td></tr>`}</tbody></table></div></div>` };
+}
+function ckHistoryXlsx(rid){
+  const d = CKH.data || {}, rows = (d.checks || []).filter(c => (!rid || c.routine_id === rid) && c.due_on <= d.today).sort((a, b) => a.due_on.localeCompare(b.due_on));
+  downloadXlsx('Periodic checks ' + CKH.month + (rid && rows[0] ? ' ' + rows[0].title : ''), [{ name: 'Checks', head: ['Day', 'Check', 'Equipment', 'Owner', 'Status', 'Done by', 'Note', 'Marked'],
+    rows: rows.map(c => [c.due_on, c.title, (c.asset_names || []).join(', '), (c.people || []).map(p => p.name).join(', '), c.status, (c.done_by || []).join(', ') || c.recorded_by || '', c.note || '', c.done_at ? dayHm(c.done_at) : '']) }]);
+}
+function viewCheckOne(params){
+  const id = +params.id;
+  if (!CK.data) { CK.data = 'loading'; ckLoad(); }
+  const d = CK.data, mgr = levelOf('engineering.checks') === 'edit';
+  const back = `<a class="btn btn-ghost btn-sm" href="#/checks?tab=all">${I.chevL} All checks</a>`;
+  if (!d || d === 'loading') return { title:'Periodic checks', crumb:'Maintenance', html: back + `<div class="card" style="margin-top:12px"><div class="card-b small muted">Loading...</div></div>` };
+  const r = (d.routines || []).find(x => x.id === id);
+  if (!r) return { title:'Periodic checks', crumb:'Maintenance', html: back + `<div class="card" style="margin-top:12px"><div class="card-b">${emptyState('alert', 'No such check', '')}</div></div>` };
+  const head = `<div class="row between" style="margin-bottom:12px">${back}${mgr ? `<button class="btn btn-ghost" onclick="ckOpen(${r.id})">${I.edit} Edit the schedule</button>` : ''}</div>
+    <div class="card" style="margin-bottom:14px"><div class="card-b"><h2 style="font-size:20px;margin:0 0 6px">${esc(r.title)}</h2>
+      <div class="small">${esc(ckDays(r))} at ${esc(r.remind_at)}${r.ends_on ? ' · until ' + esc(r.ends_on) : ''}${r.active ? '' : ' · <span class="badge b-slate">Off</span>'}</div>
+      ${(r.asset_names || []).length ? `<div class="small muted">On: ${esc(r.asset_names.join(', '))}</div>` : ''}
+      ${r.details ? `<div class="small" style="margin-top:6px">${esc(r.details)}</div>` : ''}
+      <div class="small muted" style="margin-top:4px">Owner: ${(r.people_names || []).map(p => esc(p.name)).join(', ') || 'nobody'}${r.next ? ' · next: ' + esc(ckDayLabel(r.next, d.today)) : ''}</div></div></div>
+    <div class="strong" style="margin-bottom:8px">History</div>`;
+  const v = ckHistoryView(head, id); v.title = r.title; return v;
+}
+route('/checks/r/:id', viewCheckOne);
 function addDaysIso(iso, n){ const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
 route('/checks', viewChecks);
 function ckMark(routineId, dueOn, status){
@@ -3559,35 +3689,43 @@ route('/requests/overtime', () => viewRequests('overtime'));
 const HELP = [
   ['layers', 'Overview: the breakdowns Engineering worked on', [
     'Menu > <b>Overview</b> (the manager). Pick the period, and the equipment if you want one type, area or machine. <b>Reliability</b>: failures, MTTR, MTBF and machine downtime, then the equipment with the most downtime first.',
-    'A failure is a <b>breakdown job</b>: a floor call, a job started here, or a job made from the daily report on Production > Machine issues. Floor stops nobody called in are not counted, nor stops reconciled there as operational, idle, planned, not a stop or the same stop twice. Process Improvement shows all downtime.',
-    'Minutes: from the job (stopped to running again); once the monthly OEE file is uploaded and the stop matched, the OEE file&#39;s minutes. <b>Download</b> gives the same as Excel.']],
+    'A failure is a <b>machine stop</b>: a floor call, a job started here, a stop sent to Engineering from My tasks &gt; Machine issues, or a machine stop the operator fixed (also from Machine issues). Operational stops never count here. Floor stops nobody called in are not counted, nor stops reconciled there as operational, idle, planned, not a stop or the same stop twice. Process Improvement shows all downtime.',
+    'Minutes: as decided on Machine issues (your report&#39;s, else the daily production report&#39;s, or the figure typed there); a floor call from stopped to running again. <b>Download</b> gives the same as Excel.']],
   ['wrench', 'A call from the floor (live)', [
     'Calls and jobs > <b>Calls</b>. A new call shows "Not accepted".',
     'Tap <b>I\'m coming</b>, then <b>Start job</b> when you are at the machine. The clock counts while you work.',
     'Part needed from the store or a supplier? <b>Waiting for part</b>: the floor sees it on the machine. <b>Back on it</b> when it comes.',
-    'Finished: pick what failed, say what was done, then <b>Job done</b>. You go back to the list.',
+    'Finished: pick what failed, the cause, what was done, <b>Parts used?</b> (Yes: <b>Add parts</b> from Spares; or No parts) and <b>How was it left?</b> Fixed, Monitoring or Waiting for part. <b>Job done</b>: Fixed closes it; the other two keep it under <b>Open</b> until it is fixed.',
     'A call nobody takes in 12 hours, or that the floor ends first, closes by itself and goes to History with the reason.']],
-  ['plus', 'A fix or a PM without a call', [
-    'Calls and jobs > <b>New job</b> (or Preventive maintenance > Start or record PM).',
-    'Pick <b>Fix</b> (something broke) or <b>Preventive (PM)</b>, then <b>Starting now</b> or <b>Already finished</b>.',
-    'Already finished: fill in everything on that page. A fix needs its start and finish times; for a PM the checklist and parts matter, the times are optional.',
-    'Starting now: the job opens under Other jobs; fill it in and tap <b>Job done</b> when you finish, or <b>Save, finish later</b>.']],
+  ['edit', 'To fill: machine stops sent to Engineering', [
+    'Calls and jobs > <b>To fill</b>: the machine stops the production report or your daily report had, sent to Engineering on Process Improvement &gt; Machine issues. When a day is processed, the people who wrote that shift&#39;s report (morning or night) get a WhatsApp: their open jobs grouped by what is left (everything, only the parts, only how it was left...), plus the ones waiting for a part or being watched. A job with no names goes to those with "Fill in breakdowns".',
+    'Open one, <b>Fill it in</b>: what failed, the cause, what was done (what your daily report said is already there: check it), who worked on it, <b>Parts used?</b> and <b>How was it left?</b>, then <b>Job done</b>. Not all known yet (a part not handed over)? <b>Save, finish later</b>: the next WhatsApp says only what is left.',
+    'The first of you to fill one completes it. Still not filled a day after the message: the Engineering Manager is told, once.']],
+  ['plus', 'A fix without a call', [
+    'Calls and jobs > <b>New job</b>: a fix (something broke). A preventive maintenance is started or recorded in <b>Preventive maintenance</b> only.',
+    'Pick <b>Starting now</b> or <b>Already finished</b>. Already finished: what failed, the cause, what was done and the start and finish times, on that page.',
+    'Starting now: the job opens under <b>Open</b>; fill it in and tap <b>Job done</b> when you finish, or <b>Save, finish later</b>.']],
   ['arrowDown', 'PM report (print or PDF)', [
     'Open a finished PM job (Calls and jobs &gt; History, or PM effectiveness &gt; the PM). Top right: <b>PM report</b>.',
     'It opens the PM report as the paper form OKL/ENG/002 in a new tab: the machine, its number and location, every checklist item with its standard and <b>OK</b> or <b>Not done</b>, the start, finish and total time.',
     'Simpler than the paper: one result column, and a remark only where an item was not done (with the reason) or a note was written. It is signed by the people on the job (<b>Who worked on it</b>), with the time the job was closed.',
     '<b>Print / Save as PDF</b> at the top. Choose "Save as PDF" as the printer to keep a file.']],
+  ['layers', 'Equipment: one name per machine', [
+    'Setup > <b>Equipment and parts</b> is the one list of machines for the whole system: Machine issues, the OEE dashboard and Process Improvement use these names.',
+    'Open a machine, <b>Edit</b>: <b>Also written as</b> = every spelling the daily report, the Engineering report or the OEE file uses for it, one per line ("kunglong 2", "duan kwei machine cc2"). A spelling belongs to one machine only; if another machine has it, you are asked before it moves.',
+    '<b>OEE stage</b> and <b>OEE group</b> place the machine on the OEE dashboard (for example Primary Packaging · Stripping).',
+    'One spelling for two machines is told apart by the product (FBD, Super Mixer, Tumbling Mixer: Zaiki, Cannon and Cypron run on the small ones; Wraptech and Coretamp: Mintacid runs on the liquid one). It shows as <b>By product</b> on the machine.']],
   ['users', 'Who worked on it', [
     'On a job, tap the others who worked with you. It is optional: working alone, leave it.']],
   ['x', 'Cancelling a job', [
     'Only a job opened by mistake, a double, or one with nothing to fix. Tap <b>Cancel job</b>, pick the reason (and say more if it is "Other"). It goes to History with the reason.']],
   ['check', 'Periodic checks', [
-    'The manager sets a check: what, on which machines, the days, the reminder time and <b>one owner</b>. To give several checks to one person at once: Schedules, <b>Give checks to someone</b>, tap the person, tick the checks, Save.',
+    'The manager sets a check: what, on which machines, the days, the reminder time and <b>one owner</b>. To give several checks to one person at once: <b>Give checks to someone</b>, tap the person, tick the checks, Save.',
     'The owner needs only <b>Console access</b> on in Users, no pages to tick: owning a check opens Periodic checks for them (only their own checks can be marked). It goes when the check is given to someone else.',
     'At that time the owner gets a WhatsApp with a link. Open it: <b>Done</b> (with a note if you want) or <b>I could not do it</b> (say why). If asked, sign in with your OKL e-mail and password.',
     'Or open Periodic checks in the console and mark it there (up to 7 days back). Only the owner marks it; others see how it stands.',
     'At 16:00 the manager gets the checks of the day not marked.',
-    'The same page lists the PMs due this week and the Weekend watch.']],
+    '<b>All checks</b>: tap a check for its schedule and its history (pick the month; <b>Excel</b>). <b>History</b>: every check of a month, with Excel. PMs are in Preventive maintenance; the Weekend watch is in the Overview.']],
   ['layers', 'Weekend watch', [
     'Every Friday at 11:00 the Engineering Manager gets the machines with the most breakdown trouble that week, ranked, with what to look at over the weekend. The technicians are copied.',
     'Any time: Periodic checks > Weekend watch.']],
@@ -3636,7 +3774,7 @@ const HELP = [
 ];
 // How to use shows a card only to people who can open its page; `true` = everyone in this console. A card missing here is HIDDEN
 // (fail closed, 12 Nov 2026): workflow/tests/help_cards_test.js fails until every card says who sees it.
-const HELP_PAGE = { 'Overview: the breakdowns Engineering worked on': '/overview', 'A call from the floor (live)': '/jobs', 'PM report (print or PDF)': '/jobs', 'A fix or a PM without a call': '/jobs', 'Who worked on it': '/jobs', 'Cancelling a job': '/jobs', 'Periodic checks': '/checks', 'Weekend watch': '/jobs', 'Spares: use per week and reorder level': '/spares', 'Parts: receive, issue, new names': '/spares', 'Requests (manager and storekeeper)': () => canRequest(), 'AHU temperature log': '/ahu', 'My approvals': true, 'Phone or laptop': true, 'Suggestions': true , 'Long lists': true};
+const HELP_PAGE = { 'Overview: the breakdowns Engineering worked on': '/overview', 'A call from the floor (live)': '/jobs', 'PM report (print or PDF)': '/jobs', 'A fix without a call': '/jobs', 'To fill: machine stops sent to Engineering': '/jobs', 'Who worked on it': '/jobs', 'Cancelling a job': '/jobs', 'Periodic checks': '/checks', 'Weekend watch': '/jobs', 'Equipment: one name per machine': '/equipment', 'Spares: use per week and reorder level': '/spares', 'Parts: receive, issue, new names': '/spares', 'Requests (manager and storekeeper)': () => canRequest(), 'AHU temperature log': '/ahu', 'My approvals': true, 'Phone or laptop': true, 'Suggestions': true , 'Long lists': true};
 const HELP_MINE = () => HELP.filter(h => { const g = HELP_PAGE[h[1]]; return g === true || (!!g && (typeof g === 'function' ? g() : canOpen(g))); });
 function viewHelp(){
   return { title:'How to use', crumb:'Help', html: pageHead('How to use', 'The short version of each task. Ask the Engineering Manager if something is not clear.')

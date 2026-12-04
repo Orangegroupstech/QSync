@@ -529,3 +529,26 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();
+
+/* 128 (4 Dec 2026): a tab with its own access line (Users > Access: under its page) shows only to people who may open it.
+   A tab follows its page until it is set on its own. The console's levelOf(scope) answers (admins: everything). */
+/* 4 Dec 2026: the sign-in is kept per tab, so a console link that opens a new tab (System review "look", Engineering job links)
+   asked to sign in again. Such a link now opens its tab from the page, which gives the new tab a copy of this tab's sign-in. */
+document.addEventListener('click', function (e) {
+  try {
+    const a = e.target && e.target.closest ? e.target.closest('a[target="_blank"]') : null;
+    if (!a || e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    const u = new URL(a.getAttribute('href') || '', location.href);
+    if (u.origin !== location.origin || !sessionStorage.getItem('okl.token')) return;
+    e.preventDefault();
+    const w = window.open(u.href, '_blank');
+    if (!w) location.href = u.href;
+  } catch (x) { /* the link opens as it is */ }
+}, true);
+window.oklTabOk = function (scope) {
+  try { return !scope || typeof window.levelOf !== 'function' ? true : !!window.levelOf(scope); } catch (e) { return true; }
+};
+window.oklTabDenied = function (what) {
+  return '<div class="card"><div class="card-b"><div class="notice">You do not have access to ' + String(what || 'this tab').replace(/[<>&]/g, '')
+    + '. Ask an admin if you need it.</div></div></div>';
+};

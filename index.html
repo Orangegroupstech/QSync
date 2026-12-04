@@ -135,7 +135,7 @@
         <h3>Process Improvement</h3>
       </a>
       <!-- 105: My tasks (the user's own work: the daily production report, machine issues, output, review, stock reports, targets); only those given its pages -->
-      <a class="tile" data-module="tasks" href="tasks/">
+      <a class="tile hidden" data-module="tasks-old" href="tasks/" style="display:none">
         <h3>My tasks</h3>
       </a>
       <a class="tile" data-module="datacenter" href="datacenter/">
@@ -209,7 +209,8 @@
       // Shop floor: supervisors, live floor, admin controls; the machine screens alone are used at a machine, not here (074)
       var can = !!me.user.is_admin || (m === 'floor'
         ? Object.keys(access).some(function(k){ return k.indexOf('floor.') === 0 && k !== 'floor.machine'; })
-        : !!access[m]);
+        : m === 'improvement' ? !!(access.improvement || access.tasks)   // 113: My tasks is in Process Improvement's menu
+        : m === 'tasks-old' ? false : !!access[m]);
       t.classList.toggle('hidden', !can); any = any || can;
     });
     show('homeView'); resetIdle();

@@ -190,7 +190,7 @@ function prTodoCard(d){
   // 095: the machine stops wait on the Machine issues tab before they become jobs
   const miOpen = window.MI && window.MI.data ? (window.MI.data.days || []).filter(x => x.open) : [];
   if (miOpen.length) row('Machine issues to check', miOpen.reduce((s2, x) => s2 + x.open, 0) + ' to do on ' + miOpen.map(x => esc(prDay(x.day))).join(', ')
-    + '. Paste Engineering&#39;s report, check each issue, then Move to jobs; once the OEE file is in, reconcile the stops it does not agree on.', `<a class="btn btn-primary btn-sm" href="#/issues">Open</a>`);
+    + '. Paste Engineering&#39;s report, say what each stop was, then Process the day.', `<a class="btn btn-primary btn-sm" href="#/issues">Open</a>`);
   // 111: a sender changed a day that is more than 7 days old, or one edited in the Google Sheet: the user chooses
   (d.held || []).forEach(h => row(esc(h.company) + ' report, ' + esc(prDay(h.day)) + ': the sender changed this day',
     (h.reason === 'edited in the Google Sheet' ? 'Someone edited this day in the Google Sheet, so the sender\'s change waits for you.'

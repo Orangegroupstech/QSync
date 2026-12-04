@@ -98,10 +98,14 @@ function oeeReadBook(XLSX, wb, fileName){
 // names = [[kind, raw, value, grp, sub]] -> lookup; a spelling that differs only by capitals, spaces or punctuation
 // is the same name (user 24 Nov 2026: "Medik55" is Medik 55)
 const oeeCompact = v => oeeKey(v).replace(/[^a-z0-9]/g, '');
-function oeeNames(list){
-  const N = { reason: {}, machine: {}, product: {}, c: { reason: {}, machine: {}, product: {} } };
-  (list || []).forEach(([k, raw, value, grp, sub]) => { if (N[k]) { N[k][raw] = { raw, value, grp, sub }; N.c[k][oeeCompact(raw)] = N.c[k][oeeCompact(raw)] || N[k][raw]; } });
+// 112 (3 Dec 2026): machines come from Engineering > Equipment, products from QSync; rules = [[name (compact), product, machine]]:
+// one name written for two machines ("FBD", "Wraptech", "None"), told apart by the product of the run
+function oeeNames(list, rules){
+  const N = { reason: {}, machine: {}, product: {}, c: { reason: {}, machine: {}, product: {} }, byM: {}, rule: {} };
+  (list || []).forEach(([k, raw, value, grp, sub]) => { if (N[k]) { N[k][raw] = { raw, value, grp, sub }; N.c[k][oeeCompact(raw)] = N.c[k][oeeCompact(raw)] || N[k][raw]; if (k === 'machine' && !N.byM[value]) N.byM[value] = N[k][raw]; } });
+  (rules || []).forEach(([key, prod, mach]) => { (N.rule[key] = N.rule[key] || {})[oeeCompact(prod)] = mach; });
   N.get = (kind, v) => { const k = oeeKey(v); return k ? (N[kind][k] || N.c[kind][oeeCompact(k)] || null) : null; };
+  N.machineFor = (v, product) => { const r = N.rule[oeeCompact(oeeKey(v))], m = r && product && r[oeeCompact(product)]; return (m && N.byM[m]) || N.get('machine', v); };
   return N;
 }
 // one stored run [id, sheet, date, product, batch, machine, available, produced, speed, good, defect, losses] -> worked out
@@ -109,8 +113,8 @@ function oeeCalcRun(a, N){
   const [id, sheet, date, prod, batch, mach, av, pd, sp, gd, df, L] = a;
   const st = OEE_SHEET[sheet] || ['Secondary Packaging', sheet];
   const mk = oeeKey(mach), pk = oeeKey(prod);
-  const m = mk ? N.get('machine', mk) : { value: '(no name: ' + st[1] + ')', grp: st[0], sub: st[1] };
   const p = pk ? N.get('product', pk) : { value: '(no product)', grp: 'Solid' };
+  const m = mk ? N.machineFor(mk, p && p.value) : { value: '(no name: ' + st[1] + ')', grp: st[0], sub: st[1] };
   const r = { id, sheet, date, month: String(date).slice(0, 7), batch: batch || '', rawMachine: mach || '', rawProduct: prod || '',
     machine: m ? m.value : oeeClean(mach), stage: m ? m.grp : st[0], sub: m ? m.sub : st[1], product: p ? p.value : oeeClean(prod), type: p ? p.grp : 'Solid',
     skip: !!(p && p.grp === 'Skip'), unknown: [], av: +av || 0, prod: +pd || 0, speed: +sp || 0, good: +gd || 0, def: +df || 0, idle: 0, planned: 0, ops: 0, mach: 0, stops: 0, un: [] };
@@ -183,7 +187,7 @@ async function load(){
   OEE.loading = true; render();
   try {
     OEE.d = await api(PI_API + 'get?part=oee'); OEE.err = '';
-    OEE.N = oeeNames(OEE.d.names);
+    OEE.N = oeeNames(OEE.d.names, OEE.d.rules);
     OEE.all = (OEE.d.runs || []).map(a => oeeCalcRun(a, OEE.N));
     OEE.runs = OEE.all.filter(r => !r.skip);
     // one name per reason: the names list, else the spelling written most often
@@ -277,7 +281,10 @@ const meter = v => v == null ? '<span class="muted">–</span>' : `<div style="d
 /* ---------------- Dashboard: head, tabs, the one filter card ----------------
    user 24 Nov 2026: every filter at the top (several picks each), Granulation off until added, one table or chart per tab */
 const DEF_STAGES = OEE_STAGES.filter(s => s !== 'Granulation/Mixing');   // no output in the files: it would pull availability up
-const DASH_TABS = [['/oee', 'Summary'], ['/oee/logs', 'Logs'], ['/oee/trend', 'Trend'], ['/oee/downtime', 'Downtime analysis'], ['/oee/bdrb', 'BDRB']];
+// 113: Stops (every decided stop) and Check (each day's sources) are tabs here too, after Logs
+const DASH_TABS_ALL = [['/oee', 'Summary'], ['/oee/trend', 'Trend'], ['/oee/downtime', 'Downtime analysis'], ['/oee/logs', 'Logs'], ['/oee/stops', 'Stops'], ['/oee/check', 'Check'], ['/oee/bdrb', 'BDRB']];
+function dashTabs(){ return DASH_TABS_ALL.filter(([h]) => canOpen(h) && piTabOk(h)); }   // 128: tab lines
+window.dashTabs = dashTabs;   // views.js (Stops, Check) uses the same tabs
 const MS_KEYS = { stage: 'Stage', sub: 'Group', machine: 'Machine', product: 'Product', type: 'Type' };
 function msel(key, list){
   const cur = OEE.f[key], fmt = v => key === 'type' ? (TYPE_LABEL[v] || v) : v;
@@ -299,7 +306,7 @@ function dashFrame(cur, controls, body, bindMore){
   const unk = unknownsOf(filtered());
   const html = pageHead('OEE dashboard', 'Machine efficiency from the monthly OEE workbooks. The filters apply to every tab.',
       (OEE.d.can_edit ? `<a class="btn btn-primary" href="#/oee/upload">${I.arrowUp} Upload workbooks</a>` : '') + `<button class="btn btn-ghost" id="oeeXlsx">${I.arrowDown} Excel</button>`)
-    + piTabs(cur, DASH_TABS)
+    + piTabs(cur, dashTabs())
     + (unk.length ? `<div class="notice warn" style="margin-bottom:12px">${I.alert}<div>${unk.length} name(s) in these months are not in the names list yet; they count under the sheet's stage until placed. <a href="#/settings">Place them in Settings</a></div></div>` : '')
     + `<div class="card oee-filters" style="margin-bottom:14px"><div class="card-b">
         <div class="row" style="gap:10px;flex-wrap:wrap;align-items:flex-end">
@@ -645,23 +652,26 @@ function unknownForm(unk){
     if (u.kind === 'reason') return `<tr data-unk="${i}"><td>Downtime reason</td><td><b>${esc(u.raw)}</b><div class="tiny muted">sheet ${esc(u.sheet)} · ${u.n} time(s)</div></td>
       <td colspan="3"><select class="inp" data-f="grp"><option value="">Machine or operational?</option><option value="Machine">Machine downtime (the machine stopped)</option><option value="Operational">Operational downtime (waiting, set-up, material...)</option></select></td></tr>`;
     const near = closest(u.kind, u.raw), known = knownOf(u.kind);
-    const pickSel = `<select class="inp" data-f="pick"><option value="">New ${u.kind}: type its name</option>
-      ${known.map(n => `<option value="${esc(n.value)}" ${near && near.value === n.value ? 'selected' : ''}>${esc(n.value)}${u.kind === 'machine' ? ' · ' + esc(n.sub) : n.grp === 'Skip' ? ' · not counted' : ''}</option>`).join('')}</select>
+    if (u.kind === 'product') return `<tr data-unk="${i}"><td>Product</td><td><b>${esc(u.raw)}</b><div class="tiny muted">${u.n} row(s)</div></td>
+      <td colspan="3"><select class="inp" data-f="pick"><option value="">Which QSync product is it?</option>
+      ${known.filter(n => n.grp !== 'Skip').map(n => `<option value="${esc(n.value)}" ${near && near.value === n.value ? 'selected' : ''}>${esc(n.value)} · ${esc(TYPE_LABEL[n.grp] || n.grp)}</option>`).join('')}
+      <option value="__skip" ${near && near.grp === 'Skip' ? 'selected' : ''}>Not counted (leave its rows out)</option></select>
+      <div class="tiny muted" style="margin-top:4px">A product that is not in the list: add it in QSync first (change control).</div></td></tr>`;
+    const pickSel = `<select class="inp" data-f="pick"><option value="">New machine: type its name (added to Engineering &gt; Equipment)</option>
+      ${known.map(n => `<option value="${esc(n.value)}" ${near && near.value === n.value ? 'selected' : ''}>${esc(n.value)} · ${esc(n.sub)}</option>`).join('')}</select>
       <input class="inp" data-f="value" value="${esc(oeeClean(u.raw))}" placeholder="Name" style="margin-top:6px;${near ? 'display:none' : ''}">`;
-    if (u.kind === 'machine') return `<tr data-unk="${i}"><td>Machine</td><td><b>${esc(u.raw)}</b><div class="tiny muted">sheet ${esc(u.sheet)} · ${u.n} row(s)</div></td><td>${pickSel}</td>
+    return `<tr data-unk="${i}"><td>Machine</td><td><b>${esc(u.raw)}</b><div class="tiny muted">sheet ${esc(u.sheet)} · ${u.n} row(s)</div></td><td>${pickSel}</td>
       <td><select class="inp" data-f="grp" ${near ? 'disabled' : ''}>${OEE_STAGES.map(s => `<option ${s === (near ? near.grp : st[0]) ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></td>
       <td><input class="inp" data-f="sub" list="oeeSubs" value="${esc(near ? near.sub : st[1])}" placeholder="Group (Stripping, FBD...)" ${near ? 'disabled' : ''}></td></tr>`;
-    return `<tr data-unk="${i}"><td>Product</td><td><b>${esc(u.raw)}</b><div class="tiny muted">${u.n} row(s)</div></td><td>${pickSel}</td>
-      <td><select class="inp" data-f="grp" ${near ? 'disabled' : ''}><option value="">Solid, liquid or not counted?</option>${['Solid', 'Liquid', 'Skip'].map(v => `<option value="${v}" ${near && near.grp === v ? 'selected' : ''}>${TYPE_LABEL[v]}</option>`).join('')}</select></td><td></td></tr>`;
   };
   return `<datalist id="oeeSubs">${MACHINE_SUBS().map(v => `<option value="${esc(v)}">`).join('')}</datalist>
-    <div class="small muted" style="margin-bottom:6px">Pick the machine or product it is (the closest one is picked for you), or "New" to add it.</div>
+    <div class="small muted" style="margin-bottom:6px">Pick the machine or product it is (the closest one is picked for you). Machines are Engineering's equipment list; products are QSync's.</div>
     <div class="tbl-wrap"><table class="tbl" data-nosort style="min-width:820px"><thead><tr><th>Kind</th><th>In the file</th><th>It is</th><th>Stage / type / category</th><th>Group</th></tr></thead>
     <tbody>${unk.map(row).join('')}</tbody></table></div>`;
 }
 // a known one picked: its stage / group / type are filled in and fixed; "New": typed in
 function bindUnknown(unk){
-  $$('[data-unk]').forEach(tr => { const p = $('[data-f="pick"]', tr); if (!p) return; const u = unk[+tr.dataset.unk];
+  $$('[data-unk]').forEach(tr => { const p = $('[data-f="pick"]', tr); if (!p) return; const u = unk[+tr.dataset.unk]; if (u.kind === 'product') return;
     p.onchange = () => { const n = knownOf(u.kind).find(k => k.value === p.value), v = $('[data-f="value"]', tr), g = $('[data-f="grp"]', tr), s = $('[data-f="sub"]', tr);
       v.style.display = n ? 'none' : ''; g.disabled = !!n; if (s) s.disabled = !!n;
       if (n) { g.value = n.grp; if (s) s.value = n.sub; } else if (u.kind === 'product') g.value = ''; }; });
@@ -670,6 +680,11 @@ function collectUnknown(unk){
   const out = [];
   for (const tr of $$('[data-unk]')){
     const u = unk[+tr.dataset.unk], g = k => { const e = $(`[data-f="${k}"]`, tr); return e ? e.value.trim() : ''; };
+    if (u.kind === 'product'){
+      const pk = g('pick'); if (!pk) throw new Error('Fill in every line: say which product "' + u.raw + '" is.');
+      out.push(pk === '__skip' ? { kind: 'product', raw: u.key, value: oeeClean(u.raw), grp: 'Skip', sub: null } : { kind: 'product', raw: u.key, value: pk, grp: null, sub: null });
+      continue;
+    }
     const n = { kind: u.kind, raw: u.key, value: u.kind === 'reason' ? null : (g('pick') || g('value')), grp: g('grp'), sub: u.kind === 'machine' ? g('sub') : null };
     if (!n.grp || (u.kind !== 'reason' && !n.value) || (u.kind === 'machine' && !n.sub)) throw new Error('Fill in every line: "' + u.raw + '" is not complete.');
     out.push(n);
@@ -687,7 +702,7 @@ async function saveNames(names){
 const RECON_NEED = { oee_only: 'only in the OEE file', not_in_oee: 'not in the OEE file', class: 'a job the OEE file calls operational', to_move: 'not moved to jobs yet' };
 function reconCard(list){
   if (!list || !list.length) return '';
-  const link = (day, can) => can ? `<a class="btn btn-ghost btn-sm" href="../tasks/#/issues?day=${esc(day)}">Open ${esc(piDay(day))}</a>` : '';
+  const link = (day, can) => can ? `<a class="btn btn-ghost btn-sm" href="#/issues?day=${esc(day)}">Open ${esc(piDay(day))}</a>` : '';
   const total = list.reduce((n, r) => n + (r.total || 0), 0), can = list.some(r => r.can_open);
   const body = list.map(r => {
     const m = monLabel(String(r.month).slice(0, 7));
@@ -698,7 +713,7 @@ function reconCard(list){
   }).join('');
   return `<div class="card" style="margin-bottom:14px;border-left:4px solid ${total ? 'var(--warn)' : 'var(--ok)'}"><div class="card-h"><div><h3>${total ? 'Reconcile on Machine issues: ' + total + ' stop' + (total === 1 ? '' : 's') : 'Nothing to reconcile'}</h3>
       <div class="sub">${total ? 'The OEE file and the reports do not agree on these stops. For each, say what it was on My tasks &gt; Machine issues (Reconcile).' : 'Every stop in the file matches the daily report and Engineering&#39;s jobs.'}</div></div>
-      ${can && total ? `<a class="btn btn-primary btn-sm" href="../tasks/#/issues?day=${esc(((list.find(r => (r.days || []).length) || {}).days || [{}])[0].day || '')}">Open Machine issues</a>` : ''}
+      ${can && total ? `<a class="btn btn-primary btn-sm" href="#/issues?day=${esc(((list.find(r => (r.days || []).length) || {}).days || [{}])[0].day || '')}">Open Machine issues</a>` : ''}
       <button class="btn-icon" id="oeeReconX" title="Close">${I.x}</button></div>
     <div class="card-b">${body}${!can && total ? `<div class="small muted">You cannot open Machine issues: tell the person who handles the daily report.</div>` : ''}</div></div>`;
 }
@@ -806,10 +821,11 @@ function namesTab(kind){
     filters = `<select class="inp" id="setStage" style="max-width:220px"><option value="">${kind === 'machine' ? 'Every stage' : 'Every type'}</option>${opts.map(c => `<option value="${esc(c)}" ${OEE.setStage === c ? 'selected' : ''}>${esc(TYPE_LABEL[c] || c)}</option>`).join('')}</select>`;
     head = kind === 'machine' ? '<th>Machine</th><th>Stage</th><th>Group</th><th>Spellings in the files</th><th class="num">Batch runs</th>' : '<th>Product</th><th>Type</th><th>Spellings in the files</th><th class="num">Batch runs</th>';
     rows = groups.map((x, i) => `<tr><td class="strong">${esc(x.value)}</td><td>${esc(TYPE_LABEL[x.grp] || x.grp)}</td>${kind === 'machine' ? `<td>${esc(x.sub)}</td>` : ''}<td class="small">${esc([...new Set([...x.seen].concat(x.raws.filter(r => ![...x.seen].some(v => v.toLowerCase() === r))))].join(' · '))}</td><td class="num mono">${runsBy[x.value] || 0}</td>
-      ${ed ? `<td><button class="btn btn-ghost btn-sm" data-ne="${i}">${I.edit} Change</button></td>` : ''}</tr>`).join('');
+      ${ed ? `<td>${kind === 'machine' ? `<button class="btn btn-ghost btn-sm" data-ne="${i}">${I.edit} Change</button>` : ''}</td>` : ''}</tr>`).join('');
   }
   const note = { reason: 'One list for every downtime reason: spellings that differ only by capitals, spaces or punctuation are one reason. The category is used for the workbooks before August 2026, whose "Down Time" block is not split; from August 2026 the file itself says machine or operational.',
-    machine: 'Each spelling in the files belongs to one machine, its stage and its group. A change applies to every month.', product: 'Not counted: rows of that product are left out of every figure (e.g. "None": no product on the day).' }[kind];
+    machine: 'The machines are Engineering > Equipment: one name each, with every spelling used in the files and reports, its stage and its group. Rename a machine or add spellings there; a change applies to every month. Where one spelling means two machines (FBD, Super Mixer, Tumbling Mixer, Wraptech, Coretamp, None), the product of the run decides.',
+    product: 'The products are QSync\'s product list; their type (solid or liquid) comes from QSync. Not counted: rows of that product are left out of every figure (e.g. "None": no product on the day).' }[kind];
   return settingsFrame(cur,
     (unk.length && ed ? `<div class="card" style="margin-bottom:14px"><div class="card-h"><div><h3>Not in the list yet (${unk.length})</h3><div class="sub">Found in the months uploaded. Until placed, a machine counts under its sheet and a reason as operational.</div></div></div>
         <div class="card-b">${unknownForm(unk)}<button class="btn btn-primary" id="oeeUnkSave" style="margin-top:10px">Save these names</button></div></div>` : '')
@@ -833,7 +849,7 @@ function editName(kind, x){
   const body = isR ? `<div class="field"><label>Shown as</label><input class="inp" id="neV" value="${esc(x.name)}"><div class="tiny muted">Spellings: ${esc([...x.spell, ...x.raws].filter((v, i, a) => a.indexOf(v) === i).join(' · '))}</div></div>
       <div class="field"><label>Category (files before Aug 2026)</label><select class="inp" id="neG">${['Machine', 'Operational', 'Planned', 'Idle'].map(v => `<option ${v === (x.cat || (x.file.M > x.file.O ? 'Machine' : 'Operational')) ? 'selected' : ''}>${v}</option>`).join('')}</select>
       <div class="tiny muted">In the Down Time block, Planned and Idle count as operational (the planned time was overrun).</div></div>`
-    : `<div class="field"><label>${kind === 'machine' ? 'Machine' : 'Product'}</label><input class="inp" id="neV" value="${esc(x.value)}"><div class="tiny muted">Spellings: ${esc(x.raws.join(' · '))}</div></div>
+    : `<div class="field"><label>${kind === 'machine' ? 'Machine' : 'Product'}</label><input class="inp" id="neV" value="${esc(x.value)}" disabled><div class="tiny muted">Spellings: ${esc(x.raws.join(' · '))}${kind === 'machine' ? '. Rename it or change its spellings in Engineering &gt; Equipment.' : ''}</div></div>
        <div class="field"><label>${kind === 'machine' ? 'Stage' : 'Type'}</label><select class="inp" id="neG">${(kind === 'machine' ? OEE_STAGES : ['Solid', 'Liquid', 'Skip']).map(v => `<option value="${esc(v)}" ${v === x.grp ? 'selected' : ''}>${esc(TYPE_LABEL[v] || v)}</option>`).join('')}</select></div>
        ${kind === 'machine' ? `<div class="field"><label>Group</label><input class="inp" id="neS" list="oeeSubs2" value="${esc(x.sub)}"><datalist id="oeeSubs2">${MACHINE_SUBS().map(v => `<option value="${esc(v)}">`).join('')}</datalist></div>` : ''}`;
   const close = openModal({ title: 'Change "' + (isR ? x.name : x.value) + '"', size: 'narrow', body, footer: `<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="neOk">Save</button>`,
@@ -877,7 +893,7 @@ PI_HELP.push(['chart', 'OEE dashboard', [
   '<b>BDRB</b>: the weekly report. <b>Week ends on</b> sets the report week (7 days to that day); <b>Weeks shown</b> and <b>Target OEE %</b> (kept on this computer). OEE per week with the target, DT by month, availability / productivity / quality / OEE per week, the downtime by section for the week and the last three weeks. <b>Print / PDF</b> prints it.',
   'Notes: OEE = availability x performance x quality from the summed minutes and pieces; a run over 100% performance counts as 100% (tap the Performance tile for the list). <b>Excel</b> downloads what is on screen.']]);
 PI_HELP.push(['settings', 'Settings', [
-  'Menu > <b>Settings</b>. <b>Downtime reasons</b>: one list, every spelling of a reason together; the category is used for workbooks before August 2026. <b>Machines</b>: machine, stage and group of each spelling. <b>Products</b>: solid, liquid or not counted.',
+  'Menu > <b>Settings</b>. <b>Downtime reasons</b>: one list, every spelling of a reason together; the category is used for workbooks before August 2026. <b>Machines</b>: Engineering &gt; Equipment, with each machine&#39;s spellings, stage and group (rename a machine or add spellings in Equipment). <b>Products</b>: QSync&#39;s products (solid or liquid from QSync) and the names not counted.',
   'A name in the files that is not in the lists shows at the top to be placed. <b>RCA rules</b>: how long a stop, or how many repeats in how many days, starts an RCA.']]);
 PI_HELP_PAGE['OEE dashboard'] = '/oee';
 PI_HELP_PAGE['Settings'] = '/settings';

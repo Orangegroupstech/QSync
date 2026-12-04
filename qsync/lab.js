@@ -13,6 +13,7 @@ const LAB_STATUS = {
   qc_released:       { label:'Reviewed by QC: released', badge:'b-ok' },     // 102: the QC Manager's decision is "Reviewed by"
   qc_not_released:   { label:'Reviewed by QC: not released', badge:'b-danger' },
   qa_acknowledged:   { label:'Closed (approved by QA)', badge:'b-slate' },     // 102: the QA Manager "Approved by" (was acknowledged)
+  returned_to_qa:    { label:'With the QA Supervisor (request correction)', badge:'b-danger' },   // 126
 };
 const WS_STATUS = { in_progress:['In progress','b-warn'], submitted:['Waiting for check','b-info'], returned:['Returned for correction','b-danger'], checked:['Checked','b-ok'] };
 const TEST_TYPES = { assay:'Assay', dissolution:'Dissolution', content_uniformity:'Content uniformity', identification:'Identification', microbiology:'Microbiology',
@@ -233,19 +234,26 @@ function recallBtn(kind, id, label, small, after){
 }
 
 let inboxTab = 'waiting', inboxQ = '';
-const IPQA_STATUS = { pending_ipqa: ['With IPQA', 'b-info'], returned_to_ipqa: ['Returned to IPQA', 'b-danger'], pending_qa_review: ['Waiting for QA review', 'b-warn'] };
+const IPQA_STATUS = { pending_ipqa: ['With IPQA', 'b-info'], returned_to_ipqa: ['Returned to IPQA', 'b-danger'], pending_qa_review: ['Waiting for QA review', 'b-warn'],
+  returned_to_qa: ['Returned by QC: correct the request', 'b-danger'] };   // 126
 const INBOX_TABS = [
   ['ipqa', 'With IPQA', null],   // 058: what is coming; IPQA opens the sheet from here
   ['waiting', 'Waiting for receipt', r => ['pending_qc_notify', 'sent_to_qc'].includes(r.status)],
   ['lab', 'In the lab', r => r.status === 'qc_received'],
+  ['returned', 'With QA for correction', r => r.status === 'returned_to_qa'],   // 126: returned by QC, the QA Supervisor corrects the request
   ['check', 'Worksheets to check', r => r.status === 'qc_received' && (r.assignments || []).some(a => !a.cancelled && a.analysis_status === 'submitted')],
   ['qcm', 'Waiting for QC Manager', r => labWaitsForQcm(r)],
   ['decided', 'Waiting for QA', r => ['qc_released', 'qc_not_released'].includes(r.status)],
   ['closed', 'Closed', r => r.status === 'qa_acknowledged'],
 ];
 // the QC Manager's turn: every test checked (or a stage QC does not test), open OOS entries to close, then Released / Not released
+// 126: the open return of a batch (one at most), from okl_qcl_request_rows
+function labOpenReturn(r){ return ((r && r.returns) || []).find(x => !x.resolved_at) || null; }
 function labWaitsForQcm(r){
   if (r.status !== 'qc_received') return false;
+  const ret = labOpenReturn(r);
+  if (ret && ret.kind !== 'qa_manager') return false;   // 126: with the QC Supervisor (or the QA Supervisor) until it is back
+  if (r.all_checked != null) return !!r.all_checked;
   const live = (r.assignments || []).filter(a => !a.cancelled);
   return live.length ? live.every(a => a.analysis_status === 'checked') : NO_TEST_STAGES.includes(r.stage);
 }
@@ -275,7 +283,8 @@ function viewLabInbox(){
       <thead><tr><th>Request</th><th>Product / Batch</th><th>Stage</th><th>Tests for QC</th><th>Status</th><th></th></tr></thead>
       <tbody>${ipqaRows.map(r => { const st = IPQA_STATUS[r.status] || [r.status, 'b-slate'];
         const act = (d.ipqa_role && ['pending_ipqa', 'returned_to_ipqa'].includes(r.status)) ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();go('/ipqa/${esc(r.request_no)}')">${r.status === 'returned_to_ipqa' ? 'Correct the sheet' : 'Fill the sheet'}</button>`
-          : (d.qas_role && r.status === 'pending_qa_review') ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();go('/qa/${esc(r.request_no)}')">Review</button>` : '';
+          : (d.qas_role && r.status === 'pending_qa_review') ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();go('/qa/${esc(r.request_no)}')">Review</button>`
+          : (d.qas_role && r.status === 'returned_to_qa') ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();go('/sheet/${r.id}')">Correct the request</button>` : '';
         const rec = r.status === 'pending_qa_review' && String(r.ipqa_signed_by_id) === String(me) ? recallBtn('ipqa', r.id, r.request_no, true, '/ipqa/' + r.request_no) : '';
         return `<tr class="clickable" onclick="go('/sheet/${r.id}')">
         <td data-label="Request"><div class="req-no">${esc(r.request_no)}</div><div class="tiny muted">raised ${relTime(r.created_at)}${r.requested_by ? ' by ' + esc(r.requested_by) : ''}</div></td>
@@ -298,7 +307,7 @@ function viewLabInbox(){
         <td style="text-align:right;white-space:nowrap">${isSup && inboxTab === 'waiting'
           ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();labReceive(${r.id})">Receive</button>`
           : hasLabRole('qc_manager') && inboxTab === 'qcm'
-          ? (r.open_oos ? `<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();go('/lab/oos')">Close OOS</button>`
+          ? (r.open_oos ? `<span class="badge b-danger" title="An open OOS blocks the review">OOS open</span> <button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();go('/lab/oos')">OOS log</button>`
               : `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();go('/lab/request/${r.id}')">Open to decide</button>`)
           : isSup && inboxTab === 'check'
           ? [...new Set(r.assignments.filter(a => !a.cancelled && a.analysis_status === 'submitted').map(a => a.analysis_id))]
@@ -332,7 +341,29 @@ function viewLabInbox(){
 
 // stages QC receives but does not test (QC, 29 Oct 2026)
 const NO_TEST_STAGES = ['Compression'];
+// 126: first the batch details, then Receive (opens the assignment step) or Return to QA Supervisor
 function labReceive(id){
+  if (!labCache['/inbox'] || labCache['/inbox'].error){
+    api(LAB + '/inbox').then(dd => { labCache['/inbox'] = dd; labReceive(id); }).catch(e => toast('Could not load the analysts', e.message, 'err'));
+    return;
+  }
+  const r = ((labCache['/inbox'] || {}).requests || []).find(x => x.id === id) || (labCache['/request?id=' + id] || {}).request;
+  if (!r) return;
+  const kv = (k, v) => `<div class="kv-item"><div class="k">${k}</div><div class="v small">${esc(v == null || v === '' ? '--' : v)}</div></div>`;
+  openModal({
+    title: 'Receive sample', sub: `${r.request_no} - check the batch details first`, size: 'wide',
+    body: `<div class="kv-grid">${kv('Product', r.product_name)}${kv('Stage', r.stage)}${kv('Batch number', r.batch_no)}${kv('Batch size', [r.batch_size, r.batch_size_unit].filter(Boolean).join(' '))}
+        ${kv('Mfg date', r.mfg_date)}${kv('Exp date', r.exp_date)}${kv('Tests required', r.test_required)}${kv('Sample sent by IPQA', r.sample_qty ? r.sample_qty + ' ' + (r.sample_qty_unit || '') : '')}
+        ${kv('IPQA', r.ipqa_signed_by)}${kv('QA Supervisor', r.qa_supervisor_signed_by)}</div>
+      <div class="hint" style="margin-top:12px">${I.info}<span>If a batch detail is wrong, return it to the QA Supervisor to correct; otherwise receive it and assign the tests.</span></div>`,
+    footer: `<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-ghost" id="rcBack">Return to QA Supervisor</button><button class="btn btn-primary" id="rcGo">Receive</button>`,
+    onMount: (w, close) => {
+      $('#rcGo', w).onclick = () => { close(); labReceiveSign(id); };
+      $('#rcBack', w).onclick = () => { close(); labReturnToQa(id); };
+    }
+  });
+}
+function labReceiveSign(id){
   // the analyst list comes with the inbox: load it first when the dialog is opened from the batch page
   if (!labCache['/inbox'] || labCache['/inbox'].error){
     api(LAB + '/inbox').then(dd => { labCache['/inbox'] = dd; labReceive(id); }).catch(e => toast('Could not load the analysts', e.message, 'err'));
@@ -368,6 +399,15 @@ function labReceive(id){
   });
 }
 
+// 127: "Start it" on the batch page starts the worksheet for that test and opens it
+async function labStartHere(assignmentId){
+  try {
+    const res = await labPost('/worksheet/create', { assignment_ids: [assignmentId] });
+    labClear(); if (typeof refreshPending === 'function') refreshPending();
+    if (res && res.analysis_id) go('/lab/worksheet/' + res.analysis_id); else render();
+  } catch (e) { toast('Could not start the worksheet', e.message, 'err'); }
+}
+
 /* ============================================================ Batch (request) view ============================================================ */
 // whose turn it is on a batch, in plain words, with a button when the turn is the signed-in person's
 function labNextSteps(r){
@@ -375,6 +415,8 @@ function labNextSteps(r){
   const step = (text, btn) => out.push(`<div class="next-step">${I.info}<span>${text}</span>${btn || ''}</div>`);
   const btn = (label, href) => `<a class="btn btn-primary btn-sm" href="#${href}">${esc(label)}</a>`;
   if (['pending_qc_notify', 'sent_to_qc'].includes(st)) step('Next: the <b>QC Supervisor</b> receives the sample and assigns the tests.');
+  const ret = labOpenReturn(r);   // 126
+  if (st === 'returned_to_qa') step(`Returned to the <b>QA Supervisor</b> by ${esc(ret ? ret.by : 'QC')} to correct the request${ret ? ': <i>' + esc(ret.comment) + '</i>' : ''}. They correct it and send it to QC again${ret && ret.from_status === 'qc_received' ? ' (back into the lab with its tests)' : ''}.`);
   if (QA_APPROVES.includes(r.stage) && ['qc_received', 'qc_released'].includes(st) && !r.qc_approved_at)
     step('For Finished Product, the <b>QA Manager</b> approves for production when approving the batch after the QC Manager\'s review (<b>released</b>). That updates the shop floor app (Secondary packing) and notifies the supervisors on WhatsApp.');
   else if (['qc_received', 'qc_released'].includes(st) && !r.qc_approved_at)
@@ -384,7 +426,8 @@ function labNextSteps(r){
     const live = r.assignments.filter(a => !a.cancelled), seen = new Set();
     live.forEach(a => {
       const w = a.analysis_id, mine = String(a.analyst_id) === String(me);
-      if (!w){ step(`<b>${esc(a.analyst)}</b> (analyst) starts the ${esc(TEST_TYPES[a.test_type] || a.test_type)} worksheet from My analyses.`, mine ? btn('Start it', '/lab/my') : ''); return; }
+      if (!w){ step(`<b>${esc(a.analyst)}</b> (analyst) starts the ${esc(TEST_TYPES[a.test_type] || a.test_type)} worksheet (here, or from My analyses to put several batches in one run).`,
+        mine ? `<button class="btn btn-primary btn-sm" onclick="labStartHere(${a.id})">Start it</button>` : ''); return; }
       if (seen.has(w)) return; seen.add(w);
       if (['in_progress', 'returned'].includes(a.analysis_status))
         step(`<b>${esc(a.analyst)}</b> (analyst) ${a.analysis_status === 'returned' ? 'corrects the returned' : 'completes and submits'} worksheet #${w}.`, mine ? btn('Open worksheet #' + w, '/lab/worksheet/' + w) : '');
@@ -393,14 +436,18 @@ function labNextSteps(r){
     });
     const allChecked = live.length && live.every(a => a.analysis_status === 'checked');
     if (allChecked && !r.qc_number) step('Every worksheet is checked. The <b>QC Supervisor</b> assigns the QC number: the batch cannot go from QC to QA without one.', hasLabRole('qc_supervisor') ? `<button class="btn btn-primary btn-sm" onclick="labAssignQcNumber(${r.id})">Assign QC number</button>` : '');
-    if (allChecked && r.open_oos) step('Every worksheet is checked. The <b>QC Manager</b> closes the open OOS entries, then reviews.', hasLabRole('qc_manager') ? btn('Open the OOS log', '/lab/oos') : '');
-    else if (allChecked) step('Every worksheet is checked. The <b>QC Manager</b> reviews: released or not released (button at the top).');
+    if (ret && ret.kind === 'qc_manager')
+      step(`Returned by the <b>QC Manager</b> ${esc(ret.by)}: <i>${esc(ret.comment)}</i>. ${(ret.analysis_ids || []).length ? 'The <b>QC Supervisor</b> checks worksheet ' + ret.analysis_ids.map(x => '#' + x).join(', ') + ' again (or returns it to the analyst); then it goes back to the QC Manager by itself.' : 'The <b>QC Supervisor</b> sorts it out and signs "Send back to QC Manager" (button at the top).'}`);
+    else if (allChecked && r.open_oos) step('Every worksheet is checked. The open OOS entries are closed or invalidated (QC Supervisor or QC Manager) in the OOS log; then the <b>QC Manager</b> reviews.', (hasLabRole('qc_manager') || hasLabRole('qc_supervisor')) ? btn('Open the OOS log', '/lab/oos') : '');
+    else if (allChecked) step('Every worksheet is checked. The <b>QC Manager</b> reviews: released or not released, or returns it to the QC Supervisor (button at the top).');
   }
-  if (['qc_released', 'qc_not_released'].includes(st)) step('Next: the <b>QA Manager</b> approves after the QC Manager\'s review (button at the top).');
+  if (['qc_released', 'qc_not_released'].includes(st)) step('Next: the <b>QA Manager</b> approves after the QC Manager\'s review, or returns it to the QC Manager (buttons at the top).');
+  if (st === 'qc_received' && ret && ret.kind === 'qa_manager') step(`Returned by the <b>QA Manager</b> ${esc(ret.by)}: <i>${esc(ret.comment)}</i>. The QC Manager reviews it again (or returns it to the QC Supervisor).`);
   if (st === 'qa_acknowledged') step('Closed: reviewed by the QC Manager and approved by the QA Manager.');
   return out.length ? `<div class="card" style="margin-bottom:16px"><div class="card-h"><h3>What happens next</h3></div><div class="card-b">${out.join('')}</div></div>` : '';
 }
 function viewLabRequest(id){
+  labLastBatch = String(id);   // 129: a check signed on a worksheet comes back here
   const d = labGet('/request?id=' + id);
   if (!d) return labWait('Batch', 'QC Laboratory');
   if (d.error) return labFail('Batch', 'QC Laboratory', d.error);
@@ -419,8 +466,17 @@ function viewLabRequest(id){
     acts.push(`<button class="btn ${hasLabRole('qc_manager') ? 'btn-ghost' : 'btn-primary'}" onclick="labAssignQcNumber(${r.id})">Assign QC number</button>`);
   if (canApproveProduction(r) && ['qc_received', 'qc_released'].includes(st) && !r.qc_approved_at)
     acts.push(`<button class="btn btn-primary" onclick="labApprove(${r.id})">${I.check || ''} Approve for production</button>`);
-  if (hasLabRole('qc_manager') && st === 'qc_received') acts.push(`<button class="btn btn-primary" onclick="labDecide(${r.id})">Review (QC Manager)</button>`);
-  if (hasLabRole('qa_manager') && ['qc_released', 'qc_not_released'].includes(st)) acts.push(`<button class="btn btn-primary" onclick="labQaAck(${r.id})">${qaApproves(r) ? 'Approve, and approve for production' : 'Approve'} (QA Manager)</button>`);
+  // 126: the review button exists only once the QC Supervisor has checked every test (and the batch is not returned)
+  if (hasLabRole('qc_manager') && labWaitsForQcm(r)) acts.push(`<button class="btn btn-primary" onclick="labDecide(${r.id})">Review (QC Manager)</button>`);
+  if (hasLabRole('qa_manager') && ['qc_released', 'qc_not_released'].includes(st)){
+    acts.push(`<button class="btn btn-primary" onclick="labQaAck(${r.id})">${qaApproves(r) ? 'Approve, and approve for production' : 'Approve'} (QA Manager)</button>`);
+    acts.push(`<button class="btn btn-ghost" onclick="labQamReturn(${r.id})">Return to QC Manager</button>`);
+  }
+  const openRet = labOpenReturn(r);
+  if (hasLabRole('qc_supervisor') && openRet && openRet.kind === 'qc_manager' && !(openRet.analysis_ids || []).length && r.all_checked)
+    acts.push(`<button class="btn btn-primary" onclick="labQcsResend(${r.id})">Send back to QC Manager</button>`);
+  if (hasLabRole('qc_supervisor') && labCanReturnToQa(r)) acts.push(`<button class="btn btn-ghost" onclick="labReturnToQa(${r.id})">Return to QA Supervisor</button>`);
+  if (typeof paperBtn === 'function' && r.status !== 'void' && paperBtn(r)) acts.push(paperBtn(r));   // 129: the scan of the paper kept during a downtime
   // Recall (058): only the person who signed, only until the next person signs (the server checks again)
   const me = S && S.me ? String(S.me.id) : '', ids = r.ids || {}, mine = k => ids[k] != null && String(ids[k]) === me;
   const label = `${r.request_no} - ${r.product_name} ${r.batch_no}`;
@@ -446,9 +502,11 @@ function viewLabRequest(id){
           + (r.approval_notification ? `<div class="tiny">${esc(r.approval_notification.message)}</div>` : ''))}
         ${one('Reviewed by (QC Manager)', r.qc_decision ? dec + r.qc_manager : '', r.qc_manager_signed_at, r.qc_comments ? `<div class="tiny muted">${esc(r.qc_comments)}</div>` : '')}
         ${one('Approved by (QA Manager)', r.qa_manager, r.qa_manager_signed_at, r.qa_manager_comments ? `<div class="tiny muted">${esc(r.qa_manager_comments)}</div>` : '')}
-      </div>${r.open_oos ? `<div class="notice" style="margin-top:14px;color:var(--danger)">${I.alert} ${r.open_oos} open OOS entr${r.open_oos === 1 ? 'y' : 'ies'}: the QC Manager must close ${r.open_oos === 1 ? 'it' : 'them'} (OOS log) before reviewing.</div>` : ''}
+      </div>${r.open_oos ? `<div class="notice" style="margin-top:14px;color:var(--danger)">${I.alert} <span>${r.open_oos} open OOS entr${r.open_oos === 1 ? 'y' : 'ies'}: until ${r.open_oos === 1 ? 'it is' : 'they are'} closed or invalidated in the <a href="#/lab/oos">OOS log</a>, this batch cannot be approved for production or reviewed by the QC Manager.</span></div>` : ''}
+      ${labReturnBanner(r)}
       </div></div>
       ${labNextSteps(r)}
+      ${typeof paperList === 'function' ? paperList(r) : ''}
       <div class="grid g2" style="margin-bottom:16px;align-items:start">
         <div class="card"><div class="card-h"><h3>Tests</h3></div>
           ${live.length ? `<div class="tbl-wrap"><table class="tbl" style="min-width:0"><thead><tr><th>Test</th><th>Analyst</th><th>Worksheet</th></tr></thead><tbody>
@@ -465,8 +523,8 @@ function viewLabRequest(id){
         </div>
       </div>
       ${d.ipqa && d.ipqa.length ? `<div class="card" style="margin-bottom:16px"><div class="card-h"><h3>IPQA (Phase 1)</h3></div><div class="tbl-wrap"><table class="tbl" style="min-width:0">
-        <thead><tr><th>Parameter</th><th>Observed</th><th>Specification</th><th>Status</th></tr></thead><tbody>
-        ${d.ipqa.map(p => `<tr><td>${esc(p.parameter)}</td><td>${p.readings && p.readings.length && p.average != null && !/weights/.test(p.value || '') ? esc(p.average) + ' ' + esc(p.unit || '') + `<div class="tiny muted">average of ${p.readings.length}: ${esc(p.readings.join(', '))}</div>` : esc(p.value) + ' ' + esc(p.unit || '')}</td><td class="small">${esc(ipqaSpec(p))}</td><td>${esc(String(p.status || '').toUpperCase())}</td></tr>`).join('')}
+        <thead><tr><th>Parameter</th><th>Observed</th><th>Specification</th><th>Status</th><th>OOS</th></tr></thead><tbody>
+        ${d.ipqa.map(p => `<tr><td>${esc(p.parameter)}</td><td>${p.readings && p.readings.length && p.average != null && !/weights/.test(p.value || '') ? esc(p.average) + ' ' + esc(p.unit || '') + `<div class="tiny muted">average of ${p.readings.length}: ${esc(p.readings.join(', '))}</div>` : esc(p.value) + ' ' + esc(p.unit || '')}</td><td class="small">${esc(ipqaSpec(p))}</td><td>${esc(String(p.status || '').toUpperCase())}</td><td>${labIpqaOosBadge(r, p.parameter)}</td></tr>`).join('')}
         </tbody></table></div></div>` : ''}
       <div class="card" style="margin-bottom:16px"><div class="card-h"><h3>History</h3><div class="sub">The life of this batch, from the request to the end: one line per step</div></div>
         <div class="card-b">${(d.history || []).length ? `<div class="tbl-wrap"><table class="tbl" style="min-width:0"><tbody>
@@ -487,7 +545,7 @@ function labChangeTests(id){
              <label class="small" style="flex:0.8;display:flex;gap:6px;align-items:center"><input type="checkbox" data-f="cancel"> Cancel</label>`}</div>`).join('')}
       <div class="field" style="margin-top:12px"><label>Add tests</label><div id="rcTests"></div>
         <button class="btn btn-ghost btn-sm" type="button" id="rcAdd">${I.plus} Add a test</button></div>`,
-    onMount: w => bindTestRows(w, analysts),
+    onMount: w => bindTestRows(w, analysts, r.methods),   // 4 Dec 2026: the product's approved methods (pH, weight variation) were left out here
     submit: async ({ password, reason, wrap }) => {
       const reassign = [], cancel = [];
       $$('.lab-cur', wrap).forEach(row => {
@@ -510,17 +568,37 @@ function labChangeTests(id){
 function labDecide(id){
   const r = (labCache['/request?id=' + id] || {}).request; if (!r) return;
   const fails = (r.results || []).filter(x => x.pass === false).length;
+  const sheets = [...new Map(r.assignments.filter(a => !a.cancelled && a.analysis_id).map(a => [a.analysis_id, a])).values()];
+  const last = (r.returns || []).filter(x => x.resolved_at && ['qc_manager', 'qa_manager'].includes(x.kind)).slice(-1)[0];
+  // 126: what changed since the last return (worksheets submitted or checked after it)
+  const since = last ? sheets.filter(a => [a.performed_at, a.checked_at].some(t => t && new Date(t) > new Date(last.at))) : [];
   signDialog({
-    title: 'QC Manager review', sub: `${r.request_no} - ${r.product_name} batch ${r.batch_no}`, ok: 'Sign as reviewed',
-    meaning: 'You sign as "Reviewed by" (QC Manager): released or not released. It sends the batch to the QA Manager.',
+    title: 'QC Manager review', sub: `${r.request_no} - ${r.product_name} batch ${r.batch_no}`, ok: 'Sign',
+    meaning: 'Released or not released: you sign as "Reviewed by" (QC Manager) and it goes to the QA Manager. Return: it goes back to the QC Supervisor with your comment.',
     body: `${r.qc_number ? '' : `<div class="notice" style="margin-bottom:12px;color:var(--danger)">${I.alert} <span>This batch has no QC number yet. The QC Supervisor assigns it on the QC lab view; your review cannot be signed until then.</span></div>`}<div class="small" style="margin-bottom:12px">${(r.results || []).length} result(s), ${fails ? `<b style="color:var(--danger)">${fails} out of specification</b>` : 'all within specification'}.</div>
+      ${last ? `<div class="notice info" style="margin-bottom:12px">${I.info}<div><b>Since the return of ${fmtDateTime(last.at)}</b> (${esc(last.comment)}):
+        ${since.length ? since.map(a => `worksheet <a href="#/lab/worksheet/${a.analysis_id}">#${a.analysis_id}</a> (${esc(TEST_TYPES[a.test_type] || a.test_type)}) ${a.performed_at && new Date(a.performed_at) > new Date(last.at) ? 'corrected by ' + esc(a.performed_by || a.analyst) + ' and ' : ''}checked by ${esc(a.checked_by || '')}`).join('; ') : 'no worksheet changed'}${last.resolution ? '. ' + esc(last.resolution) : ''}.</div></div>` : ''}
       <div class="radio-cards" style="margin-bottom:14px">
         <label class="radio-card"><input type="radio" name="dec" value="released" ${fails ? '' : 'checked'}> Released for further processing</label>
-        <label class="radio-card"><input type="radio" name="dec" value="not_released" ${fails ? 'checked' : ''}> Not released</label></div>
-      <div class="field"><label for="dcCom">Comments</label><textarea class="inp" id="dcCom" rows="2"></textarea></div>`,
+        <label class="radio-card"><input type="radio" name="dec" value="not_released" ${fails ? 'checked' : ''}> Not released</label>
+        <label class="radio-card"><input type="radio" name="dec" value="return"> Return to QC Supervisor</label></div>
+      <div id="dcRet" class="hide" style="margin-bottom:12px"><div class="small" style="margin-bottom:6px">Tick the tests it concerns (optional). Ticked tests go back to the QC Supervisor to check again; the others stay checked.</div>
+        ${sheets.map(a => { const lk = (r.ws_locked || {})[a.analysis_id];   // 129: a worksheet shared with a batch already reviewed is locked
+          return `<label class="small" style="display:flex;gap:8px;align-items:flex-start;margin:4px 0${lk ? ';opacity:.75' : ''}"><input type="checkbox" data-ret="${a.analysis_id}" ${lk ? 'disabled' : ''} style="margin-top:2px"> <span>${esc(TEST_TYPES[a.test_type] || a.test_type)} - worksheet #${a.analysis_id} (${esc(a.analyst)})${lk
+            ? `<br><span class="tiny muted">Cannot be ticked: this one worksheet was also used for batch ${esc(lk)}, which you have already reviewed, so its results are locked. If something is wrong in it, write it in the comment.</span>` : ''}</span></label>`; }).join('')}</div>
+      <div class="field"><label for="dcCom" id="dcComL">Comments</label><textarea class="inp" id="dcCom" rows="2"></textarea></div>`,
+    onMount: w => { const sync = () => { const ret = ($('input[name=dec]:checked', w) || {}).value === 'return';
+        $('#dcRet', w).classList.toggle('hide', !ret); $('#dcComL', w).textContent = ret ? 'What should the QC Supervisor look at? (needed)' : 'Comments'; };
+      $$('input[name=dec]', w).forEach(x => x.onchange = sync); },
     submit: async ({ password, wrap }) => {
       const dec = ($('input[name=dec]:checked', wrap) || {}).value;
-      if (!dec) throw new Error('Choose released or not released.');
+      if (!dec) throw new Error('Choose released, not released or return.');
+      if (dec === 'return'){
+        const comment = $('#dcCom', wrap).value.trim();
+        if (!comment) throw new Error('Write what the QC Supervisor should look at.');
+        await labPost('/return/qc-manager', { request_id: id, password, comment, analysis_ids: $$('input[data-ret]:checked', wrap).map(x => Number(x.dataset.ret)), seen: labSeen('/request?id=' + id) });
+        toast('Returned to the QC Supervisor', r.request_no, 'ok'); labAfterReturn(); return;
+      }
       await labPost('/decide', { request_id: id, password, decision: dec, comments: $('#dcCom', wrap).value, seen: labSeen('/request?id=' + id) });
       toast('Review signed', `${r.request_no}: ${dec === 'released' ? 'released' : 'not released'}.`, 'ok'); labRefresh();
     }
@@ -612,6 +690,63 @@ function labQaAck(id){
       if (res && res.production_approved) labApprovalOutcome(res, r.request_no, 'Approved, and approved for production');
       else toast('Approved', r.request_no, 'ok');
       labRefresh();
+    }
+  });
+}
+
+/* ---- 126: returns between the gates ---- */
+// after a return the person goes back where they were (or to the inbox)
+let labLastBatch = null;
+function labAfterReturn(){ labClear(); if (typeof refreshPending === 'function') refreshPending(); if (history.length > 1) history.back(); else go('/lab/inbox'); }
+function labCanReturnToQa(r){
+  if (labOpenReturn(r) || r.qa_decision === 'rejected') return false;
+  if (['pending_qc_notify', 'sent_to_qc'].includes(r.status)) return true;
+  return r.status === 'qc_received' && !r.qc_approved_at && !r.assignments.some(a => !a.cancelled && ['submitted', 'checked'].includes(a.analysis_status));
+}
+function labReturnBanner(r){
+  const x = labOpenReturn(r); if (!x) return '';
+  const who = { qc_manager: 'Returned to the QC Supervisor by the QC Manager', qa_manager: 'Returned to the QC Manager by the QA Manager', qc_to_qa: 'Returned to the QA Supervisor by QC (request details)' }[x.kind] || 'Returned';
+  return `<div class="notice warn" style="margin-top:14px">${I.undo || I.alert} <span><b>${who}</b>: ${esc(x.by)}, ${fmtDateTime(x.at)}. <i>${esc(x.comment)}</i>${(x.analysis_ids || []).length ? ` - worksheet ${x.analysis_ids.map(i => `<a href="#/lab/worksheet/${i}">#${i}</a>`).join(', ')}` : ''}</span></div>`;
+}
+function labIpqaOosBadge(r, param){
+  const o = (r.ipqa_oos || []).find(x => String(x.parameter).toLowerCase() === String(param).toLowerCase());
+  if (!o) return '<span class="muted small">--</span>';
+  return o.status === 'open' ? `<a class="badge b-danger" href="#/lab/oos">OOS open</a>` : `<span class="badge b-slate" title="${esc(o.reason || '')}">OOS ${esc(o.status)}</span>`;
+}
+function labReturnToQa(id){
+  const r = (labCache['/request?id=' + id] || {}).request || ((labCache['/inbox'] || {}).requests || []).find(x => x.id === id); if (!r) return;
+  signDialog({
+    title: 'Return to QA Supervisor', sub: `${r.request_no} - ${r.product_name} batch ${r.batch_no} (${r.stage})`, ok: 'Sign and return', reason: 'What should the QA Supervisor correct?', reasonRequired: true,
+    meaning: 'The QA Supervisor corrects the batch details and sends it to QC again' + (r.status === 'qc_received' ? ' (back into the lab with its tests; nothing is redone).' : '.'),
+    body: `<div class="kv-grid" style="margin-bottom:12px">${[['Batch number', r.batch_no], ['Batch size', [r.batch_size, r.batch_size_unit].filter(Boolean).join(' ')], ['Mfg date', r.mfg_date], ['Exp date', r.exp_date], ['Tests required', r.test_required]]
+      .map(([k, v]) => `<div class="kv-item"><div class="k">${k}</div><div class="v small">${esc(v || '--')}</div></div>`).join('')}</div>`,
+    submit: async ({ password, reason }) => {
+      await labPost('/return/to-qa', { request_id: id, password, comment: reason, seen: labSeen('/request?id=' + id) || labSeen('/inbox') });
+      toast('Returned to the QA Supervisor', r.request_no, 'ok'); labAfterReturn();
+    }
+  });
+}
+function labQcsResend(id){
+  const r = (labCache['/request?id=' + id] || {}).request; if (!r) return;
+  const x = labOpenReturn(r) || {};
+  signDialog({
+    title: 'Send back to QC Manager', sub: `${r.request_no} - returned: ${x.comment || ''}`, ok: 'Sign and send back', reason: 'What was done (optional)',
+    meaning: 'The batch goes back to the QC Manager for review.',
+    submit: async ({ password, reason }) => {
+      await labPost('/return/resend', { request_id: id, password, comment: reason });
+      toast('Sent back to the QC Manager', r.request_no, 'ok'); labRefresh();
+    }
+  });
+}
+function labQamReturn(id){
+  const r = (labCache['/request?id=' + id] || {}).request; if (!r) return;
+  signDialog({
+    title: 'Return to QC Manager', sub: `${r.request_no} - reviewed by ${r.qc_manager}: ${r.qc_decision === 'released' ? 'released' : 'not released'}`, ok: 'Sign and return',
+    reason: 'What should the QC Manager look at?', reasonRequired: true,
+    meaning: 'The QC Manager\'s review is undone and the batch goes back to them. They review it again or return it to the QC Supervisor.',
+    submit: async ({ password, reason }) => {
+      await labPost('/return/qa-manager', { request_id: id, password, comment: reason, seen: labSeen('/request?id=' + id) });
+      toast('Returned to the QC Manager', r.request_no, 'ok'); labAfterReturn();
     }
   });
 }
@@ -1139,7 +1274,6 @@ function viewLabWorksheet(id){
   if (a.is_mine && a.status === 'submitted') acts.push(recallBtn('worksheet', a.id, `Worksheet #${a.id} - ${a.product_name}`));
   if (a.status === 'checked' && a.checked_by && S.me && a.checked_by === S.me.name && !d.samples.some(b => b.decided)) acts.push(recallBtn('check', a.id, `Worksheet #${a.id} - ${a.product_name}`));
   acts.push(`<a class="btn btn-ghost" href="#/lab/print/${a.id}">${I.print} Printable copy</a>`);
-  if (hasLabRole('qc_manager') && a.status === 'checked') acts.push(`<button class="btn btn-ghost" onclick="wsSendBack()">Send back</button>`);
   return {
     title: `Worksheet #${a.id}`, crumb:'QC Laboratory',
     html: `${pageHead(`Worksheet #${a.id} - ${esc(TEST_TYPES[a.test_type] || a.test_type)}`, `${esc(a.product_name)} - ${esc(a.stage)} - analyst ${esc(a.analyst)} - ${wsBadge(a.status)}`, acts.join(''))}
@@ -1433,10 +1567,16 @@ function wsSubmit(){
     return;
   }
   if (ws.run.started_at > lagosNowLocal()){ toast('Check the start', 'The analysis start time is in the future.', 'err'); return; }
+  // 4 Dec 2026 (user): a newer method approved while this worksheet was open - a reminder, never a block: submit on the
+  // version it was started with, or move to the latest first. The worksheet records which versions it was done with.
+  const older = (ws.ctx.templates || []).filter(t => t.status && t.status !== 'approved');
   signDialog({
     title: 'Submit worksheet', sub: `Worksheet #${ws.id} - complete`,
     ok: 'Sign as performed by', meaning: 'You sign as "Performed by" (analyst). The worksheet is then locked until it is checked or returned.',
     reason: returned ? 'Reason for the correction' : null, reasonRequired: returned,
+    body: older.length ? `<div class="notice info" style="margin-bottom:12px">${I.info}<div><b>A newer method is approved</b> for ${older.map(t => esc(t.api) + ' (this worksheet: v' + esc(t.version) + ')').join(', ')}.
+        You can submit on the version this worksheet was started with, or use the latest method first (what you typed stays).
+        <div style="margin-top:8px"><button type="button" class="btn btn-ghost btn-sm" data-close onclick="setTimeout(() => wsUpdateMethod(${ws.id}), 0)">Use the latest method instead</button></div></div></div>` : '',
     submit: async ({ password, reason }) => {
       const res = await labPost('/worksheet/submit', wsBody({ password, reason }));
       toast('Submitted', res.oos ? `${res.oos} result(s) out of specification: OOS entries opened.` : 'All results within specification.', res.oos ? 'err' : 'ok', 7000);
@@ -1448,25 +1588,20 @@ function wsCheck(){
   signDialog({
     title: 'Check worksheet', sub: `Worksheet #${ws.id}: compare the typed values with the chromatograms / results`, ok: 'Sign',
     meaning: 'Checked = you sign as "Checked by" (QC Supervisor). Returned = it goes back to the analyst with your reason.',
-    body: `<div class="radio-cards" style="margin-bottom:14px"><label class="radio-card"><input type="radio" name="ck" value="check" checked> Checked</label>
+    body: `${((ws.src || {}).batch_oos || []).length ? `<div class="notice" style="margin-bottom:12px;color:var(--danger)">${I.alert} <span><b>Open OOS on this batch:</b> ${ws.src.batch_oos.map(b => `${esc(b.batch_no)} (${b.open_oos} open)`).join(', ')}.
+        The batch cannot be approved for production or reviewed by the QC Manager until ${ws.src.batch_oos.length === 1 && ws.src.batch_oos[0].open_oos === 1 ? 'it is' : 'they are'} closed or invalidated in the <a href="#/lab/oos">OOS log</a>.</span></div>` : ''}${(ws.ctx.templates || []).some(t => t.status && t.status !== 'approved') ? `<div class="notice info" style="margin-bottom:12px">${I.info} <span><b>Done on an earlier method version:</b> ${(ws.ctx.templates || []).filter(t => t.status && t.status !== 'approved').map(t => esc(t.api) + ' v' + esc(t.version)).join(', ')}; a newer version is approved now. Return it if the change must apply.</span></div>` : ''}<div class="radio-cards" style="margin-bottom:14px"><label class="radio-card"><input type="radio" name="ck" value="check" checked> Checked</label>
       <label class="radio-card"><input type="radio" name="ck" value="return"> Return for correction</label></div>`,
     reason: 'Reason (needed to return)',
     submit: async ({ password, reason, wrap }) => {
       const act = $('input[name=ck]:checked', wrap).value;
       if (act === 'return' && !reason) throw new Error('Say why it is returned.');
       await labPost('/worksheet/check', { analysis_id: ws.id, password, action: act, reason, seen: labSeen('/worksheet?id=' + ws.id) });
-      toast(act === 'check' ? 'Checked' : 'Returned to the analyst', `Worksheet #${ws.id}`, 'ok'); labRefresh();
-    }
-  });
-}
-function wsSendBack(){
-  signDialog({
-    title: 'Send worksheet back', sub: `Worksheet #${ws.id} (QC Manager)`, ok: 'Sign and send back', reason: 'Reason', reasonRequired: true,
-    body: `<div class="radio-cards" style="margin-bottom:14px"><label class="radio-card"><input type="radio" name="sbk" value="analyst" checked> To the analyst</label>
-      <label class="radio-card"><input type="radio" name="sbk" value="supervisor"> To the QC Supervisor</label></div>`,
-    submit: async ({ password, reason, wrap }) => {
-      await labPost('/worksheet/send-back', { analysis_id: ws.id, password, to: $('input[name=sbk]:checked', wrap).value, reason });
-      toast('Sent back', `Worksheet #${ws.id}`, 'ok'); labRefresh();
+      toast(act === 'check' ? 'Checked' : 'Returned to the analyst', `Worksheet #${ws.id}`, 'ok');
+      // 129 (user): back to the batch, to pick the next worksheet (the batch this was opened from, else its first batch)
+      const ids = ((ws.ctx || {}).samples || []).map(x => String(x.request_id)).filter(Boolean);
+      const to = ids.includes(labLastBatch) ? labLastBatch : ids[0];
+      labClear(); if (typeof refreshPending === 'function') refreshPending();
+      if (to) go('/lab/request/' + to); else render();
     }
   });
 }
@@ -1648,40 +1783,62 @@ async function labDownloadTestZip(button){
 }
 
 /* ============================================================ OOS log ============================================================ */
-let oosOpenOnly = true;
+// 126: every OOS entry stays in the log: Open, Closed (reason + CAPA) or Invalidated (reason); QC results and IPQA results
+let oosF = { status: '', source: '', stage: '', product: '', q: '' };
+const OOS_STATUS = { open: ['Open', 'b-danger'], closed: ['Closed', 'b-slate'], invalidated: ['Invalidated', 'b-info'] };
+function oosCanAct(e){
+  return e.source === 'IPQA' ? ['qc_supervisor', 'qc_manager', 'qa_supervisor', 'qa_manager'].some(hasLabRole) : ['qc_supervisor', 'qc_manager'].some(hasLabRole);
+}
 function viewLabOos(){
   const d = labGet('/oos');
   if (!d) return labWait('OOS log', 'QC Laboratory');
   if (d.error) return labFail('OOS log', 'QC Laboratory', d.error);
-  const rows = d.entries.filter(e => !oosOpenOnly || e.status === 'open');
-  const qcm = hasLabRole('qc_manager');
+  const all = d.entries || [], q = oosF.q.trim().toLowerCase();
+  const rows = all.filter(e => (!oosF.status || e.status === oosF.status) && (!oosF.source || e.source === oosF.source)
+    && (!oosF.stage || e.stage === oosF.stage) && (!oosF.product || e.product_name === oosF.product)
+    && (!q || [e.request_no, e.batch_no, e.product_name, e.api, e.reference].join(' ').toLowerCase().includes(q)));
+  const opts = (k, label) => `<select class="inp" data-oosf="${k}" style="width:auto"><option value="">${label}</option>${[...new Set(all.map(e => e[k === 'product' ? 'product_name' : k]).filter(Boolean))].sort()
+    .map(v => `<option value="${esc(v)}" ${oosF[k] === v ? 'selected' : ''}>${esc(k === 'status' ? (OOS_STATUS[v] || [v])[0] : v)}</option>`).join('')}</select>`;
+  const n = st => all.filter(e => e.status === st).length;
   return {
     title:'OOS log', crumb:'QC Laboratory',
-    html: `${pageHead('Out-of-specification log', 'Every result outside its limit. A batch cannot be decided while one of its entries is open; the investigation itself stays on paper.')}
-      <div class="card"><div class="card-b filter-bar" style="border-bottom:1px solid var(--line-2);padding:14px 18px"><div class="row">
-        <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="oosOpen" ${oosOpenOnly ? 'checked' : ''}> Open entries only</label>
-        <span class="muted small">${d.entries.filter(e => e.status === 'open').length} open, ${d.entries.length} in total</span></div></div>
-      ${rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Raised</th><th>Request / Batch</th><th>API / Sample</th><th>Result</th><th>Status</th><th></th></tr></thead><tbody>
+    html: `${pageHead('Out-of-specification log', 'Every result outside its limit, from QC worksheets and IPQA sheets. An open entry stops the batch: no approval for production and no QC Manager review until it is closed (with CAPA) or invalidated. The investigation itself stays on paper.')}
+      <div class="card"><div class="card-b filter-bar" style="border-bottom:1px solid var(--line-2);padding:14px 18px"><div class="row" style="flex-wrap:wrap;gap:8px">
+        <div class="search filter-search"><span class="ic">${I.search}</span><input class="inp" id="oosQ" autocomplete="off" style="padding-left:34px;border-radius:20px" placeholder="Search batch, product, request" value="${esc(oosF.q)}"></div>
+        ${opts('status', 'All states')}${opts('source', 'QC and IPQA')}${opts('stage', 'All stages')}${opts('product', 'All products')}
+        <span class="muted small">${n('open')} open, ${n('closed')} closed, ${n('invalidated')} invalidated</span></div></div>
+      ${rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Raised</th><th>Source</th><th>Request / Batch</th><th>Stage</th><th>API / Parameter</th><th>Result</th><th>Status</th><th></th></tr></thead><tbody>
         ${rows.map(e => `<tr><td class="small">${fmtDateTime(e.raised_at)}${e.superseded ? '<div class="tiny muted">replaced by a correction</div>' : ''}</td>
+          <td><span class="chip">${esc(e.source)}</span></td>
           <td><a class="req-no" href="#/lab/request/${e.request_id}">${esc(e.request_no)}</a><div class="tiny muted">${esc(e.product_name)} ${esc(e.batch_no)}</div></td>
-          <td>${esc(e.api)}<div class="tiny muted mono">${esc(e.sample_label)}</div></td>
-          <td class="strong tnum" style="color:var(--danger)">${esc(resText(e, true))}<div class="tiny muted">${esc(e.limit_text || '')}</div></td>
-          <td>${e.status === 'open' ? '<span class="badge b-danger">Open</span>' : `<span class="badge b-slate">${esc(e.outcome)}</span><div class="tiny muted">${esc(e.reference || '')} - ${esc(e.closed_by || '')}</div>`}</td>
-          <td style="text-align:right">${qcm && e.status === 'open' ? `<button class="btn btn-ghost btn-sm" onclick="labOosClose(${e.id})">Close</button>` : ''}</td></tr>`).join('')}
-        </tbody></table></div>` : `<div class="card-b">${emptyState('checkCircle', 'No entries', oosOpenOnly ? 'No open OOS entries.' : 'No OOS entries yet.')}</div>`}</div>`,
-    bind(){ const c = $('#oosOpen'); if (c) c.onchange = () => { oosOpenOnly = c.checked; render(); }; }
+          <td class="small">${esc(e.stage)}</td>
+          <td>${esc(e.api)}${e.source === 'QC' ? `<div class="tiny muted mono">${esc(e.sample_label)}</div>` : ''}</td>
+          <td class="strong tnum" style="color:var(--danger)">${esc(e.source === 'IPQA' ? (e.value_text || '') + ' ' + (e.unit || '') : resText(e, true))}<div class="tiny muted">${esc(e.limit_text || '')}</div></td>
+          <td><span class="badge ${(OOS_STATUS[e.status] || ['', 'b-slate'])[1]}">${esc((OOS_STATUS[e.status] || [e.status])[0])}</span>${e.status !== 'open' ? `<div class="tiny muted">${esc(e.reference || '')}${e.capa ? '<br>CAPA: ' + esc(e.capa) : ''}<br>${esc(e.closed_by || '')}, ${fmtDateTime(e.closed_at)}</div>` : ''}</td>
+          <td style="text-align:right;white-space:nowrap">${e.status === 'open' && oosCanAct(e) ? `<button class="btn btn-ghost btn-sm" onclick="labOosClose('${e.key}','close')">Close</button> <button class="btn btn-ghost btn-sm" onclick="labOosClose('${e.key}','invalidate')">Invalidate</button>` : ''}</td></tr>`).join('')}
+        </tbody></table></div>` : `<div class="card-b">${emptyState('checkCircle', 'No entries', all.length ? 'No entry matches the filters.' : 'No OOS entries yet.')}</div>`}</div>`,
+    bind(){
+      $$('[data-oosf]').forEach(x => x.onchange = () => { oosF[x.dataset.oosf] = x.value; render(); });
+      const el = $('#oosQ'); if (el) el.addEventListener('input', debounce(ev => { oosF.q = ev.target.value; render(); const y = $('#oosQ'); if (y){ y.focus(); y.setSelectionRange(y.value.length, y.value.length); } }, 260));
+    }
   };
 }
-function labOosClose(id){
-  const e = ((labCache['/oos'] || {}).entries || []).find(x => x.id === id); if (!e) return;
+function labOosClose(key, action){
+  const e = ((labCache['/oos'] || {}).entries || []).find(x => x.key === key); if (!e) return;
+  const close = action === 'close';
   signDialog({
-    title: 'Close OOS entry', sub: `${e.request_no} - ${e.api} ${e.sample_label}: ${numDp(e.value_reported, resDp(e))}${e.unit || ''} (${e.limit_text})`, ok: 'Sign and close',
-    body: `<div class="radio-cards" style="margin-bottom:14px"><label class="radio-card"><input type="radio" name="oc" value="confirmed" checked> Confirmed OOS</label>
-      <label class="radio-card"><input type="radio" name="oc" value="invalidated"> Invalidated</label></div>`,
-    reason: 'Investigation number and reason', reasonRequired: true,
+    title: (close ? 'Close' : 'Invalidate') + ' ' + e.source + ' OOS entry',
+    sub: `${e.request_no} - ${e.api}${e.source === 'QC' ? ' ' + (e.sample_label || '') : ''}: ${e.source === 'IPQA' ? (e.value_text || '') + ' ' + (e.unit || '') : numDp(e.value_reported, resDp(e)) + (e.unit || '')} (${e.limit_text || ''})`,
+    ok: close ? 'Sign and close' : 'Sign and invalidate',
+    meaning: close ? 'Closed = the OOS is confirmed: the investigation is done and the CAPA is recorded. It stays in the log as Closed.'
+                   : 'Invalidated = the result was not a true OOS (for example a laboratory error found by the investigation). It stays in the log as Invalidated.',
+    reason: close ? 'Investigation number and reason' : 'Why it is invalidated', reasonRequired: true,
+    body: close ? `<div class="field"><label for="oosCapa">CAPA (corrective and preventive action)</label><textarea class="inp" id="oosCapa" rows="2"></textarea></div>` : '',
     submit: async ({ password, reason, wrap }) => {
-      await labPost('/oos/close', { result_id: id, password, outcome: $('input[name=oc]:checked', wrap).value, reference: reason });
-      toast('OOS entry closed', e.request_no, 'ok'); labRefresh();
+      const capa = close ? $('#oosCapa', wrap).value.trim() : '';
+      if (close && !capa) throw new Error('Enter the CAPA.');
+      await labPost('/oos/close', { source: e.source, id: e.id, action, password, reason, capa });
+      toast(close ? 'OOS closed' : 'OOS invalidated', e.request_no, 'ok'); labRefresh();
     }
   });
 }
@@ -1689,7 +1846,7 @@ function labOosClose(id){
 /* ============================================================ Lab master data ============================================================ */
 let mdTab = 'products', mdProduct = null;
 const TPL_STAGE = { draft: 'Draft', returned: 'Returned', in_review: 'With QC Manager', reviewed: 'With QA Manager (old route)', approved: 'Approved', retired: 'Retired' };
-const CHG_STATUS = { submitted: [c => (c.kind === 'standard' ? 'With QC Manager' : 'With QC Manager (review)'), 'b-warn'], reviewed: [() => 'With QA Manager', 'b-warn'],
+const CHG_STATUS = { submitted: [c => (['standard', 'equipment'].includes(c.kind) ? 'With QC Manager' : 'With QC Manager (review)'), 'b-warn'], reviewed: [() => 'With QA Manager', 'b-warn'],
                      approved: [() => 'Approved', 'b-ok'], returned: [() => 'Returned', 'b-danger'] };
 // Lab master data (065, 13 Nov 2026): Method templates is a grid per product group (test x API, the current version in each cell);
 // Approvals is one list of everything not finished, with the button to act in the row (yours first); History is what is finished.
@@ -1703,13 +1860,16 @@ function viewLabMaster(){
   if (d.roles && !S.lab) S.signRoles = d.roles;
   if (mdTab === 'changes') mdTab = 'approvals';   // the old tab name (links, tests)
   const qcs = isStarter(), qcm = hasLabRole('qc_manager'), qam = hasLabRole('qa_manager');
+  const mdTabOk = k => oklTabOk('qsync.master.' + k);   // 128: each tab has its own access line
   const ap = mdApprovalItems(d);
   const mine = ap.filter(x => x.forMe).length;
   // a link from My approvals or an e-mail: #/lab/master?open=tpl:12 / chg:5 opens that item once (the sign dialog when it is yours)
   const open = (/[?&]open=((?:tpl|chg):\d+)/.exec(currentPath()) || [])[1];
   if (open && open !== mdOpened){ mdOpened = open; mdTab = 'approvals'; setTimeout(() => { mdOpenItem(open); try { history.replaceState(null, '', '#/lab/master'); } catch (e) { /* ignore */ } }, 50); }
   const tabs = [['products', 'Products and specs', 0], ['standards', 'Working standards', 0], ['equipment', 'Equipment', 0], ['templates', 'Method templates', 0],
-                ['approvals', `Approvals${ap.length ? ` (${ap.length} open)` : ''}`, mine], ['history', 'History', 0]];
+                ['approvals', `Approvals${ap.length ? ` (${ap.length} open)` : ''}`, mine], ['history', 'History', 0]].filter(t => mdTabOk(t[0]));
+  if (!tabs.length) return { title:'Lab master data', crumb:'Administration', html: pageHead('Lab master data', '') + oklTabDenied('any Lab master data tab') };
+  if (!tabs.some(t => t[0] === mdTab)) mdTab = tabs[0][0];
   let body = '';
   if (mdTab === 'products') body = mdProductsBody(qcs);
   else if (mdTab === 'standards'){
@@ -1720,11 +1880,11 @@ function viewLabMaster(){
         <td>${fmtDate(w.expiry_date)}</td><td>${w.usable_today ? '<span class="badge b-ok">Yes</span>' : `<span class="badge b-danger">${!w.active ? 'Inactive' : w.expiry_date ? 'Expired' : 'No expiry date'}</span>`}</td>
         <td style="text-align:right">${qcs ? `<button class="btn btn-ghost btn-sm" onclick="mdStandard(${w.id})">${I.edit} Request change</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
   } else if (mdTab === 'equipment'){
-    const ed = canEdit();
-    body = `<div class="card"><div class="card-h"><h3>Equipment</h3>${ed ? `<button class="btn btn-primary btn-sm" onclick="mdEquipment()">${I.plus} Add equipment</button>` : ''}</div>
+    const ed = hasLabRole('qc_supervisor');   // 127: a change request, started by the QC Supervisor, approved by the QC Manager
+    body = `<div class="card"><div class="card-h"><div><h3>Equipment</h3><div class="sub">Adding or changing equipment is a change request: the QC Supervisor starts it, the QC Manager approves it.</div></div>${ed ? `<button class="btn btn-primary btn-sm" onclick="mdEquipment()">${I.plus} Add equipment</button>` : ''}</div>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Number</th><th>Type</th><th>Description</th><th>Calibration due</th><th>Active</th><th></th></tr></thead><tbody>
       ${d.equipment.map(q => `<tr><td class="mono strong">${esc(q.eq_no)}</td><td>${esc(q.eq_type || '')}</td><td class="small">${esc(q.description || '')}</td><td>${fmtDate(q.calibration_due)}</td>
-        <td>${q.active ? 'Yes' : 'No'}</td><td style="text-align:right">${ed ? `<button class="btn btn-ghost btn-sm" onclick="mdEquipment(${q.id})">${I.edit} Edit</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
+        <td>${q.active ? 'Yes' : 'No'}</td><td style="text-align:right">${ed ? `<button class="btn btn-ghost btn-sm" onclick="mdEquipment(${q.id})">${I.edit} Request change</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
   } else if (mdTab === 'templates') body = mdTemplatesBody(d, qcs);
   else if (mdTab === 'approvals') body = mdApprovalsBody(ap, qcs);
   else body = mdHistoryBody(d);
@@ -1837,6 +1997,8 @@ function tplActions(t, d, inModal){
     b.push(`<button class="btn btn-ghost btn-sm" onclick="${close}mdTemplate(${t.id},'edit')">${I.edit} Edit</button>`);
     b.push(`<button class="btn btn-primary btn-sm" onclick="${close}mdTplSubmit(${t.id})">Send for review</button>`);
   }
+  // 127: a draft never sent for approval can be deleted (no reason asked)
+  if (t.stage_of_change === 'draft' && (qcs || t.drafted_by_id === d.me)) b.push(`<button class="btn btn-ghost btn-sm" style="color:var(--danger)" onclick="${close}mdTplDelete(${t.id})">Delete draft</button>`);
   if (t.stage_of_change === 'in_review' && qcm && t.drafted_by_id !== d.me) b.push(`<button class="btn btn-primary btn-sm" onclick="${close}mdTplReview(${t.id})">Approve</button>`);
   if (t.stage_of_change === 'in_review' && t.drafted_by_id === d.me) b.push(recallBtn('template', t.id, `${t.api} v${t.version}`, true));
   if (t.stage_of_change === 'reviewed' && qam && t.drafted_by_id !== d.me && t.reviewed_by_id !== d.me) b.push(`<button class="btn btn-primary btn-sm" onclick="${close}mdApprove(${t.id})">Approve</button>`);
@@ -1850,12 +2012,12 @@ function mdApprovalItems(d){
     const forMe = (c.status === 'submitted' && qcm && c.initiated_by_id !== me) || (c.status === 'reviewed' && qam && c.initiated_by_id !== me && c.reviewed_by_id !== me)
       || (c.status === 'returned' && c.initiated_by_id === me);
     const acts = [`<button class="btn btn-ghost btn-sm" onclick="chgView(${c.id})">View</button>`];
-    if (c.status === 'submitted' && qcm && c.initiated_by_id !== me) acts.push(`<button class="btn btn-primary btn-sm" onclick="chgDecide(${c.id})">${c.kind === 'standard' ? 'Approve' : 'Review'}</button>`);
+    if (c.status === 'submitted' && qcm && c.initiated_by_id !== me) acts.push(`<button class="btn btn-primary btn-sm" onclick="chgDecide(${c.id})">${['standard', 'equipment'].includes(c.kind) ? 'Approve' : 'Review'}</button>`);
     if (c.status === 'reviewed' && qam && c.initiated_by_id !== me && c.reviewed_by_id !== me) acts.push(`<button class="btn btn-primary btn-sm" onclick="chgDecide(${c.id})">Approve</button>`);
     if (c.status === 'returned' && c.initiated_by_id === me && qcs) acts.push(`<button class="btn btn-primary btn-sm" onclick="chgResend(${c.id})">${I.edit} Correct and send again</button>`);
     if (c.status === 'submitted' && c.initiated_by_id === me) acts.push(recallBtn('change', c.id, c.title, true));
     const note = c.status === 'returned' && c.returned_note ? `${c.returned_by || ''}: ${c.returned_note}` : c.status === 'reviewed' && c.review_comment ? `${c.reviewed_by || ''}: ${c.review_comment}` : c.reason || '';
-    return { key: 'chg:' + c.id, what: c.title, kind: c.kind === 'standard' ? 'Working standard' : 'Product', who: c.initiated_by, at: c.reviewed_at || c.initiated_at,
+    return { key: 'chg:' + c.id, what: c.title, kind: CHG_KIND[c.kind] || 'Product', who: c.initiated_by, at: c.reviewed_at || c.initiated_at,
              where: CHG_STATUS[c.status][0](c), badge: CHG_STATUS[c.status][1], note, forMe, acts: acts.join(' ') };
   });
   const tpl = (d.templates || []).filter(t => ['in_review', 'reviewed', 'returned'].includes(t.stage_of_change)).map(t => {
@@ -1906,7 +2068,7 @@ function mdOpenItem(key){
 function mdHistoryBody(d){
   const q = mdQ.trim().toLowerCase();
   const rows = (d.changes || []).filter(c => !['submitted', 'reviewed', 'returned'].includes(c.status)).map(c => ({
-      what: c.title, kind: c.kind === 'standard' ? 'Working standard' : 'Product', who: c.initiated_by, at: c.initiated_at, outcome: CHG_STATUS[c.status] ? CHG_STATUS[c.status][0](c) : c.status,
+      what: c.title, kind: CHG_KIND[c.kind] || 'Product', who: c.initiated_by, at: c.initiated_at, outcome: CHG_STATUS[c.status] ? CHG_STATUS[c.status][0](c) : c.status,
       badge: CHG_STATUS[c.status] ? CHG_STATUS[c.status][1] : 'b-slate', by: c.decided_by, when: c.decided_at, note: c.decision_comment || c.reason || '', view: `chgView(${c.id})` }))
     .concat((d.templates || []).filter(t => t.status !== 'draft').map(t => ({
       what: `${t.product_name} - ${TEST_TYPES[t.test_type] || t.test_type}${ROW_TESTS.includes(t.test_type) ? '' : ' - ' + (t.api || 'no API')} v${t.version}`, kind: 'Method template',
@@ -2062,10 +2224,21 @@ function mdStandard(id, again){
       await labPost('/change/submit', body); toast('Sent to the QC Manager', payload.ws_no, 'ok'); mdTab = 'changes'; labRefresh();
     } });
 }
-function mdEquipment(id){
-  const row = id ? (labCache['/masterdata'].equipment || []).find(q => q.id === id) : null;
-  mdSaveDialog(row ? 'Edit equipment' : 'Add equipment', [['eq_no', 'Equipment number (e.g. EQ/QC/029)'], ['eq_type', 'Type (e.g. HPLC)'], ['description', 'Description'],
-    ['calibration_due', 'Calibration due', 'date'], ['active', 'Active', 'check', 'In use']], 'equipment', row);
+function mdEquipment(id, again){
+  const row = again || (id ? (labCache['/masterdata'].equipment || []).find(q => q.id === id) : null);
+  const f = [['eq_no', 'Equipment number (e.g. EQ/QC/029)'], ['eq_type', 'Type (e.g. HPLC)'], ['description', 'Description'], ['calibration_due', 'Calibration due', 'date']];
+  signDialog({ title: again ? 'Correct the change' : row ? 'Change equipment' : 'Add equipment',
+    sub: 'The QC Manager approves it before it takes effect.', ok: 'Sign and send', size: 'narrow',
+    meaning: 'You start this change as QC Supervisor. Nothing changes until the QC Manager approves it.',
+    body: f.map(x => `<div class="field"><label for="ce_${x[0]}">${esc(x[1])}</label><input class="inp" id="ce_${x[0]}" type="${x[2] || 'text'}" value="${esc(row && row[x[0]] != null ? String(row[x[0]]).slice(0, x[2] === 'date' ? 10 : 200) : '')}"></div>`).join('')
+      + `<div class="field"><label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="ce_active" ${!row || row.active !== false ? 'checked' : ''}> In use</label></div>`,
+    reason: 'Why is this needed?', reasonRequired: true,
+    submit: async ({ password, reason, wrap }) => {
+      const payload = {}; f.forEach(x => { payload[x[0]] = $('#ce_' + x[0], wrap).value.trim(); }); payload.active = $('#ce_active', wrap).checked;
+      const body = { payload, reason, password };
+      if (again) body.id = again.id_change; else { body.kind = 'equipment'; body.action = row ? 'edit' : 'create'; body.target_id = row ? row.id : ''; }
+      await labPost('/change/submit', body); toast('Sent to the QC Manager', payload.eq_no, 'ok'); mdTab = 'changes'; labRefresh();
+    } });
 }
 function mdApprove(id){
   const t = (labCache['/masterdata'].templates || []).find(x => x.id === id); if (!t) return;
@@ -2084,6 +2257,16 @@ function closeModalOf(w){ const b = w && w.querySelector ? w.querySelector('[dat
 function decisionDialog(o){
   signDialog({ title: o.title, sub: o.sub, ok: 'Sign and return', danger: true, meaning: `You return this to the person who started it, as ${o.role}.`,
     reason: 'Why is it returned?', reasonRequired: true, submit: o.submit });
+}
+function mdTplDelete(id){
+  const t = (labCache['/masterdata'].templates || []).find(x => x.id === id); if (!t) return;
+  openModal({ title: 'Delete this draft?', sub: `${t.product_name} - ${TEST_TYPES[t.test_type] || t.test_type} - ${t.api} v${t.version}`, size: 'narrow',
+    body: `<div class="small">It was never sent for approval, so it is removed completely. This cannot be undone.</div><div class="err-msg hide" id="tdErr" style="color:var(--danger);margin-top:8px"></div>`,
+    footer: `<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-danger" id="tdOk">Delete draft</button>`,
+    onMount: (w, close) => { $('#tdOk', w).onclick = async () => {
+      try { await labPost('/template/delete', { id }); close(); toast('Draft deleted', `${t.api} v${t.version}`, 'ok'); labRefresh(); }
+      catch (e) { const er = $('#tdErr', w); er.textContent = e.message; er.classList.remove('hide'); }
+    }; } });
 }
 function mdTplSubmit(id, template){
   const t = template || (labCache['/masterdata'].templates || []).find(x => x.id === id); if (!t) return;
@@ -2106,8 +2289,11 @@ function mdTplReview(id){
 }
 // ---- changes to standards and products
 const limitText = x => esc(x.spec_text || [x.spec_min, x.spec_max].map(v => (v === '' || v == null ? '--' : v)).join(' to '));
+const CHG_KIND = { standard: 'Working standard', equipment: 'Equipment', product: 'Product' };   // 127
 function chgText(c){
   const P = c.payload || {};
+  if (c.kind === 'equipment') return `<table class="tbl"><tbody>${[['Number', P.eq_no], ['Type', P.eq_type], ['Description', P.description], ['Calibration due', P.calibration_due ? fmtDate(P.calibration_due) : 'not entered'],
+    ['In use', P.active === false ? 'No' : 'Yes']].map(r => `<tr><th>${r[0]}</th><td>${esc(r[1] || '')}</td></tr>`).join('')}</tbody></table>`;
   if (c.kind === 'standard') return `<table class="tbl"><tbody>${[['Number', P.ws_no], ['Substance', P.substance], ['Potency', P.potency_pct + ' %'], ['Expiry', P.expiry_date ? fmtDate(P.expiry_date) : 'not entered'],
     ['Notes', P.notes || ''], ['Can be used', P.active === false ? 'No' : 'Yes']].map(r => `<tr><th>${r[0]}</th><td>${esc(r[1] || '')}</td></tr>`).join('')}</tbody></table>`;
   const specs = (P.specs || []).map(x => `<tr><td>${esc(x.stage)}</td><td>${esc(x.parameter_name)}${c.action === 'edit' ? ' (added)' : ''}</td><td>${limitText(x)} ${esc(x.unit || '')}${x.optional ? ' - optional on the IPQA sheet' : ''}</td></tr>`).join('');
@@ -2127,7 +2313,7 @@ function chgView(id){
 }
 function chgDecide(id){
   const c = (labCache['/masterdata'].changes || []).find(x => x.id === id); if (!c) return;
-  const last = c.kind === 'standard' || c.status === 'reviewed', role = c.status === 'submitted' ? 'QC Manager' : 'QA Manager';
+  const last = ['standard', 'equipment'].includes(c.kind) || c.status === 'reviewed', role = c.status === 'submitted' ? 'QC Manager' : 'QA Manager';
   signDialog({ title: last ? 'Approve change' : 'Review change', sub: c.title, ok: last ? 'Sign approval' : 'Sign review',
     meaning: last ? `You approve this as ${role}. It takes effect now.` : `You review this as ${role}. The QA Manager then approves it.`,
     body: `<div class="small" style="margin-bottom:10px"><b>Why:</b> ${esc(c.reason || '')}</div>${chgText(c)}<button class="btn btn-ghost btn-sm" id="chReturn" type="button" style="margin-top:10px">Return to ${esc(c.initiated_by)} instead</button>`,
@@ -2140,6 +2326,7 @@ function chgDecide(id){
 function chgResend(id){
   const c = (labCache['/masterdata'].changes || []).find(x => x.id === id); if (!c) return;
   if (c.kind === 'standard') return mdStandard(null, Object.assign({}, c.payload, { id_change: c.id }));
+  if (c.kind === 'equipment') return mdEquipment(null, Object.assign({}, c.payload, { id_change: c.id }));   // 127
   productDialog(c);
 }
 // a new product (all its details and specifications), or a returned one corrected
@@ -3013,7 +3200,7 @@ function labBatchHead(d){
 }
 function labStatusText(st){ return { pending_ipqa: 'Pending IPQA', pending_qa_review: 'Pending QA Supervisor review', rejected: 'Rejected by the QA Supervisor', pending_qc_notify: 'Sent to QC',
   sent_to_qc: 'Waiting for QC receipt', qc_received: 'In the QC lab', qc_released: 'Reviewed by QC: released', qc_not_released: 'Reviewed by QC: not released',
-  qa_acknowledged: 'Closed (approved by the QA Manager)', void: 'Void (wrongly raised)' }[st] || st; }
+  qa_acknowledged: 'Closed (approved by the QA Manager)', void: 'Void (wrongly raised)', returned_to_qa: 'Returned to the QA Supervisor (request details)' }[st] || st; }
 function labOpenTests(r, category, cols){
   const done = new Set((r.results || []).map(x => String(x.analysis_id)));
   const rank = { identification: 0, assay: 1, dissolution: 2, content_uniformity: 3, weight_variation: 3, ph: 4, microbiology: 5 };
@@ -3063,10 +3250,11 @@ function labDetailHtml(d, sheets){
   // 1 Dec 2026 (user): one format number on every Analysis Report, all products and stages
   return reportFrame(REPORT_TITLES[r.stage] || 'Analysis Report', REPORT_FORMAT_NO, `
     ${labBatchHead(d)}
-    <h4>Chemical results summary</h4>
-    ${resultsTable(chemicalResults, labOpenTests(r, 'chemical', 5), 'No chemical results yet.')}
-    <h4>Microbial results summary</h4>
-    ${resultsTable(microbialResults, labOpenTests(r, 'microbial', 5), 'No microbial results yet.')}
+    ${live.some(a => a.test_type !== 'microbiology') || chemicalResults.length ? `<h4>Chemical results summary</h4>
+    ${resultsTable(chemicalResults, labOpenTests(r, 'chemical', 5), 'No chemical results yet.')}` : ''}
+    ${live.some(a => a.test_type === 'microbiology') || microbialResults.length ? `<h4>Microbial results summary</h4>
+    ${resultsTable(microbialResults, labOpenTests(r, 'microbial', 5), 'No microbial results yet.')}` : ''}
+    ${(r.paper_records || []).length ? `<p class="small"><b>Contains data entered from paper records kept during a QSync downtime</b>: ${r.paper_records.map(p => esc(fmtDate(p.downtime_date) + ' (' + p.file_name + ', attached by ' + p.by + ')')).join('; ')}. The scans are filed with the batch record.</p>` : ''}
     ${notStarted.length ? `<p class="small">Not started: ${notStarted.map(a => esc((TEST_TYPES[a.test_type] || a.test_type) + ' (analyst ' + a.analyst + ')')).join(', ')}</p>` : ''}
     ${orderedSheets.length ? `<h3 class="report-section">Analytical Worksheet</h3>${orderedSheets.map(ws => printWorksheetHtml(ws, { only: ids, embedded: true })).join('')}` : ''}
     <h4>Signatures</h4>${labSignGrid(r)}`);
@@ -3080,8 +3268,11 @@ function viewLabDetail(id){
   if (sheets.some(x => !x)) return labWait('Reports', 'QC Laboratory');
   const bad = sheets.find(x => x.error);
   if (bad) return labFail('Reports', 'QC Laboratory', bad.error);
+  // 129: returned to the QA Supervisor: say so, and give the QA Supervisor the way to correct it
+  const rqa = d.request.status === 'returned_to_qa' ? `<div class="notice warn" style="margin-bottom:12px">${I.info} <span><b>Returned by QC to the QA Supervisor</b> to correct the batch details.${typeof hasSignoff === 'function' && hasSignoff('qa_supervisor')
+    ? ` <a class="btn btn-primary btn-sm" style="margin-left:8px" href="#/sheet/${d.request.id}">Correct the request</a>` : ''}</span></div>` : '';
   return { title: `Reports - ${d.request.request_no}`, crumb: 'QC Laboratory',
-    html: `${pageHead(`${d.request.request_no} - Reports`, `As complete as the current stage: ${esc(labStatusText(d.request.status))}`, batchNav(id, 'detail'))}${labDetailHtml(d, sheets)}` };
+    html: `${pageHead(`${d.request.request_no} - Reports`, `As complete as the current stage: ${esc(labStatusText(d.request.status))}`, batchNav(id, 'detail'))}${rqa}${labDetailHtml(d, sheets)}` };
 }
 function viewLabChromatograms(id){
   const d = labGet('/request?id=' + id);

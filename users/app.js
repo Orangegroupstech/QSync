@@ -366,11 +366,7 @@ const CONSOLES = [ { key:'employees', label:'Human Resource' }, { key:'procureme
 const SIGNOFFS = [ { key:'signoff.production', label:'Production' }, { key:'signoff.ipqa', label:'IPQA' },
                    { key:'signoff.qa_supervisor', label:'QA Supervisor' }, { key:'signoff.qc_supervisor', label:'QC Supervisor' },
                    { key:'signoff.qc_analyst', label:'QC Analyst' }, { key:'signoff.qc_manager', label:'QC Manager' }, { key:'signoff.qa_manager', label:'QA Manager' } ];
-// A signature is a personal act, so sign-offs are never part of a role: ticking one of these roles only SUGGESTS
-// the matching sign-off, and the admin confirms it with one click.
-const ROLE_SIGNOFF = { 'Production Supervisor':'signoff.production', 'IPQA Inspector':'signoff.ipqa',
-                       'QA Supervisor':'signoff.qa_supervisor', 'QC Supervisor':'signoff.qc_supervisor',
-                       'QC Analyst':'signoff.qc_analyst', 'QC Manager':'signoff.qc_manager', 'QA Manager':'signoff.qa_manager' };
+// 128: a role can carry sign-offs (Roles > Edit, at the bottom of the panel); a person can also have one ticked directly
 const LEVELS = [ { key:'', label:'No access' }, { key:'view', label:'View' }, { key:'submit', label:'Submit' }, { key:'edit', label:'Edit' } ];
 // 14 Nov 2026: what View and Edit allow on a page, where it is not obvious (the (i) beside the page in the access tree)
 const PAGE_HINT = {
@@ -413,7 +409,7 @@ function accessChips(a){
   const chips = [];
   if (a.is_admin) chips.push({ h: `<span class="badge b-brand">Admin</span>`, t: 'Admin' });
   (a.roles || []).forEach(r => chips.push({ h: `<span class="chip on">${esc(r)}</span>`, t: r + ' (' + roleSummary((S.roles || []).find(x => x.role === r) || {}) + ')' }));
-  accessLines(expandAccess(a.grants)).forEach(l => chips.push({ h: `<span class="chip">${esc(l)}</span>`, t: l + ' (own access)' }));
+  accessLines(effectiveMap(expandAccess(a.grants))).forEach(l => chips.push({ h: `<span class="chip">${esc(l)}</span>`, t: l + ' (own access)' }));
   (a.signoff || []).forEach(k => chips.push({ h: `<span class="chip">Signs ${esc(scopeLabel(k))}</span>`, t: 'Signs ' + scopeLabel(k) }));
   (a.seats || []).forEach(s => chips.push({ h: `<span class="chip">Approver: ${esc(s)}</span>`, t: 'Approver: ' + s }));
   if (!chips.length) return '<span class="muted small">No access yet</span>';
@@ -653,40 +649,33 @@ async function loadEmployees(){
   return empCache;
 }
 
-/* ---------------- Access tree (shared by People > Manage and Roles) ----------------
-   The database rule (migrations 016/022): a grant on a console covers all its pages, a page grant covers that page,
-   and when several apply the HIGHER level wins. Roles therefore give a minimum: a person's own access can add to a
-   role, never take away from it. The tree works page by page: choosing a level on a console sets every page under
-   it, then single pages can be changed. On save it is stored compactly: one console grant when all its pages are the
-   same, page grants when they differ. */
-const ACCESS_RANK = { view:1, submit:2, edit:3 };
+/* ---------------- Access tree (shared by People > Manage and Roles), 128 (4 Dec 2026) ----------------
+   Lines: a console, its pages, and a page's tabs (Lab master data > Equipment). A line that is not set follows the one above it.
+   Inside one person's own access (or inside one role) the most specific line wins, so a page or a tab can be LOWER than its
+   console, even "No access". Between a person's roles and their own access the HIGHER level wins: a role is a minimum.
+   Choosing a console level leaves the pages and tabs set by hand as they are ("Reset" takes them back to the console).
+   Sign-offs (who may sign which QSync stage) and special actions (single buttons, off unless given) are part of the same
+   panel: a role can carry them, a person can have them directly. */
+const ACCESS_RANK = { none:0, view:1, submit:2, edit:3 };
 const higher = (a, b) => (ACCESS_RANK[a] || 0) >= (ACCESS_RANK[b] || 0) ? (a || '') : (b || '');
-function modulesList(){ return (S.pages || []).filter(x => x.scope === x.module); }
-function childrenOf(m){ return (S.pages || []).filter(x => x.module === m && x.scope !== m); }
-// the pages a level is really set on: a console's pages, or the console itself when it has none
+const isTabScope = s => String(s).split('.').length >= 3;
+function modulesList(){ return (S.pages || []).filter(x => x.scope === x.module && x.module !== 'actions'); }
+function childrenOf(m){ return (S.pages || []).filter(x => x.module === m && x.scope !== m && !isTabScope(x.scope)); }   // the pages
+function tabsOf(pg){ return (S.pages || []).filter(x => isTabScope(x.scope) && x.scope.slice(0, x.scope.lastIndexOf('.')) === pg); }
+function actionsList(){ return (S.pages || []).filter(x => x.module === 'actions' && x.scope !== 'actions'); }
+// the pages a console summary counts: its pages, or the console itself when it has none
 function leavesOf(m){ const k = childrenOf(m); return k.length ? k.map(x => x.scope) : [m]; }
-// [{scope, level}] -> { page: level } over every page (console grants spread to their pages; higher wins)
-function expandAccess(list){
-  const out = {};
-  (list || []).forEach(g => {
-    if (!g || !g.level || String(g.scope).startsWith('signoff.')) return;
-    const pg = (S.pages || []).find(p => p.scope === g.scope); if (!pg) return;
-    (pg.scope === pg.module ? leavesOf(pg.scope) : [pg.scope]).forEach(k => { out[k] = higher(out[k], g.level); });
-  });
-  return out;
-}
-// { page: level } -> [{scope, level}]: one console grant when all its pages share a level, else page grants
-function compressAccess(lv){
-  const out = [];
-  modulesList().forEach(m => {
-    const keys = leavesOf(m.scope), vals = keys.map(k => lv[k] || '');
-    if (vals[0] && vals.every(v => v === vals[0])) out.push({ scope: m.scope, level: vals[0] });
-    else keys.forEach(k => { if (lv[k]) out.push({ scope: k, level: lv[k] }); });
-  });
-  return out;
-}
+const parentScope = s => { const i = String(s).lastIndexOf('.'); return i > 0 ? s.slice(0, i) : null; };
+// one set of lines (a person's own, or one role) -> the level on a scope: the most specific line in its chain
+function lineLevel(map, scope){ for (let s = scope; s; s = parentScope(s)) if (map[s]) return map[s]; return ''; }
+// [{scope, level}] -> { scope: level }, the lines as stored (sign-offs and special actions are kept apart)
+function expandAccess(list){ const out = {}; (list || []).forEach(g => { if (g && g.level && !/^(signoff|actions)\./.test(String(g.scope))) out[g.scope] = g.level; }); return out; }
+function compressAccess(map){ return Object.entries(map || {}).filter(([, l]) => l).map(([scope, level]) => ({ scope, level })); }
+const allScopes = () => (S.pages || []).filter(p => p.module !== 'actions').map(p => p.scope);
+// what the lines open: { scope: level } for every console, page and tab (no "none")
+function effectiveMap(map){ const out = {}; allScopes().forEach(k => { const l = lineLevel(map, k); if (l && l !== 'none') out[k] = l; }); return out; }
 // one short line per console: "Engineering: edit" (every page alike), "QSync: Test requests (submit)" (one or two pages),
-// "QSync: all 5 pages (2 edit, 3 view)" / "Engineering: 4 of 9 pages (4 view)" (more)
+// "QSync: all 5 pages (2 edit, 3 view)" / "Engineering: 4 of 9 pages (4 view)" (more); lv = an effective map
 const pageName = k => ((S.pages || []).find(p => p.scope === k) || { label: k }).label;
 function accessLines(lv){
   return modulesList().map(m => {
@@ -698,13 +687,14 @@ function accessLines(lv){
     return m.label + ': ' + (got.length === keys.length ? 'all ' + keys.length : got.length + ' of ' + keys.length) + ' pages (' + by + ')';
   }).filter(Boolean);
 }
-const roleSummary = r => accessLines(expandAccess(r.pages)).join(' · ') || 'No pages';
-// where each page's minimum comes from: { page: { level, from: [role names] } }
+const roleSummary = r => [accessLines(effectiveMap(expandAccess(r.pages))).join(' · ') || 'No pages']
+  .concat((r.signoffs || []).length ? ['signs ' + r.signoffs.map(k => scopeLabel(k)).join(', ')] : []).join(' · ');
+// what a person's roles give, per scope: { scope: { level, from: [role names] } }, and the sign-offs and actions they carry
 function roleFloor(roleNames){
   const out = {};
   (roleNames || []).forEach(n => {
     const r = (S.roles || []).find(x => x.role === n); if (!r) return;
-    Object.entries(expandAccess(r.pages)).forEach(([k, l]) => {
+    Object.entries(effectiveMap(expandAccess(r.pages))).forEach(([k, l]) => {
       const cur = out[k];
       if (!cur || (ACCESS_RANK[l] || 0) > (ACCESS_RANK[cur.level] || 0)) out[k] = { level: l, from: [n] };
       else if (cur.level === l) cur.from.push(n);
@@ -712,73 +702,74 @@ function roleFloor(roleNames){
   });
   return out;
 }
-/* The tree. opts: { own: {page: level}, floor: {page: {level, from}} (People only), locked: bool (admin) }.
-   Returns { html, bind(root, onChange), value() -> {page: level} (own level per page; at least the floor is implied) } */
+function roleCarried(roleNames, prefix){   // { 'signoff.x' | 'actions.x': role name }
+  const out = {};
+  (roleNames || []).forEach(n => { const r = (S.roles || []).find(x => x.role === n); if (!r) return;
+    (prefix === 'signoff.' ? (r.signoffs || []) : (r.pages || []).map(p => p.scope)).filter(k => String(k).startsWith(prefix)).forEach(k => { if (!out[k]) out[k] = n; }); });
+  return out;
+}
+/* The tree. opts: { own: {scope: level} (the lines), floor: {scope: {level, from}} (People only), locked: bool (admin),
+   signoffs: [scopes ticked], actions: [scopes given], carried: () => { signoff: {scope: role}, actions: {scope: role} } (People only) }.
+   Returns { html, bind(root, onChange), value() -> lines, effective(), signoffs(), actions(), setFloor(f) } */
 function accessTree(opts){
   const own = Object.assign({}, opts.own || {}), floor = opts.floor || {}, locked = !!opts.locked;
-  const eff = k => higher(own[k], (floor[k] || {}).level);
-  const opt = (cur, min) => LEVELS.map(l => `<option value="${l.key}" ${cur === l.key ? 'selected' : ''} ${(ACCESS_RANK[l.key] || 0) < (ACCESS_RANK[min] || 0) ? 'disabled' : ''}>${l.label}</option>`).join('');
+  const signs = new Set(opts.signoffs || []), acts = new Set(opts.actions || []);
+  let carried = opts.carried || (() => ({ signoff: {}, actions: {} }));
+  const ownEff = k => lineLevel(own, k), floorOf = k => (floor[k] || {}).level || '';
+  const eff = k => { const o = ownEff(k); return higher(o === 'none' ? '' : o, floorOf(k)); };
+  const LV = [['view', 'View'], ['submit', 'Submit'], ['edit', 'Edit']];
+  const lab = l => ({ '': 'No access', none: 'No access', view: 'View', submit: 'Submit', edit: 'Edit' })[l || ''];
+  // the choices of one line: follow the line above (pages and tabs), no access, view, submit, edit; never below a role
+  const opts2 = (k, top) => {
+    const cur = own[k] || '', min = ACCESS_RANK[floorOf(k)] || 0, up = parentScope(k);
+    const follow = top ? `<option value="" ${cur === '' ? 'selected' : ''}>No access</option>`
+      : `<option value="" ${cur === '' ? 'selected' : ''}>As ${isTabScope(k) ? 'page' : 'console'} (${lab(eff(up) || (lineLevel(own, up) === 'none' ? 'none' : ''))})</option>`;
+    const none = top ? '' : `<option value="none" ${cur === 'none' ? 'selected' : ''} ${min > 0 ? 'disabled' : ''}>No access</option>`;
+    return follow + none + LV.map(([v, l]) => `<option value="${v}" ${cur === v ? 'selected' : ''} ${(ACCESS_RANK[v] || 0) < min ? 'disabled' : ''}>${l}</option>`).join('');
+  };
   const src = k => {
     const f = floor[k];
-    if (f && (ACCESS_RANK[f.level] || 0) >= (ACCESS_RANK[own[k]] || 0)) return `<span class="tree-src role" title="${esc(f.from.join(', '))}">from role ${esc(f.from[0])}${f.from.length > 1 ? ' +' + (f.from.length - 1) : ''}</span>`;
-    return own[k] ? '<span class="tree-src own">added here</span>' : '';
+    if (f && (ACCESS_RANK[f.level] || 0) >= (ACCESS_RANK[ownEff(k)] || 0)) return `<span class="tree-src role" title="${esc(f.from.join(', '))}">from role ${esc(f.from[0])}${f.from.length > 1 ? ' +' + (f.from.length - 1) : ''}</span>`;
+    return own[k] ? '<span class="tree-src own">set by hand</span>' : '';
   };
-  const modSrc = m => {
-    const keys = leavesOf(m.scope), f = keys.map(k => floor[k]);
-    if (!f.every(Boolean) || keys.some(k => own[k])) return '';
-    const who = f[0].from[0];
-    return f.every(x => x.from.includes(who)) ? `<span class="tree-src role">from role ${esc(who)}</span>` : '';
-  };
-  const modState = m => {
-    const keys = leavesOf(m.scope), vals = keys.map(eff), set = vals.filter(Boolean);
-    const same = vals.every(v => v === vals[0]);
-    return { value: same ? vals[0] : 'mixed', note: !set.length ? '' : same ? (keys.length > 1 ? 'all ' + keys.length + ' pages' : '') : set.length + ' of ' + keys.length + ' pages' };
-  };
-  // the lowest level a console row may be set to: what every one of its pages already gets from roles
-  const minOf = m => { const ls = leavesOf(m.scope).map(k => (floor[k] || {}).level || ''); return ls.every(Boolean) ? ls.reduce((a, b) => (ACCESS_RANK[a] || 0) <= (ACCESS_RANK[b] || 0) ? a : b) : ''; };
-  // 14 Nov 2026: easier to find a page - a search box, open/close all, and pages that share a prefix ("Store: ...") under a sub-heading
   let q = '';
   const norm = t => String(t || '').toLowerCase();
-  const hits = m => !q || norm(m.label).includes(q) || childrenOf(m.scope).some(pg => norm(pg.label).includes(q));
-  // pages that share a prefix ("Store: Stock", "Store: Received" ...) fold under their own heading, with one level box for all of them
-  const openGrp = new Set();
-  const grpOf = pg => { const mt = /^([^:]{2,30}):\s*(.+)$/.exec(pg.label); return mt ? { grp: mt[1], name: mt[2].charAt(0).toUpperCase() + mt[2].slice(1) } : { grp: null, name: pg.label }; };
-  const grpKeys = (mod, grp) => childrenOf(mod).filter(pg => grpOf(pg).grp === grp).map(pg => pg.scope);
-  const keysState = keys => { const vals = keys.map(eff), set = vals.filter(Boolean), same = vals.every(v => v === vals[0]);
-    return { value: same ? vals[0] : 'mixed', note: (!set.length ? keys.length + ' pages' : same ? 'all ' + keys.length + ' pages' : set.length + ' of ' + keys.length + ' pages') }; };
-  const leafRow = (pg, name, inGrp, shut) => {
-    const hide = q && !norm(pg.label).includes(q) && !norm((modulesList().find(x => x.scope === pg.module) || {}).label).includes(q);
+  const hit = pg => !q || norm(pg.label).includes(q) || tabsOf(pg.scope).some(t => norm(t.label).includes(q));
+  const hits = m => !q || norm(m.label).includes(q) || childrenOf(m.scope).some(hit);
+  const handSet = m => Object.keys(own).filter(k => own[k] && k !== m && k.startsWith(m + '.')).length;
+  const row = (pg, depth) => {
     const hint = PAGE_HINT[pg.scope] && window.oklInfo ? window.oklInfo(PAGE_HINT[pg.scope], 'What View and Edit allow here') : '';
-    return `<div class="tree-row tree-page${inGrp ? ' tree-in' : ''}${hide ? ' tree-hide' : ''}${shut ? ' grp-shut' : ''}"><span class="tree-tog"></span><div class="tree-name"><span>${esc(name)} ${hint}</span></div>
+    const hide = q && !norm(pg.label).includes(q) && !(depth === 1 && hit(pg)) && !norm((modulesList().find(x => x.scope === pg.module) || {}).label).includes(q);
+    return `<div class="tree-row tree-page${depth > 1 ? ' tree-in' : ''}${hide ? ' tree-hide' : ''}"><span class="tree-tog"></span>
+        <div class="tree-name"><span>${depth > 1 ? '<span class="tiny muted">tab · </span>' : ''}${esc(pg.label)} ${hint}</span></div>
         <div class="tree-src-cell">${src(pg.scope)}</div>
-        <select class="inp tree-sel" data-leaf="${esc(pg.scope)}" ${locked ? 'disabled' : ''}>${opt(eff(pg.scope), (floor[pg.scope] || {}).level)}</select></div>`;
+        <select class="inp tree-sel" data-line="${esc(pg.scope)}" ${locked ? 'disabled' : ''}>${opts2(pg.scope, false)}</select></div>`;
   };
-  const pageRows = (mod, kids) => { let last = null; return kids.map(pg => {
-    const { grp, name } = grpOf(pg);
-    const gk = mod + '|' + grp, open = openGrp.has(gk) || (q && grpKeys(mod, grp).some(k => norm((childrenOf(mod).find(x => x.scope === k) || {}).label).includes(q)));
-    let head = '';
-    if (grp && grp !== last) {
-      const st = keysState(grpKeys(mod, grp));
-      head = `<div class="tree-row tree-page tree-sub${open ? ' open' : ''}" data-g="${esc(gk)}">
-        <button type="button" class="tree-tog" data-gtog aria-label="Show the ${esc(grp)} pages">${I.chevR}</button>
-        <div class="tree-name" data-gtog style="cursor:pointer"><span class="strong">${esc(grp)}</span><span class="tiny muted">${esc(st.note)}</span></div><div class="tree-src-cell"></div>
-        <select class="inp tree-sel" data-grp="${esc(gk)}" ${locked ? 'disabled' : ''}>${st.value === 'mixed' ? '<option value="mixed" selected>Mixed</option>' : ''}${opt(st.value === 'mixed' ? null : st.value)}</select></div>`;
-    }
-    last = grp;
-    return head + leafRow(pg, name, !!grp, grp && !open); }).join(''); };
   const body = () => modulesList().map(m => {
-    const kids = childrenOf(m.scope), st = modState(m), open = st.value === 'mixed' || (q && kids.some(pg => norm(pg.label).includes(q)));
-    const modSel = `<select class="inp tree-sel" data-mod="${esc(m.scope)}" ${locked ? 'disabled' : ''}>
-        ${st.value === 'mixed' ? '<option value="mixed" selected>Mixed</option>' : ''}${opt(st.value === 'mixed' ? null : st.value, minOf(m))}</select>`;
+    const kids = childrenOf(m.scope), n = handSet(m.scope), open = q && hits(m);
     return `<div class="tree-mod${open ? ' open' : ''}${hits(m) ? '' : ' tree-hide'}" data-m="${esc(m.scope)}">
       <div class="tree-row tree-head">
         ${kids.length ? `<button type="button" class="tree-tog" data-tog aria-label="Show the pages">${I.chevR}</button>` : '<span class="tree-tog"></span>'}
-        <div class="tree-name"${kids.length ? ' data-tog style="cursor:pointer"' : ''}><span class="strong">${esc(m.label)}</span><span class="tiny muted">${esc(st.note)}</span></div>
-        <div class="tree-src-cell">${kids.length ? modSrc(m) : src(m.scope)}</div>${modSel}
+        <div class="tree-name"${kids.length ? ' data-tog style="cursor:pointer"' : ''}><span class="strong">${esc(m.label)}</span>
+          <span class="tiny muted">${n ? n + ' set by hand · <a href="javascript:void 0" data-reset="' + esc(m.scope) + '">Reset to the console</a>' : kids.length ? kids.length + ' pages' : ''}</span></div>
+        <div class="tree-src-cell">${src(m.scope)}</div>
+        <select class="inp tree-sel" data-line="${esc(m.scope)}" ${locked ? 'disabled' : ''}>${opts2(m.scope, true)}</select>
       </div>
-      ${pageRows(m.scope, kids)}
+      ${kids.map(pg => row(pg, 1) + tabsOf(pg.scope).map(t => row(t, 2)).join('')).join('')}
     </div>`;
-  }).join('');
+  }).join('') + extras();
+  // sign-offs and special actions: tick boxes; what a role gives is ticked and greyed, with the role's name
+  const extras = () => {
+    const c = carried(), box = (k, label, set, from, kind) => `<label class="check"><input type="checkbox" data-${kind}="${esc(k)}" ${set.has(k) || from[k] ? 'checked' : ''} ${from[k] || locked ? 'disabled' : ''}>
+        <span>${esc(label)}${from[k] ? ` <span class="tree-src role">from role ${esc(from[k])}</span>` : ''}</span></label>`;
+    const acts2 = actionsList();
+    return `<div class="tree-mod open" data-m="__signoff"><div class="tree-row tree-head"><span class="tree-tog"></span><div class="tree-name"><span class="strong">QSync sign-offs</span>
+        <span class="tiny muted">which signatures this ${opts.role ? 'role gives' : 'person may give'} (with their password)</span></div><div class="tree-src-cell"></div><span></span></div>
+        <div class="card-b"><div class="role-grid">${SIGNOFFS.map(s => box(s.key, s.label, signs, c.signoff || {}, 'sign')).join('')}</div></div></div>
+      ${acts2.length ? `<div class="tree-mod open" data-m="__actions"><div class="tree-row tree-head"><span class="tree-tog"></span><div class="tree-name"><span class="strong">Special actions</span>
+        <span class="tiny muted">single buttons, off unless given here</span></div><div class="tree-src-cell"></div><span></span></div>
+        <div class="card-b"><div class="role-grid">${acts2.map(a => box(a.scope, a.label, acts, c.actions || {}, 'act')).join('')}</div></div></div>` : ''}`;
+  };
   let root = null, onChange = () => {};
   const paint = () => {
     const openNow = new Set(Array.from(root.querySelectorAll('.tree-mod.open')).map(e => e.dataset.m));
@@ -788,53 +779,46 @@ function accessTree(opts){
   };
   const wire = () => {
     root.querySelectorAll('[data-tog]').forEach(b => b.onclick = () => b.closest('.tree-mod').classList.toggle('open'));
-    root.querySelectorAll('[data-gtog]').forEach(b => b.onclick = () => {
-      const row = b.closest('.tree-sub'), gk = row.dataset.g, open = !openGrp.has(gk);
-      if (open) openGrp.add(gk); else openGrp.delete(gk);
-      row.classList.toggle('open', open);
-      for (let n = row.nextElementSibling; n && n.classList.contains('tree-in'); n = n.nextElementSibling) n.classList.toggle('grp-shut', !open);
-    });
-    root.querySelectorAll('select[data-grp]').forEach(s => s.onchange = () => {
-      if (s.value === 'mixed') return;
-      const [mod, grp] = s.dataset.grp.split('|');
-      grpKeys(mod, grp).forEach(k => { own[k] = (ACCESS_RANK[s.value] || 0) <= (ACCESS_RANK[(floor[k] || {}).level] || 0) ? '' : s.value; });
-      paint(); const again = root.querySelector(`.tree-mod[data-m="${mod}"]`); if (again) again.classList.add('open');
-    });
-    root.querySelectorAll('select[data-mod]').forEach(s => s.onchange = () => {
-      if (s.value === 'mixed') return;
-      // a console level sets every page under it (never below what a role gives)
-      leavesOf(s.dataset.mod).forEach(k => { own[k] = s.value; if ((ACCESS_RANK[s.value] || 0) <= (ACCESS_RANK[(floor[k] || {}).level] || 0)) own[k] = ''; });
+    root.querySelectorAll('select[data-line]').forEach(s => s.onchange = () => {
+      const k = s.dataset.line;
+      own[k] = s.value;
+      // a page or tab set to what it would follow anyway is not "set by hand"
+      if (own[k] && parentScope(k) && own[k] === lineLevel(own, parentScope(k)) && !(own[k] === 'none' && !lineLevel(own, parentScope(k)))) own[k] = '';
+      if (own[k] === 'none' && !lineLevel(own, parentScope(k) || '')) own[k] = '';   // nothing above it: plain "no access"
+      if (!own[k]) delete own[k];
       paint();
     });
-    root.querySelectorAll('select[data-leaf]').forEach(s => s.onchange = () => {
-      const k = s.dataset.leaf; own[k] = (ACCESS_RANK[s.value] || 0) <= (ACCESS_RANK[(floor[k] || {}).level] || 0) ? '' : s.value;
-      const mod = s.closest('.tree-mod'); paint(); const again = root.querySelector(`.tree-mod[data-m="${mod.dataset.m}"]`); if (again) again.classList.add('open');
-    });
+    root.querySelectorAll('[data-reset]').forEach(a => a.onclick = () => { const m = a.dataset.reset; Object.keys(own).forEach(k => { if (k.startsWith(m + '.')) delete own[k]; }); paint(); });
+    root.querySelectorAll('input[data-sign]').forEach(c => c.onchange = () => { if (c.checked) signs.add(c.dataset.sign); else signs.delete(c.dataset.sign); onChange(); });
+    root.querySelectorAll('input[data-act]').forEach(c => c.onchange = () => { if (c.checked) acts.add(c.dataset.act); else acts.delete(c.dataset.act); onChange(); });
   };
   return {
-    html: `<div class="row tree-bar" style="gap:8px;margin-bottom:8px;flex-wrap:wrap"><input class="inp tree-q" type="search" placeholder="Find a page (e.g. store, leave)" style="flex:1 1 200px">
+    html: `<div class="row tree-bar" style="gap:8px;margin-bottom:8px;flex-wrap:wrap"><input class="inp tree-q" type="search" placeholder="Find a page or tab (e.g. store, equipment)" style="flex:1 1 200px">
       <button type="button" class="btn btn-ghost btn-sm" data-all="1">Open all</button><button type="button" class="btn btn-ghost btn-sm" data-all="0">Close all</button></div>
       <div class="tree${locked ? ' locked' : ''}"></div>`,
     bind(container, cb){ root = container.querySelector('.tree'); onChange = cb || onChange; root.innerHTML = body(); wire(); onChange();
       const qi = container.querySelector('.tree-q');
       if (qi) qi.oninput = () => { q = norm(qi.value).trim(); root.innerHTML = body(); wire(); };
-      container.querySelectorAll('[data-all]').forEach(b => b.onclick = () => root.querySelectorAll('.tree-mod').forEach(e => e.classList.toggle('open', b.dataset.all === '1'))); },
-    setFloor(f){ Object.keys(floor).forEach(k => delete floor[k]); Object.assign(floor, f);
-      Object.keys(own).forEach(k => { if ((ACCESS_RANK[own[k]] || 0) <= (ACCESS_RANK[(floor[k] || {}).level] || 0)) own[k] = ''; }); if (root) paint(); },
-    value(){ const out = {}; Object.keys(own).forEach(k => { if (own[k]) out[k] = own[k]; }); return out; },
-    effective(){ const out = {}; new Set(Object.keys(own).concat(Object.keys(floor))).forEach(k => { const v = eff(k); if (v) out[k] = v; }); return out; },
+      container.querySelectorAll('[data-all]').forEach(b => b.onclick = () => root.querySelectorAll('.tree-mod').forEach(e => { if (!e.dataset.m.startsWith('__')) e.classList.toggle('open', b.dataset.all === '1'); })); },
+    setFloor(f, c){ Object.keys(floor).forEach(k => delete floor[k]); Object.assign(floor, f); if (c) carried = c; if (root) paint(); },
+    value(){ return Object.assign({}, own); },
+    effective(){ const out = {}; allScopes().forEach(k => { const v = eff(k); if (v) out[k] = v; }); return out; },
+    signoffs(){ return [...signs]; },
+    actions(){ return [...acts]; },
   };
 }
 
 function openManage(id){
   const a = S.accounts.find(x => x.id === id); if (!a) return;
   const isSelf = a.id === S.me.id;
-  const has = k => (a.signoff || []).includes(k);
-  const signBox = (k, label) => `<label class="check"><input type="checkbox" data-scope="${k}" ${has(k) ? 'checked' : ''}><span>${esc(label)}</span></label>`;
+  const via = a.signoff_via || {};   // 128: sign-offs a role gives are shown in the access panel, greyed, with the role
   const roleCard = r => `<label class="check role-card" data-rname="${esc(r.role.toLowerCase())}"><input type="checkbox" data-role="${esc(r.role)}" ${(a.roles || []).includes(r.role) ? 'checked' : ''}>
       <span><span class="strong">${esc(r.role)}</span><span class="hint">${esc(roleSummary(r))}</span></span></label>`;
-  const tree = accessTree({ own: expandAccess(a.grants), floor: roleFloor(a.roles), locked: a.is_admin });
-  const tabs = [['roles', 'Roles'], ['access', 'Access'], ['signoff', 'QC sign-offs'], ['account', 'Account']];
+  const carriedFor = names => ({ signoff: roleCarried(names, 'signoff.'), actions: roleCarried(names, 'actions.') });
+  const tree = accessTree({ own: expandAccess(a.grants), floor: roleFloor(a.roles), locked: a.is_admin,
+    signoffs: (a.signoff || []).filter(k => !via[k]), actions: (a.grants || []).map(g => g.scope).filter(k => String(k).startsWith('actions.')),
+    carried: () => carriedFor(a.roles) });
+  const tabs = [['roles', 'Roles'], ['access', 'Access and sign-offs'], ['history', 'History'], ['account', 'Account']];
   openModal({
     title: a.name, size:'wide', sub: (a.email || 'no email') + (a.linked ? ' - staff no. ' + a.enroll_id : ' - not linked to an employee'),
     body:`
@@ -851,15 +835,14 @@ function openManage(id){
       </div>
 
       <div data-pane="access" class="hide">
-        <div class="small muted" style="margin-bottom:10px">${esc(LEVEL_HELP)} Choosing a level on a console sets all its pages; open it to change single pages. Pages marked "from role" cannot go lower here.</div>
+        <div class="small muted" style="margin-bottom:10px">${esc(LEVEL_HELP)} A page or tab not set follows the line above it; open a console to set one on its own (even lower, or no access). Lines marked "from role" cannot go lower here. Sign-offs and special actions are at the bottom.</div>
         ${a.is_admin ? `<div class="notice info" style="margin-bottom:10px">${I.info}<div>Admins open and edit everything and manage people. Nothing to set here.</div></div>` : ''}
         ${tree.html}
       </div>
 
-      <div data-pane="signoff" class="hide">
-        <div class="small muted" style="margin-bottom:10px">Who may sign QC stages with their password. A signature is personal, so it is always ticked here, never part of a role.</div>
-        <div class="role-grid">${SIGNOFFS.map(c => signBox(c.key, c.label)).join('')}</div>
-        <div id="mgSignHint" class="small" style="margin-top:8px"></div>
+      <div data-pane="history" class="hide">
+        <div class="small muted" style="margin-bottom:10px">Every change to this person's access, roles and sign-offs: who changed it and when.</div>
+        <div id="mgHist" class="small muted">Loading...</div>
       </div>
 
       <div data-pane="account" class="hide">
@@ -893,7 +876,7 @@ function openManage(id){
       });
       const checkedRoles = () => $$('input[data-role]', w).filter(c => c.checked).map(c => c.dataset.role);
       const counts = () => {
-        const n = { roles: checkedRoles().length, signoff: $$('input[data-scope]', w).filter(c => c.checked).length, access: Object.keys(tree.value()).length };
+        const n = { roles: checkedRoles().length, access: Object.keys(tree.value()).length + tree.signoffs().length + tree.actions().length };
         Object.entries(n).forEach(([k, v]) => { const e = $(`[data-n="${k}"]`, w); if (e) e.textContent = v ? ' (' + v + ')' : ''; });
       };
       // what they will be able to open: roles + their own access, highest wins, one line per console
@@ -904,21 +887,19 @@ function openManage(id){
           : '<span class="muted small">Nothing yet - they cannot open any console.</span>';
         counts();
       };
-      // ticking a role suggests its matching sign-off; the admin confirms it deliberately
-      const paintSignHint = () => {
-        const missing = checkedRoles().map(r => ROLE_SIGNOFF[r]).filter(k => k && !$('input[data-scope="' + k + '"]', w).checked);
-        $('#mgSignHint', w).innerHTML = missing.length
-          ? 'Suggested for their role' + (missing.length > 1 ? 's' : '') + ': '
-            + missing.map(k => `<button type="button" class="btn btn-ghost btn-sm" data-suggest="${k}">Also signs ${esc(scopeLabel(k))}</button>`).join(' ')
-          : '';
-        $$('[data-suggest]', w).forEach(b => b.onclick = () => { $('input[data-scope="' + b.dataset.suggest + '"]', w).checked = true; paintSignHint(); counts(); });
-      };
       tree.bind($('[data-pane="access"]', w), paintPreview);
-      $$('input[data-role]', w).forEach(c => c.addEventListener('change', () => { tree.setFloor(roleFloor(checkedRoles())); paintSignHint(); }));
-      $$('input[data-scope]', w).forEach(c => c.addEventListener('change', () => { paintSignHint(); counts(); }));
+      $$('input[data-role]', w).forEach(c => c.addEventListener('change', () => { const names = checkedRoles(); tree.setFloor(roleFloor(names), () => carriedFor(names)); }));
+      // 128: this person's history (access, roles, sign-offs)
+      api('/webhook/users/api/audit?' + new URLSearchParams({ target: String(a.id), kind: 'access' })).then(r => {
+        const rows = r.audit || [], box = $('#mgHist', w); if (!box) return;
+        box.classList.remove('muted');
+        box.innerHTML = rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Detail</th></tr></thead><tbody>${rows.map(x =>
+          `<tr><td class="small">${esc(fmtWhen(x.at))}</td><td>${esc(x.actor || '--')}</td><td>${esc(ACTION_LABELS[x.action] || x.action)}</td><td class="small muted">${esc(x.detail || '')}</td></tr>`).join('')}</tbody></table></div>`
+          : '<div class="small muted">Nothing recorded yet.</div>';
+      }).catch(() => { const box = $('#mgHist', w); if (box) box.textContent = 'Could not load the history.'; });
       const rq = $('#mgRoleQ', w);
       if (rq) rq.oninput = () => { const q = rq.value.trim().toLowerCase(); $$('.role-card', w).forEach(c => c.classList.toggle('hide', !!q && !c.dataset.rname.includes(q))); };
-      paintSignHint(); paintPreview();
+      paintPreview();
 
       const paintEmp = () => {
         const q = $('#mgFind', w).value.trim().toLowerCase(), list = (empCache || []).filter(e => !q || (e.name + ' ' + e.enroll_id).toLowerCase().includes(q)).slice(0, 60);
@@ -934,8 +915,9 @@ function openManage(id){
       $('[data-link]', w).onclick = () => { const v = $('#mgEmp', w).value; if (!v) { toast('Choose the employee first', '', 'err'); return; } link(v); };
       const ul = $('[data-unlink]', w); if (ul) ul.onclick = async () => { if (await confirmDialog('Unlink?', `Unlink <b>${esc(a.name)}</b> from staff no. ${esc(a.enroll_id)}? They also come off the machine app.`, 'Unlink')) link(''); };
       $('[data-save]', w).onclick = async () => {
-        const grants = (a.is_admin ? (a.grants || []).filter(g => !String(g.scope).startsWith('signoff.')) : compressAccess(tree.value()))
-          .concat($$('input[data-scope]', w).filter(c => c.checked).map(c => ({ scope: c.dataset.scope })));
+        const grants = (a.is_admin ? (a.grants || []).filter(g => !/^(signoff|actions)\./.test(String(g.scope))) : compressAccess(tree.value()))
+          .concat(tree.actions().map(k => ({ scope: k, level: 'edit' })))
+          .concat(tree.signoffs().map(k => ({ scope: k })));   // 128: only the sign-offs ticked here; a role's come with the role
         const body = { id: a.id, roles: checkedRoles(), grants };
         try { await api('/webhook/users/api/grants', { method:'POST', body }); await loadPeople(); close(); render(); toast('Access saved', a.name + "'s access has been updated.", 'ok'); }
         catch (err) { toast('Could not save', err.message, 'err', 8000); }
@@ -968,7 +950,7 @@ function viewRoles(){
   const rows = S.roles || [];
   return {
     title:'Roles', crumb:'Admin',
-    html: `${pageHead('Roles', 'A role is a named set of pages with a level for each. Add or take off people in the role itself (Edit), or in People &gt; Manage. Changing a role changes it for everyone who has it.',
+    html: `${pageHead('Roles', 'A role is a named set of pages (and tabs) with a level for each, and the sign-offs that go with the job. Picking a role for a person gives all of it at once. Add or take off people in the role itself (Edit), or in People &gt; Manage. Changing a role changes it for everyone who has it.',
       `<button class="btn btn-primary" onclick="openRole('')">${I.plus} New role</button>`)}
     <div class="card"><div class="tbl-wrap"><table class="tbl">
       <thead><tr><th>Role</th><th>Covers</th><th>People</th><th></th></tr></thead>
@@ -986,13 +968,14 @@ route('/roles', () => viewRoles());
 function openRole(name){
   const r = (S.roles || []).find(x => x.role === name) || { role: '', pages: [], people: 0 };
   const holders = r.role ? roleHolders(r.role) : [];
-  const tree = accessTree({ own: expandAccess(r.pages) });
+  const tree = accessTree({ own: expandAccess(r.pages), role: true, signoffs: r.signoffs || [],
+    actions: (r.pages || []).map(p => p.scope).filter(k => String(k).startsWith('actions.')) });
   openModal({
     title: r.role ? 'Role: ' + r.role : 'New role', size:'wide',
     sub: r.role ? holders.length + ' ' + (holders.length === 1 ? 'person has' : 'people have') + ' this role.' : 'Give it a clear name, for example "Technician".',
     body: `${r.role ? '' : `<div class="field"><label for="rlName">Name</label><input class="inp" id="rlName" maxlength="40" placeholder="e.g. Shift supervisor"></div>`}
       <div class="mg-opens" style="margin-bottom:10px"><span class="strong">Covers:</span> <span id="rlPreview"></span></div>
-      <div class="small muted" style="margin-bottom:10px">${esc(LEVEL_HELP)} Choosing a level on a console sets all its pages; open it to change single pages.</div>
+      <div class="small muted" style="margin-bottom:10px">${esc(LEVEL_HELP)} A page or tab not set follows the line above it; open a console to set one on its own. The sign-offs ticked at the bottom are given to everyone with this role (and taken away when the role goes).</div>
       <div id="rlTree">${tree.html}</div>
       <div class="err-msg hide" data-err="rlName" style="margin-top:8px"></div>
       ${r.role ? `<div class="divider"></div>
@@ -1010,7 +993,7 @@ function openRole(name){
     footer: `${r.role ? `<button class="btn btn-ghost" data-del style="margin-right:auto">Delete role</button>` : ''}<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" data-save>Save role</button>`,
     onMount: (w, close) => {
       tree.bind($('#rlTree', w), () => {
-        const lines = accessLines(tree.value());
+        const lines = accessLines(effectiveMap(tree.value())).concat(tree.signoffs().map(k => 'signs ' + scopeLabel(k))).concat(tree.actions().map(k => pageName(k)));
         $('#rlPreview', w).innerHTML = lines.length ? lines.map(l => `<span class="chip">${esc(l)}</span>`).join(' ') : '<span class="muted small">Nothing yet.</span>';
       });
       const save = async (pages, okMsg) => {
@@ -1023,8 +1006,8 @@ function openRole(name){
       $('[data-save]', w).onclick = () => {
         clearErrors(w);
         if (!r.role && !($('#rlName', w).value || '').trim()) return setErr('rlName', 'Give the role a name.', w);
-        const pages = compressAccess(tree.value());
-        if (!pages.length) return setErr('rlName', r.role ? 'Choose at least one page, or use Delete role.' : 'Choose at least one page.', w);
+        const pages = compressAccess(tree.value()).concat(tree.actions().map(k => ({ scope: k, level: 'edit' }))).concat(tree.signoffs().map(k => ({ scope: k, level: 'edit' })));
+        if (!pages.length) return setErr('rlName', r.role ? 'Choose at least one page or sign-off, or use Delete role.' : 'Choose at least one page or sign-off.', w);
         save(pages, 'Role saved');
       };
       const d = $('[data-del]', w);
@@ -1072,7 +1055,8 @@ const ACTION_LABELS = { account_created:'Account created', grants_set:'Access ch
   overtime_submitted:'Overtime submitted', overtime_edited:'Overtime edited', overtime_voided:'Overtime voided', leave_submitted:'Leave requested', leave_decided:'Leave decision',
   leave_cancelled:'Leave cancelled', leave_types_saved:'Leave types changed', leave_entitlement_set:'Yearly leave days set', holidays_saved:'Public holidays changed',
   approver_saved:'Approver saved', approver_removed:'Approver removed', salary_formula_saved:'Salary formula changed',
-  access_set:'Console / machine app changed', employee_linked:'Linked to employee record', role_saved:'Role saved', role_removed:'Role removed' };
+  access_set:'Console / machine app changed', employee_linked:'Linked to employee record', role_saved:'Role saved', role_removed:'Role removed',
+  signoff_by_role:'Sign-off from a role' };
 function paintAudit(){
   const box = $('#auditBody'); if (!box) return;
   if (!auditRows){ box.innerHTML = `<div class="small muted" style="padding:14px">Loading...</div>`; return; }
@@ -1083,9 +1067,12 @@ function paintAudit(){
 }
 route('/audit', () => ({
   title:'Activity', crumb:'Admin',
-  html: `${pageHead('Activity', 'Recent changes to people and access (latest 300).')}<div class="card"><div id="auditBody"></div></div>`,
+  html: `${pageHead('Activity', 'Recent changes to people and access.')}<div class="card"><div class="card-b filter-bar" style="border-bottom:1px solid var(--line-2)">
+      <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="auditAccess"> Access changes only (pages, roles, sign-offs, admin, active)</label></div><div id="auditBody"></div></div>`,
   bind(){ auditRows = null; paintAudit();
-    api('/webhook/users/api/audit').then(r => { auditRows = r.audit || []; paintAudit(); }).catch(err => { auditRows = []; paintAudit(); toast('Could not load activity', err.message, 'err'); }); },
+    const load = () => api('/webhook/users/api/audit' + ($('#auditAccess') && $('#auditAccess').checked ? '?kind=access' : '')).then(r => { auditRows = r.audit || []; paintAudit(); }).catch(err => { auditRows = []; paintAudit(); toast('Could not load activity', err.message, 'err'); });
+    const box = $('#auditAccess'); if (box) box.onchange = () => { auditRows = null; paintAudit(); load(); };
+    load(); },
 }));
 
 

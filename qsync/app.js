@@ -97,6 +97,7 @@ const STATUS = {
   sent_to_qc:        { label:'With QC',            badge:'b-ok' },
   rejected:          { label:'Rejected',           badge:'b-danger' },
   returned_to_ipqa:  { label:'Returned to IPQA',   badge:'b-danger' },
+  returned_to_qa:    { label:'Returned by QC to the QA Supervisor', badge:'b-danger' },   // 126: request details to correct
   // QC laboratory (Phase 2, lab.js)
   qc_received:       { label:'In the QC lab',      badge:'b-warn' },
   qc_released:       { label:'Reviewed by QC: released', badge:'b-ok' },   // 102: action names
@@ -167,7 +168,7 @@ function meFromAuth(auth, scope){
 function hasSignoff(role){ return !!(S && S.me && (S.me.is_admin || (S.me.signoff || []).includes('signoff.' + role))); }
 // Access per page (migration 022): 'edit' | 'submit' | 'view' | undefined. Admins may do everything.
 function levelOf(scope){ return !S || !S.me ? undefined : (S.me.is_admin ? 'edit' : S.me.access[scope]); }
-const PAGES = [['/lab/oos', 'qsync.oos'], ['/lab/master', 'qsync.master'], ['/lab', 'qsync.lab'], ['/dept', 'qsync.dept'],
+const PAGES = [['/review', 'qsync.review'], ['/backups', 'qsync.backups'], ['/lab/oos', 'qsync.oos'], ['/lab/master', 'qsync.master'], ['/lab', 'qsync.lab'], ['/dept', 'qsync.dept'],
   ['/reports', 'qsync.reports'], ['/apqr', 'qsync.apqr'], ['/products', 'qsync.master'],
   ['/new', 'qsync.requests'], ['/requests', 'qsync.requests'], ['/sheet', 'qsync.requests'], ['/audit', 'qsync.requests']];   // route prefix -> page, first match wins
 function pageOf(path){
@@ -376,6 +377,8 @@ function navModel(){
     ]},
     { title:'Administration', items:[
       { path:'/lab/master', label:'Lab master data', icon:'settings' },
+      { path:'/review', label:'System review', icon:'check' },        // 129
+      { path:'/backups', label:'Backups and restores', icon:'layers' },
       ...(S.lab ? [{ path:'/lab/relievers', label:'Relievers', icon:'users' }] : []),
       { path:'/audit', label:'Audit Trail', icon:'activity' },
     ]},
@@ -678,6 +681,20 @@ function reqById(id){
   return undefined;
 }
 
+// 129 (4 Dec 2026): a request opened from a list is read again on its own, so its page follows a change made since the
+// console started (e.g. QC returned it to the QA Supervisor a minute ago); the page redraws when the card changed.
+const REQ_FRESH = {};
+function reqFresh(id){
+  if (REQ_FRESH[id] && Date.now() - REQ_FRESH[id] < 15000) return;
+  REQ_FRESH[id] = Date.now();
+  api('/webhook/admin/api/requests?' + new URLSearchParams({ id: String(id), limit: '1' }).toString()).then(d => {
+    const x = (d.rows || [])[0]; if (!x) return;
+    const i = S.requests.findIndex(y => String(y.id) === String(id)), before = i >= 0 ? JSON.stringify(S.requests[i]) : '';
+    if (i >= 0) S.requests[i] = x; else S.requests.push(x);
+    if (JSON.stringify(x) !== before && currentPath().split('?')[0] === '/sheet/' + id) render();
+  }).catch(() => { /* the start-up copy stays */ });
+}
+
 function qsyncSheetHtml(r){
   const paramRows = (r.parameters||[]).map(p => {
     const value = p.valueText || p.valueNumeric;
@@ -733,8 +750,10 @@ function viewSheet(id){
   const r = reqById(id);
   if (!r && REQ_FETCH[id] === 'loading') return { title:'Loading', crumb:'Records', html: `<div class="card"><div class="card-b small muted">Loading...</div></div>` };
   if (!r) return { title:'Not found', crumb:'Records', html: notFound() };
-  // Once QC has the batch, its landing page is the full Reports page.
-  if (S.lab && LAB_STAGE.includes(r.status)){
+  reqFresh(id);   // 129
+  // Once QC has the batch, its landing page is the full Reports page (not while it is returned to the QA Supervisor).
+  const labNow = S.lab && typeof labCache !== 'undefined' ? ((labCache['/request?id=' + id] || {}).request || {}).status : null;
+  if (S.lab && LAB_STAGE.includes(r.status) && labNow !== 'returned_to_qa'){
     return viewLabDetail(r.id);
   }
   // 058: from the sheet, the next step opens where it is done (it used to be a dead end until the e-mail link was used)
@@ -745,6 +764,8 @@ function viewSheet(id){
   if (r.status === 'pending_qa_review' && meName && r.ipqaSignedBy === meName && typeof recallBtn === 'function') next.push(recallBtn('ipqa', r.id, r.requestNo, false, '/ipqa/' + r.requestNo));
   if (['pending_qc_notify', 'sent_to_qc'].includes(r.status) && meName && r.qaSupervisorSignedBy === meName && typeof recallBtn === 'function') next.push(recallBtn('qa_review', r.id, r.requestNo));
   if (typeof canVoid === 'function' && canVoid(r.status)) next.push(voidBtn(r.id, r.requestNo, false, '/sheet/' + r.id));   // 079: QA, before QC receives it
+  // 126: QC returned it to the QA Supervisor to correct the request
+  if (r.status === 'returned_to_qa' && hasSignoff('qa_supervisor')) next.push(`<button class="btn btn-primary" onclick="qaFixRequest(${r.id})">Correct and send to QC</button>`);
   const voided = r.status === 'void' ? `<div class="notice warn" style="margin-bottom:12px">${I.info} <span><b>Void (wrongly raised).</b> ${r.voidedBy ? 'Voided by ' + esc(r.voidedBy) + '. ' : ''}${r.voidReason ? 'Reason: ' + esc(r.voidReason) + '. ' : ''}Nothing more is done on this request, and it is not counted in Reports.</span></div>` : '';
   return {
     title:`QSync sheet - ${r.requestNo}`, crumb:'Records',
@@ -753,8 +774,37 @@ function viewSheet(id){
           ? `<a class="btn btn-ghost" href="#/lab/request/${r.id}">${I.inbox} QC lab view</a>` : ''}
        <button class="btn btn-primary" onclick="window.print()">${I.print} Print / save as PDF</button>
        <a class="btn btn-ghost" href="#/requests">${I.chevL} Back to requests</a>`)}
-      ${voided}${qsyncSheetHtml(r)}`
+      ${voided}${r.status === 'returned_to_qa' && r.qcReturn ? `<div class="notice warn" style="margin-bottom:12px">${I.info} <span><b>Returned by QC</b> (${esc(r.qcReturn.by)}, ${fmtDateTime(r.qcReturn.at)}): <i>${esc(r.qcReturn.comment)}</i>.
+        The QA Supervisor cross-checks every item against the batch documents, corrects the batch details and sends it to QC again${r.qcReturn.from === 'qc_received' ? ' (back into the lab with its tests)' : ''}.</span></div>` : ''}${qsyncSheetHtml(r)}`
   };
+}
+
+// 126: the QA Supervisor corrects a request QC returned: batch details only (never product or stage), then QC again; before receipt also Reject (to IPQA)
+function qaFixRequest(id){
+  const r = reqById(id); if (!r) return;
+  const ret = r.qcReturn || {}, canReject = ret.from !== 'qc_received';
+  const f = (k, label, v) => `<div class="field"><label for="qf_${k}">${label}</label><input class="inp" id="qf_${k}" data-qf="${k}" value="${esc(v == null ? '' : v)}" autocomplete="off"></div>`;
+  signDialog({
+    title: 'Correct the request and send to QC', sub: `${r.requestNo} - ${r.productName} (${r.stage})`, size: 'wide', ok: 'Sign and send to QC',
+    alternate: canReject ? 'Reject (back to IPQA)' : '',
+    meaning: 'You sign as the QA Supervisor. Every change is kept in the history with the old value, the new value and your comment.',
+    body: `<div class="notice warn" style="margin-bottom:12px">${I.info} <span><b>QC says:</b> <i>${esc(ret.comment || '')}</i></span></div>
+      <div class="hint" style="margin-bottom:12px">${I.alert}<span><b>Cross-check every item</b> against the batch documents before you sign: batch number, batch size and unit, manufacturing and expiry dates, and the tests required. Product and stage cannot change here (a wrong product or stage is voided and raised again).</span></div>
+      <div class="grid g2">${f('batch_no', 'Batch number', r.batchNo)}${f('batch_size', 'Batch size', r.batchSize)}${f('batch_size_unit', 'Batch size unit', r.batchSizeUnit)}
+        ${f('mfg_date', 'Mfg date (as on the batch record)', r.mfgMonth)}${f('exp_date', 'Exp date (as on the batch record)', r.expMonth)}${f('test_required', 'Tests required', r.testRequired)}</div>
+      <div class="field"><label for="qfCom">What you checked or corrected (needed)</label><textarea class="inp" id="qfCom" rows="2"></textarea></div>`,
+    submit: async ({ password, wrap, alternate }) => {
+      const comment = $('#qfCom', wrap).value.trim();
+      if (!comment) throw new Error(alternate ? 'Say why it goes back to IPQA.' : 'Write what you checked or corrected.');
+      const fields = {}; $$('[data-qf]', wrap).forEach(x => { fields[x.dataset.qf] = x.value.trim(); });
+      await api('/webhook/qsync/lab/api/return/qa-fix', { method: 'POST', body: { request_id: id, password, action: alternate ? 'reject' : 'resend', fields, comment } });
+      toast(alternate ? 'Rejected to IPQA' : 'Sent to QC again', r.requestNo, 'ok');
+      if (typeof labClear === 'function') labClear();
+      if (typeof refreshPending === 'function') refreshPending();
+      try { const keep = { me: S.me, lab: S.lab, signRoles: S.signRoles, pending: S.pending }; S = Object.assign(await api('/webhook/admin/api/bootstrap'), keep); } catch (e) { /* the next poll refreshes */ }
+      if (history.length > 1) history.back(); else go('/my-approvals');
+    }
+  });
 }
 
 
@@ -783,8 +833,12 @@ function bindReportsFilters(){
    Parameter trends, Product performance (081: two tabs, built like the APQR, in apqr.js). Data: the QSync Lab "trends" endpoint (page "qsync.reports"). ---- */
 let reportsTab = 'overview', trendsCache = null, trendsLoading = false;
 const REPORT_TABS = [['overview', 'Overview'], ['timing', 'Timing and durations'], ['trends', 'Parameter trends'], ['products', 'Product performance']];
+// 128: each tab has its own access line; a tab the person may not open is not shown
+function reportTabsAllowed(){ return REPORT_TABS.filter(([k]) => oklTabOk('qsync.reports.' + k)); }
 function reportsTabsHtml(){
-  return `<div class="tabs">${REPORT_TABS.map(([k, l]) => `<div class="tab ${k === reportsTab ? 'active' : ''}" onclick="reportsTab='${k}';render()">${esc(l)}</div>`).join('')}</div>`;
+  const ok = reportTabsAllowed();
+  if (ok.length && !ok.some(([k]) => k === reportsTab)) reportsTab = ok[0][0];
+  return `<div class="tabs">${ok.map(([k, l]) => `<div class="tab ${k === reportsTab ? 'active' : ''}" onclick="reportsTab='${k}';render()">${esc(l)}</div>`).join('')}</div>`;
 }
 function trendsData(){
   if (trendsCache) return trendsCache;

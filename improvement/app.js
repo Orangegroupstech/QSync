@@ -81,14 +81,38 @@ function meFromAuth(auth, scope){
 // Access per page (migration 016): 'edit' | 'submit' | 'view' | undefined. Admins may do everything.
 function levelOf(scope){ return !S || !S.me ? undefined : (S.me.is_admin ? 'edit' : S.me.access[scope]); }
 // 11 Nov 2026: My approvals (and How to use) need only the console: the list is the person's own (the server asks only for a sign-in).
-const PAGES = [["/overview", "improvement"], ["/help", "improvement"], ["/downtime", "improvement.downtime"], ["/rca/stops", "improvement.downtime"], ["/rca", "improvement.rca"], ["/gemba", "improvement.gemba"], ["/5s", "improvement.five_s"], ["/suggestions", "improvement.suggestions"], ["/oee", "improvement.oee"], ["/settings", "improvement"], ["/", "improvement"]];   // route prefix -> page, first match wins
+const PAGES = [["/overview", "improvement"], ["/help", "improvement"], ["/downtime", "improvement.downtime"], ["/rca/stops", "improvement.downtime"],
+  ["/oee/stops", "improvement.downtime"], ["/oee/check", "improvement.downtime"], ["/rca", "improvement.rca"], ["/gemba", "improvement.gemba"], ["/5s", "improvement.five_s"], ["/suggestions", "improvement.suggestions"], ["/oee", "improvement.oee"], ["/settings", "improvement"],
+  // 4 Dec 2026: My tasks lives inside this console (its pages: ../tasks/*.js); its own access lines
+  ["/home", "tasks"], ["/report/issues", "tasks.issues"], ["/issues", "tasks.issues"], ["/report", "tasks.report"], ["/output", "tasks.output"], ["/review", "tasks.output"],
+  ["/stock", "tasks.stock"], ["/targets", "tasks.targets"], ["/mytasks", "tasks"], ["/", "improvement"]];   // route prefix -> page, first match wins
 function pageOf(path){
   const p = String(path == null ? currentPath() : path).split('?')[0];
   const hit = PAGES.find(([pre]) => pre === '/' ? p === '/' : (p === pre || p.startsWith(pre + '/')));
   return hit ? hit[1] : 'improvement';
 }
 function canOpen(path){ return !!levelOf(pageOf(path)); }
-function canEditHere(){ return levelOf(pageOf()) === 'edit'; }
+function canEditHere(){ return levelOf(piTabScope(currentPath()) || pageOf()) === 'edit'; }
+// 128 (4 Dec 2026): tabs with their own access line (Users > Access: under their page); a tab follows its page until set on its own.
+// Stops and Check are the Downtime page (their own page line); the Settings tabs follow their pages.
+const PI_TAB_GROUPS = [
+  ['improvement.oee', 'OEE dashboard', [['summary', '/oee'], ['trend', '/oee/trend'], ['downtime', '/oee/downtime'], ['logs', '/oee/logs'], ['bdrb', '/oee/bdrb']]],
+  ['improvement.rca', 'RCAs', [['logs', '/rca'], ['open', '/rca/open'], ['effect', '/rca/effect']]],
+];
+function piTabFind(path){
+  const p = String(path || '/').split('?')[0];
+  for (const g of PI_TAB_GROUPS) for (const t of g[2]) if (t[1] === p) return { group: g, scope: g[0] + '.' + t[0] };
+  return null;
+}
+function piTabScope(path){ const t = piTabFind(path); return t ? t.scope : null; }
+function piTabOk(path){ const t = piTabFind(path); return !t || oklTabOk(t.scope); }
+function piTabGate(path){
+  const t = piTabFind(path);
+  if (!t || oklTabOk(t.scope)) return null;
+  const first = t.group[2].find(x => oklTabOk(t.group[0] + '.' + x[0]));
+  if (first) { location.replace('#' + first[1]); return { title: t.group[1], crumb: '', html: '' }; }
+  return { title: t.group[1], crumb: '', html: pageHead(t.group[1], '') + oklTabDenied('the ' + t.group[1] + ' tabs') };
+}
 
 const API_BASE = 'https://orangegroupsai.online';
 async function api(path, opts){
@@ -215,8 +239,14 @@ function navModel(){
   // 097: parent and child, as the user asked: Downtime logs, RCAs (Log, Open RCAs, Effectiveness), Gemba, 5S, Suggestions
   return [
     { title:'Overview', items:[ { path:'/overview', label:'Open actions', icon:'check' } ] },
+    // 4 Dec 2026: My tasks inside this console (was a console of its own): the menu stays on every page
+    { title:'My tasks', items:[ { path:'/home', label:'To do', icon:'checkCircle', count: () => (window.TK_COUNT ? TK_COUNT() : 0) },
+                                { path:'/report', label:'Daily production report', icon:'check' },
+                                { path:'/issues', label:'Machine issues', icon:'wrench', count: () => (window.miOpenCount ? miOpenCount() : 0) },
+                                { path:'/output', label:'Daily output', icon:'box' }, { path:'/stock', label:'Stock reports', icon:'layers' },
+                                { path:'/targets', label:'Targets', icon:'chart' } ] },
     { title:'OEE', items:[ { path:'/oee', label:'OEE dashboard', icon:'chart' } ] },   // 101; Downtime logs = RCAs > Stops
-    { title:'RCAs', items:[ { path:'/rca', label:'RCAs', icon:'wrench', also:['/rca/stops'] } ] },   // Log, Open RCAs, Effectiveness are tabs on the page
+    { title:'RCAs', items:[ { path:'/rca', label:'RCAs', icon:'wrench' } ] },   // 113: Logs, Open, Effectiveness are tabs on the page
     { title:'Gemba', items:[ { path:'/gemba', label:'Gemba walks', icon:'users' } ] },
     { title:'5S', items:[ { path:'/5s', label:'5S rooms', icon:'layers' } ] },
     { title:'Suggestions', items:[ { path:'/suggestions', label:'Suggestions', icon:'edit' } ] },
@@ -226,6 +256,8 @@ function navModel(){
 }
 
 /* ---------------- Shell ---------------- */
+// the number on a menu item (My tasks' To do and Machine issues, 4 Dec 2026)
+function waitBadge(n){ return n ? `<span class="nav-count" title="${n} waiting for you" style="margin-left:auto;min-width:20px;padding:1px 7px;border-radius:10px;background:var(--brand);color:#fff;font-size:11px;font-weight:700;text-align:center">${n > 99 ? '99+' : n}</span>` : ''; }
 function allowedNav(){
   return navModel().map(g => Object.assign({}, g, { items: g.items.filter(it => canOpen(it.path)) })).filter(g => g.items.length);
 }
@@ -318,6 +350,8 @@ function render(){
       if (!first) { noAccess(); return; }
     }
     const m = matchRoute(path);
+    const gate = m ? piTabGate(path) : null;   // 128: a tab with its own access line
+    if (gate) { if (gate.html) { app.innerHTML = renderShell(gate.html, gate); document.body.classList.remove('nav-open'); } return; }
     if (!m){
       // a link to a page that does not exist (an old e-mail, a typo): open this console's home page and say so, not a dead end
       if (path.split('?')[0] !== '/' && !window.__oklLost) { window.__oklLost = true; try { toast('That link is out of date', 'Opened the home page instead.', 'warn', 6000); } catch (e) { /* ignore */ } location.hash = '#/'; return; }

@@ -723,14 +723,21 @@ const PRD_SET_TABS = [
 ];
 function prdSetTab(key){ const t = PRD_SET_TABS.find(x => x[3].includes(key)); return t ? t[0] : 'other'; }
 function prdSettingsTabs(cur, set){
-  const tabs = PRD_SET_TABS.map(t => [t[0], t[1]]).concat(set.some(s => prdSetTab(s.key) === 'other') ? [['other', 'Other']] : []);
+  const tabs = PRD_SET_TABS.map(t => [t[0], t[1]]).concat(set.some(s => prdSetTab(s.key) === 'other') ? [['other', 'Other']] : [])
+    .filter(([k]) => oklTabOk('production.store_settings.' + k));   // 128
   return `<div class="tabs" style="margin-bottom:14px">${tabs.map(([k, l]) => `<a class="tab ${k === cur ? 'on' : ''}" href="#/settings${k === 'count' ? '' : '/' + k}">${esc(l)}</a>`).join('')}</div>`;
 }
 function viewStoreSettings(params){
-  const cur = PRD_SET_TABS.some(t => t[0] === (params && params.tab)) || (params && params.tab) === 'other' ? params.tab : 'count';
+  let cur = PRD_SET_TABS.some(t => t[0] === (params && params.tab)) || (params && params.tab) === 'other' ? params.tab : 'count';
+  // 128: a tab the person may not open: the first one they may, else a notice
+  if (!oklTabOk('production.store_settings.' + cur)){
+    const first = PRD_SET_TABS.map(t => t[0]).concat(['other']).find(k => oklTabOk('production.store_settings.' + k));
+    if (!first) return { title:'Settings', crumb:'Setup', html: pageHead('Settings', '') + oklTabDenied('the Settings tabs') };
+    cur = first;
+  }
   const head = pageHead('Settings', 'The numbers behind the Production rules. Each one says what it does and why it is set so.');
   if (!ST.data) { stLoad(); return { title:'Settings', crumb:'Setup', html: head + `<div class="card"><div class="card-b small muted">${ST.error ? esc(ST.error) : 'Loading...'}</div></div>` }; }
-  const canEdit = levelOf('production.store_settings') === 'edit', dis = canEdit ? '' : 'disabled', people = ST.data.people || [];
+  const canEdit = levelOf('production.store_settings.' + cur) === 'edit', dis = canEdit ? '' : 'disabled', people = ST.data.people || [];   // 128: the tab's level
   const all = ST.data.settings || [], set = all.filter(s => prdSetTab(s.key) === cur), tab = PRD_SET_TABS.find(t => t[0] === cur);
   const field = s => {
     let input;
