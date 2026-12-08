@@ -277,7 +277,7 @@ function navModel(){
     { title:'Leave', items:[ { path:'/leave', label:'Leave', icon:'calendar' }, { path:'/holidays', label:'Public holidays', icon:'calendar' } ] },
     { title:'Requests', items:[ { path:'/requests', label:'Make a procurement request', icon:'box' } ] },
     { title:'Help', items:[ { path:'/help', label:'How to use', icon:'info' } ] },
-  ].concat(S && S.me && S.me.is_admin ? [{ title:'Salary', items:[ { path:'/salary', label:'Salary', icon:'coins' } ] }] : []);   // Salary is for admins only for now
+  ];   // 130 (8 Dec 2026, user): Salary switched OFF for everyone, admins too (SALARY_ON); its code and settings are kept
 }
 
 /* ---------------- Shell ---------------- */
@@ -2510,8 +2510,11 @@ function viewSalary(mode){
     },
   };
 }
-route('/salary', () => viewSalary('estimate'));
-route('/salary/formula', () => viewSalary('formula'));
+// 130 (8 Dec 2026, user): Salary is switched off completely (not deleted): the pages say so, the workflow "OKL HR - Salary" is off.
+const SALARY_ON = false;
+const salaryOff = () => ({ title:'Salary', crumb:'Salary', html: `${pageHead('Salary', '')}<div class="card"><div class="card-b">${emptyState('lock', 'Salary is switched off', 'It is kept, not deleted, and can be switched back on later.')}</div></div>` });
+route('/salary', () => SALARY_ON ? viewSalary('estimate') : salaryOff());
+route('/salary/formula', () => SALARY_ON ? viewSalary('formula') : salaryOff());
 
 function salPaint(){
   const box = $('#slBody'); if (!box || sal.mode !== 'estimate') return;

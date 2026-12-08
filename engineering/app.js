@@ -108,7 +108,7 @@ function engTabGroups(){
     ['engineering.equipment', 'Equipment', [['list', '/equipment'], ['parts', '/equipment/parts'], ['checklists', '/equipment/checklists']]],
     ['engineering.settings', 'Settings', ['jobs', 'pm', 'spares', 'count', 'report', 'watch', 'other'].map(k => [k, '/settings' + (k === 'jobs' ? '' : '/' + k)])],
     ['engineering.spares', 'Spares', [['inventory', '/spares'], ['inbound', '/spares/inbound'], ['outbound', '/spares/outbound'], ['handovers', '/spares/handovers'], ['counts', '/spares/counts']]],
-    ['engineering.pm', 'Preventive maintenance', [['due', '/pm'], ['effectiveness', '/pm/effectiveness']]],
+    ['engineering.pm', 'Preventive maintenance', [['due', '/pm'], ['effectiveness', '/pm/effectiveness'], ['history', '/pm/history']]],
     ['engineering.actions', 'Overview', [['reliability', '/overview'], ['response', '/overview/response'], ['preventive', '/overview/preventive'], ['followup', '/overview/followup'], ['watch', '/overview/watch']]],
     ['engineering.checks', 'Periodic checks', [['week', '/checks'], ['all', '/checks?tab=all'], ['history', '/checks?tab=history']]],
   ];
@@ -2409,7 +2409,7 @@ function jbBackPath(j){
   if (JB.backTo) return JB.backTo;
   return j && j.source === 'call' ? '/jobs' : j && j.type === 'preventive' ? '/pm' : j && j.status === 'to_report' ? '/jobs?tab=fill' : '/jobs?tab=open';
 }
-const BACK_LABEL = p => /^\/pm\/effectiveness/.test(p) ? 'PM effectiveness' : /^\/pm/.test(p) ? 'Preventive maintenance' : /^\/equipment/.test(p) ? 'Equipment'
+const BACK_LABEL = p => /^\/pm\/effectiveness/.test(p) ? 'PM effectiveness' : /^\/pm\/history/.test(p) ? 'PM history' : /^\/pm/.test(p) ? 'Preventive maintenance' : /^\/equipment/.test(p) ? 'Equipment'
   : /^\/checks/.test(p) ? 'Periodic checks' : /^\/rca/.test(p) ? 'RCA' : /tab=fill/.test(p) ? 'To fill' : /tab=(other|open)/.test(p) ? 'Open' : /tab=history/.test(p) ? 'History' : 'Calls';
 // leave: after closing, cancelling or "Save for later" the person is taken back to that list (043: staying on the job confused people)
 async function jbDo(id, action, extra, leave){
@@ -2992,19 +2992,25 @@ function pmDueFiltered(){
   return ((PM.data || {}).due || []).filter(x => fltMatch(PM.f, x.asset) && (!PM.state || x.state === PM.state)
     && (!q || [x.asset, x.name, x.area, x.type].join(' ').toLowerCase().includes(q)));
 }
+function pmHistFiltered(){   // 130
+  const q = String(PM.hq || '').trim().toLowerCase();
+  return ((PM.data || {}).history || []).filter(x => fltMatch(PM.f, x.asset)
+    && (!q || [x.job_id, x.asset, x.asset_name, x.area, x.technicians, x.closed_by, x.work_done, (x.parts || []).map(p => p.sku + ' ' + p.name).join(' ')].join(' ').toLowerCase().includes(q)));
+}
 function pmEffFiltered(){ return ((PM.data || {}).effectiveness || []).filter(x => fltMatch(PM.f, x.asset)); }
 function viewPm(tab){
   if (!PM.data) { PM.data = 'loading'; pmLoad(); }
   if (!EQ.list && !EQ.loading) eqLoad();
-  JB.backTo = tab === 'eff' ? '/pm/effectiveness' : '/pm';      // a PM opened from here comes back here when it is closed (043)
-  if (tab !== 'eff' && levelOf('engineering.jobs') && !JB.board && !JB.loading && !JB.error) jbLoad();
+  JB.backTo = tab === 'eff' ? '/pm/effectiveness' : tab === 'hist' ? '/pm/history' : '/pm';      // a PM opened from here comes back here when it is closed (043)
+  if (tab === 'due' && levelOf('engineering.jobs') && !JB.board && !JB.loading && !JB.error) jbLoad();
   const canStart = ['submit', 'edit'].includes(levelOf('engineering.jobs')), mgr = levelOf('engineering.jobs') === 'edit';
   const d = PM.data, ready = d && d !== 'loading' && !d.error;
   const head = pageHead('Preventive maintenance', tab === 'due' ? 'What is due on every piece of equipment that is maintained. Set an interval per item in Equipment; the rest use the default.'
+      : tab === 'hist' ? 'Every PM finished in the period, newest first: who did it, what was done, the checklist and the parts used.'
       : 'How long each PM held before the equipment broke down again.',
     (ready ? dlButton(`pmDownload('${tab}')`) : '')   // 4 Dec 2026: no "Record past PMs": Record a PM takes any past date
     + (canStart ? `<button class="btn btn-primary" onclick="go('/pm/record')">${I.plus} Record a PM</button>` : ''))
-    + `<div class="tabs" style="margin-bottom:14px">${[['due', '/pm', 'PM due'], ['eff', '/pm/effectiveness', 'PM effectiveness']].filter(t => engTabOk(t[1]))   // 128
+    + `<div class="tabs" style="margin-bottom:14px">${[['due', '/pm', 'PM due'], ['eff', '/pm/effectiveness', 'PM effectiveness'], ['hist', '/pm/history', 'History']].filter(t => engTabOk(t[1]))   // 128
         .map(([k, h, l]) => `<a class="tab ${tab === k ? 'on' : ''}" href="#${h}">${l}</a>`).join('')}</div>`;
   if (d === 'loading') return { title:'Preventive maintenance', crumb:'Maintenance', html: head + `<div class="card"><div class="card-b small muted">Loading...</div></div>` };
   if (d.error) return { title:'Preventive maintenance', crumb:'Maintenance', html: head + `<div class="card"><div class="card-b">${emptyState('alert', 'Could not load', esc(d.error))}</div></div>` };
@@ -3034,6 +3040,32 @@ function viewPm(tab){
           <td data-label="Achieved" style="text-align:right">${x.achieved_days == null ? '--' : x.achieved_days + ' d'}</td><td data-label="%" style="text-align:right" class="strong">${x.effectiveness == null ? '--' : x.effectiveness + '%'}</td><td data-label="Status">${effBadge(x.status)}</td></tr>`).join('')
           || `<tr><td colspan="9" class="muted" style="padding:16px">No PM recorded in this period.</td></tr>`}</tbody></table></div></div>`,
       bind(){ [['#pmFrom', 'from'], ['#pmTo', 'to']].forEach(([id, k]) => { const el = $(id); if (el) el.onchange = e => { PM[k] = e.target.value; PM.data = null; render(); }; }); fltBind(PM.f, 'pe', render); } };
+  }
+  if (tab === 'hist') {   // 130 (user 8 Dec 2026): PM history
+    const hist = pmHistFiltered();
+    const checks = x => !x.checks_total ? '<span class="muted small">no checklist</span>'
+      : `${x.checks_done} of ${x.checks_total} done${x.checks_not_done ? ` <span class="badge b-danger">${x.checks_not_done} not done</span>` : ''}`;
+    return { title:'Preventive maintenance', crumb:'Maintenance', keepScroll: true,
+      html: head + `<div class="row filter-bar" style="gap:8px;margin-bottom:12px;flex-wrap:wrap">
+          <div class="search filter-search"><span class="ic">${I.search}</span><input class="inp" id="pmHQ" style="padding-left:34px;border-radius:20px" placeholder="Search PM, equipment, technician or work" value="${esc(PM.hq || '')}"></div>
+          <label class="small">From <input class="inp" type="date" id="pmFrom" value="${esc(PM.from)}" style="width:auto"></label>
+          <label class="small">to <input class="inp" type="date" id="pmTo" value="${esc(PM.to)}" style="width:auto"></label>${fltHtml(PM.f, 'ph')}<span class="small muted">Default: the last 6 months.</span></div>
+        <div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>PM</th><th>Date</th><th>Equipment</th><th>Done by</th><th>What was done</th><th>Checklist</th><th>Parts used</th></tr></thead>
+        <tbody>${hist.map(x => `<tr class="clickable" onclick="go('/pm/jobs/${esc(x.job_id)}')">
+          <td class="mono small" data-label="PM">${esc(x.job_id)}${x.type !== 'preventive' ? `<div class="tiny muted">weekend ${esc(x.type)}</div>` : ''}${x.backfilled ? '<div class="tiny muted">from old records</div>' : ''}</td>
+          <td class="small" data-label="Date">${esc(x.pm_date)}</td>
+          <td data-label="Equipment"><span class="strong">${esc(x.asset_name)}</span><div class="tiny muted">${esc(x.area || '')}</div></td>
+          <td class="small" data-label="Done by">${esc(x.technicians || x.closed_by || '--')}</td>
+          <td class="small" data-label="What was done" style="max-width:340px;white-space:pre-line">${esc(x.work_done || '--')}</td>
+          <td class="small" data-label="Checklist">${checks(x)}</td>
+          <td class="small" data-label="Parts used">${(x.parts || []).map(p => `<div>${esc((p.sku ? p.sku + ' ' : '') + p.name)} x ${num(p.qty)}</div>`).join('') || '<span class="muted">--</span>'}</td></tr>`).join('')
+          || `<tr><td colspan="7" class="muted" style="padding:16px">No PM finished in this period.</td></tr>`}</tbody></table></div>
+        <div class="small muted" style="padding:12px 18px">${hist.length} of ${(d.history || []).length} PMs shown. A PM = a preventive job, or a job that is not a breakdown done on a Saturday or Sunday. Open one to see it in full.</div></div>`,
+      bind(){
+        [['#pmFrom', 'from'], ['#pmTo', 'to']].forEach(([id, k]) => { const el = $(id); if (el) el.onchange = e => { PM[k] = e.target.value; PM.data = null; render(); }; });
+        const q = $('#pmHQ'); if (q) q.addEventListener('input', debounce(e => { PM.hq = e.target.value; render(); const el = $('#pmHQ'); if (el){ el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 200));
+        fltBind(PM.f, 'ph', render);
+      } };
   }
   const n = k => due.filter(x => x.state === k).length, rows = pmDueFiltered();
   const opt = (v, cur, l) => `<option value="${esc(v)}" ${cur === v ? 'selected' : ''}>${esc(l)}</option>`;
@@ -3070,9 +3102,13 @@ function viewPm(tab){
 }
 route('/pm', () => viewPm('due'));
 route('/pm/effectiveness', () => viewPm('eff'));
+route('/pm/history', () => viewPm('hist'));   // 130
 function pmSet(k, v){ PM[k] = (k === 'state' && PM.state === v) ? '' : v; render(); }
 function pmDownload(tab){
   const d = PM.data || {};
+  if (tab === 'hist') return downloadXlsx('PM history', [{ name: 'PM history', head: ['PM', 'Date', 'Equipment code', 'Equipment', 'Area', 'Type', 'Done by', 'Closed by', 'What was done', 'Checklist done', 'Checklist items', 'Not done', 'Parts used', 'From old records'],
+    rows: pmHistFiltered().map(x => [x.job_id, x.pm_date, x.asset, x.asset_name, x.area, x.type, x.technicians || '', x.closed_by || '', x.work_done || '', x.checks_done, x.checks_total, x.checks_not_done,
+      (x.parts || []).map(p => (p.sku ? p.sku + ' ' : '') + p.name + ' x ' + num(p.qty)).join('; '), x.backfilled ? 'yes' : '']) }]);
   if (tab === 'eff') return downloadXlsx('PM effectiveness', [{ name: 'PM effectiveness', head: ['PM', 'Equipment code', 'Equipment', 'PM date', 'Next PM date', 'Target days', 'First failure', 'Failure', 'Failure minutes', 'Achieved days', 'Effectiveness %', 'Status', 'Failures from', 'Daily report read to'],
     rows: pmEffFiltered().map(x => [x.job_id, x.asset, x.asset_name, x.pm_date, x.next_pm_date, x.target_days, x.failure_date, x.failure_ref, x.failure_minutes, x.achieved_days, x.effectiveness, x.status,
       FAIL_FROM[x.failure_source] || '', x.report_to || '']) }]);
@@ -3706,7 +3742,8 @@ const HELP = [
     'Pick <b>Starting now</b> or <b>Already finished</b>. Already finished: what failed, the cause, what was done and the start and finish times, on that page.',
     'Starting now: the job opens under <b>Open</b>; fill it in and tap <b>Job done</b> when you finish, or <b>Save, finish later</b>.']],
   ['arrowDown', 'PM report (print or PDF)', [
-    'Open a finished PM job (Calls and jobs &gt; History, or PM effectiveness &gt; the PM). Top right: <b>PM report</b>.',
+    'Open a finished PM job (Preventive maintenance &gt; <b>History</b>, Calls and jobs &gt; History, or PM effectiveness &gt; the PM). Top right: <b>PM report</b>.',
+    'Preventive maintenance &gt; <b>History</b>: every PM finished in the period, newest first, with who did it, what was done, the checklist (how many items done) and the parts used. Search, filter by equipment, choose the dates, or <b>Excel</b>.',
     'It opens the PM report as the paper form OKL/ENG/002 in a new tab: the machine, its number and location, every checklist item with its standard and <b>OK</b> or <b>Not done</b>, the start, finish and total time.',
     'Simpler than the paper: one result column, and a remark only where an item was not done (with the reason) or a note was written. It is signed by the people on the job (<b>Who worked on it</b>), with the time the job was closed.',
     '<b>Print / Save as PDF</b> at the top. Choose "Save as PDF" as the printer to keep a file.']],

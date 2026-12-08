@@ -140,6 +140,8 @@ const MI_FLAG = { no_report: 'OKL report not in', no_eng_report: 'Engineering\'s
 const MI_OEE_COLOR = '#6250d6';
 function miCan(){ return levelOf('tasks.issues') === 'edit'; }
 function miHere(){ const p = currentPath().split('?')[0]; return p === '/issues' || p === '/report/issues'; }
+// 130: a day before yesterday (Lagos time) is old: its Engineering jobs go in as Done, with no WhatsApp
+function miIsOld(iso){ const y = new Date(Date.now() + 3600e3 - 86400e3).toISOString().slice(0, 10); return String(iso || '') < y; }
 function miDayLabel(iso){ return typeof prDay === 'function' ? prDay(iso) : String(iso || ''); }
 
 async function miLoad(day){
@@ -612,9 +614,11 @@ function miBind(){
   const mv = $('#miMove'); if (mv) mv.onclick = async () => {
     const d = MI.data.day, open = d.issues.filter(i => !i.moved_at);
     const list = open.map(i => { const l0 = i.lines[0] || {}; return '<li>' + esc((l0.asset_name || l0.machine_text || '') + ': ' + String(l0.problem || '').slice(0, 50)) + ' &rarr; <b>' + esc(miDecLabel(i.effective, i)) + '</b></li>'; }).join('');
-    if (!await confirmDialog('Process ' + miDayLabel(d.day) + '?', '<ul class="small" style="margin:0;padding-left:18px;line-height:1.6">' + list + '</ul><div class="small muted" style="margin-top:8px">The Engineering jobs go to Calls and jobs &gt; To fill. The people who wrote that shift&#39;s report get a WhatsApp within about 15 minutes, with what is left on each of their jobs. Processed stops cannot be changed here afterwards.</div>', 'Process the day', 'primary')) return;
+    if (!await confirmDialog('Process ' + miDayLabel(d.day) + '?', '<ul class="small" style="margin:0;padding-left:18px;line-height:1.6">' + list + '</ul>' + (miIsOld(d.day)
+      ? '<div class="notice warn" style="margin-top:8px">This day is before yesterday, so its stops are old. The new Engineering jobs go straight to <b>Done</b> (Calls and jobs &gt; History), each with a note. <b>No WhatsApp is sent.</b></div><div class="small muted" style="margin-top:8px">Processed stops cannot be changed here afterwards.</div>'
+      : '<div class="small muted" style="margin-top:8px">The Engineering jobs go to Calls and jobs &gt; To fill. The people who wrote that shift&#39;s report get a WhatsApp within about 15 minutes, with what is left on each of their jobs. Processed stops cannot be changed here afterwards.</div>'), 'Process the day', 'primary')) return;
     const r = await miSave({ op: 'move' });
-    if (r && r.moved) { const m = r.moved; toast('Processed', (m.made || []).length + ' job(s) for Engineering to fill in, ' + (m.filled || []).length + ' filled, ' + (m.kept || 0) + ' stay here.', 'ok', 6000); }
+    if (r && r.moved) { const m = r.moved; toast('Processed', (m.made || []).length + (m.old ? ' old job(s) sent to Engineering as Done (no WhatsApp), ' : ' job(s) for Engineering to fill in, ') + (m.filled || []).length + ' filled, ' + (m.kept || 0) + ' stay here.', 'ok', 6000); }
   };
 }
 

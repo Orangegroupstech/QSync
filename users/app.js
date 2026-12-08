@@ -288,7 +288,7 @@ function fatalErrorHtml(err){
 async function loadPeople(){
   const [acc, staff, roles] = await Promise.all([api('/webhook/users/api/accounts'), api('/webhook/users/api/staff-without-account'), api('/webhook/users/api/roles')]);
   S.accounts = acc.accounts || []; S.defaultPin = acc.default_pin || ''; S.staff = staff.staff || []; S.noApp = staff.no_app || 0;
-  S.roles = roles.roles || []; S.pages = roles.pages || [];
+  S.roles = roles.roles || []; S.pages = (roles.pages || []).filter(p => !OFF_PAGES.includes(p.scope));   // 130: pages switched off are not offered
 }
 async function bootstrap(){
   // "who am I" and the people lists at the same time (startup.js); the lists are admin-only on the server too
@@ -367,6 +367,8 @@ const SIGNOFFS = [ { key:'signoff.production', label:'Production' }, { key:'sign
                    { key:'signoff.qa_supervisor', label:'QA Supervisor' }, { key:'signoff.qc_supervisor', label:'QC Supervisor' },
                    { key:'signoff.qc_analyst', label:'QC Analyst' }, { key:'signoff.qc_manager', label:'QC Manager' }, { key:'signoff.qa_manager', label:'QA Manager' } ];
 // 128: a role can carry sign-offs (Roles > Edit, at the bottom of the panel); a person can also have one ticked directly
+// 130 (8 Dec 2026, user): pages switched off completely (kept, not deleted): not shown in the access tree
+const OFF_PAGES = ['employees.salary'];
 const LEVELS = [ { key:'', label:'No access' }, { key:'view', label:'View' }, { key:'submit', label:'Submit' }, { key:'edit', label:'Edit' } ];
 // 14 Nov 2026: what View and Edit allow on a page, where it is not obvious (the (i) beside the page in the access tree)
 const PAGE_HINT = {

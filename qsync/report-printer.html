@@ -857,7 +857,7 @@ const STATUS = {
   sent_to_qc:        { label:'With QC',            badge:'b-ok' },
   rejected:          { label:'Rejected',           badge:'b-danger' },
   returned_to_ipqa:  { label:'Returned to IPQA',   badge:'b-danger' },
-  returned_to_qa:    { label:'Returned by QC to the QA Supervisor', badge:'b-danger' },   // 116: request details to correct
+  returned_to_qa:    { label:'Returned by QC to the QA Supervisor', badge:'b-danger' },   // 126: request details to correct
   // QC laboratory (Phase 2, lab.js)
   qc_received:       { label:'In the QC lab',      badge:'b-warn' },
   qc_released:       { label:'Reviewed by QC: released', badge:'b-ok' },   // 102: action names
@@ -1137,7 +1137,7 @@ function navModel(){
     ]},
     { title:'Administration', items:[
       { path:'/lab/master', label:'Lab master data', icon:'settings' },
-      { path:'/review', label:'System review', icon:'check' },        // 119
+      { path:'/review', label:'System review', icon:'check' },        // 129
       { path:'/backups', label:'Backups and restores', icon:'layers' },
       ...(S.lab ? [{ path:'/lab/relievers', label:'Relievers', icon:'users' }] : []),
       { path:'/audit', label:'Audit Trail', icon:'activity' },
@@ -1441,7 +1441,7 @@ function reqById(id){
   return undefined;
 }
 
-// 119 (4 Dec 2026): a request opened from a list is read again on its own, so its page follows a change made since the
+// 129 (4 Dec 2026): a request opened from a list is read again on its own, so its page follows a change made since the
 // console started (e.g. QC returned it to the QA Supervisor a minute ago); the page redraws when the card changed.
 const REQ_FRESH = {};
 function reqFresh(id){
@@ -1510,7 +1510,7 @@ function viewSheet(id){
   const r = reqById(id);
   if (!r && REQ_FETCH[id] === 'loading') return { title:'Loading', crumb:'Records', html: `<div class="card"><div class="card-b small muted">Loading...</div></div>` };
   if (!r) return { title:'Not found', crumb:'Records', html: notFound() };
-  reqFresh(id);   // 119
+  reqFresh(id);   // 129
   // Once QC has the batch, its landing page is the full Reports page (not while it is returned to the QA Supervisor).
   const labNow = S.lab && typeof labCache !== 'undefined' ? ((labCache['/request?id=' + id] || {}).request || {}).status : null;
   if (S.lab && LAB_STAGE.includes(r.status) && labNow !== 'returned_to_qa'){
@@ -1524,7 +1524,7 @@ function viewSheet(id){
   if (r.status === 'pending_qa_review' && meName && r.ipqaSignedBy === meName && typeof recallBtn === 'function') next.push(recallBtn('ipqa', r.id, r.requestNo, false, '/ipqa/' + r.requestNo));
   if (['pending_qc_notify', 'sent_to_qc'].includes(r.status) && meName && r.qaSupervisorSignedBy === meName && typeof recallBtn === 'function') next.push(recallBtn('qa_review', r.id, r.requestNo));
   if (typeof canVoid === 'function' && canVoid(r.status)) next.push(voidBtn(r.id, r.requestNo, false, '/sheet/' + r.id));   // 079: QA, before QC receives it
-  // 116: QC returned it to the QA Supervisor to correct the request
+  // 126: QC returned it to the QA Supervisor to correct the request
   if (r.status === 'returned_to_qa' && hasSignoff('qa_supervisor')) next.push(`<button class="btn btn-primary" onclick="qaFixRequest(${r.id})">Correct and send to QC</button>`);
   const voided = r.status === 'void' ? `<div class="notice warn" style="margin-bottom:12px">${I.info} <span><b>Void (wrongly raised).</b> ${r.voidedBy ? 'Voided by ' + esc(r.voidedBy) + '. ' : ''}${r.voidReason ? 'Reason: ' + esc(r.voidReason) + '. ' : ''}Nothing more is done on this request, and it is not counted in Reports.</span></div>` : '';
   return {
@@ -1539,7 +1539,7 @@ function viewSheet(id){
   };
 }
 
-// 116: the QA Supervisor corrects a request QC returned: batch details only (never product or stage), then QC again; before receipt also Reject (to IPQA)
+// 126: the QA Supervisor corrects a request QC returned: batch details only (never product or stage), then QC again; before receipt also Reject (to IPQA)
 function qaFixRequest(id){
   const r = reqById(id); if (!r) return;
   const ret = r.qcReturn || {}, canReject = ret.from !== 'qc_received';
@@ -1593,7 +1593,7 @@ function bindReportsFilters(){
    Parameter trends, Product performance (081: two tabs, built like the APQR, in apqr.js). Data: the QSync Lab "trends" endpoint (page "qsync.reports"). ---- */
 let reportsTab = 'overview', trendsCache = null, trendsLoading = false;
 const REPORT_TABS = [['overview', 'Overview'], ['timing', 'Timing and durations'], ['trends', 'Parameter trends'], ['products', 'Product performance']];
-// 118: each tab has its own access line; a tab the person may not open is not shown
+// 128: each tab has its own access line; a tab the person may not open is not shown
 function reportTabsAllowed(){ return REPORT_TABS.filter(([k]) => oklTabOk('qsync.reports.' + k)); }
 function reportsTabsHtml(){
   const ok = reportTabsAllowed();
@@ -2078,7 +2078,7 @@ const LAB_STATUS = {
   qc_released:       { label:'Reviewed by QC: released', badge:'b-ok' },     // 102: the QC Manager's decision is "Reviewed by"
   qc_not_released:   { label:'Reviewed by QC: not released', badge:'b-danger' },
   qa_acknowledged:   { label:'Closed (approved by QA)', badge:'b-slate' },     // 102: the QA Manager "Approved by" (was acknowledged)
-  returned_to_qa:    { label:'With the QA Supervisor (request correction)', badge:'b-danger' },   // 116
+  returned_to_qa:    { label:'With the QA Supervisor (request correction)', badge:'b-danger' },   // 126
 };
 const WS_STATUS = { in_progress:['In progress','b-warn'], submitted:['Waiting for check','b-info'], returned:['Returned for correction','b-danger'], checked:['Checked','b-ok'] };
 const TEST_TYPES = { assay:'Assay', dissolution:'Dissolution', content_uniformity:'Content uniformity', identification:'Identification', microbiology:'Microbiology',
@@ -2300,24 +2300,24 @@ function recallBtn(kind, id, label, small, after){
 
 let inboxTab = 'waiting', inboxQ = '';
 const IPQA_STATUS = { pending_ipqa: ['With IPQA', 'b-info'], returned_to_ipqa: ['Returned to IPQA', 'b-danger'], pending_qa_review: ['Waiting for QA review', 'b-warn'],
-  returned_to_qa: ['Returned by QC: correct the request', 'b-danger'] };   // 116
+  returned_to_qa: ['Returned by QC: correct the request', 'b-danger'] };   // 126
 const INBOX_TABS = [
   ['ipqa', 'With IPQA', null],   // 058: what is coming; IPQA opens the sheet from here
   ['waiting', 'Waiting for receipt', r => ['pending_qc_notify', 'sent_to_qc'].includes(r.status)],
   ['lab', 'In the lab', r => r.status === 'qc_received'],
-  ['returned', 'With QA for correction', r => r.status === 'returned_to_qa'],   // 116: returned by QC, the QA Supervisor corrects the request
+  ['returned', 'With QA for correction', r => r.status === 'returned_to_qa'],   // 126: returned by QC, the QA Supervisor corrects the request
   ['check', 'Worksheets to check', r => r.status === 'qc_received' && (r.assignments || []).some(a => !a.cancelled && a.analysis_status === 'submitted')],
   ['qcm', 'Waiting for QC Manager', r => labWaitsForQcm(r)],
   ['decided', 'Waiting for QA', r => ['qc_released', 'qc_not_released'].includes(r.status)],
   ['closed', 'Closed', r => r.status === 'qa_acknowledged'],
 ];
 // the QC Manager's turn: every test checked (or a stage QC does not test), open OOS entries to close, then Released / Not released
-// 116: the open return of a batch (one at most), from okl_qcl_request_rows
+// 126: the open return of a batch (one at most), from okl_qcl_request_rows
 function labOpenReturn(r){ return ((r && r.returns) || []).find(x => !x.resolved_at) || null; }
 function labWaitsForQcm(r){
   if (r.status !== 'qc_received') return false;
   const ret = labOpenReturn(r);
-  if (ret && ret.kind !== 'qa_manager') return false;   // 116: with the QC Supervisor (or the QA Supervisor) until it is back
+  if (ret && ret.kind !== 'qa_manager') return false;   // 126: with the QC Supervisor (or the QA Supervisor) until it is back
   if (r.all_checked != null) return !!r.all_checked;
   const live = (r.assignments || []).filter(a => !a.cancelled);
   return live.length ? live.every(a => a.analysis_status === 'checked') : NO_TEST_STAGES.includes(r.stage);
@@ -2338,7 +2338,8 @@ function viewLabInbox(){
   if (d.error) return labFail('QC inbox', 'QC Laboratory', d.error);
   const q = inboxQ.trim().toLowerCase();
   const tab = INBOX_TABS.find(t => t[0] === inboxTab) || INBOX_TABS[1];
-  const match = r => !q || [r.request_no, r.batch_no, r.product_name].join(' ').toLowerCase().includes(q);
+  const match = r => !q || [r.request_no, r.batch_no, r.product_name, r.qc_number].join(' ').toLowerCase().includes(q);
+  const showQc = !['ipqa', 'waiting'].includes(tab[0]);   // the QC number column: from In the lab on (QC request)
   const rows = tab[2] ? d.requests.filter(tab[2]).filter(match) : [];
   const isSup = hasLabRole('qc_supervisor');
   const me = S && S.me ? S.me.id : null;
@@ -2361,9 +2362,10 @@ function viewLabInbox(){
     : (d.ipqa || []).length ? hiddenBySearch((d.ipqa || []).length)
     : `<div class="card-b">${emptyState('inbox', 'Nothing with IPQA', 'Samples appear here from the moment they are raised until the QA Supervisor approves them.')}</div>`;
   const body = !tab[2] ? ipqaBody : rows.length ? `<div class="tbl-wrap"><table class="tbl">
-      <thead><tr><th>Request</th><th>Product / Batch</th><th>Stage</th><th>Tests</th><th>OOS ${qInfo('Out of specification (OOS) results still open on this request.\nOpen the request to see each one and its investigation.')}</th><th>Status</th><th></th></tr></thead>
+      <thead><tr><th>Request</th>${showQc ? '<th>QC number</th>' : ''}<th>Product / Batch</th><th>Stage</th><th>Tests</th><th>OOS ${qInfo('Out of specification (OOS) results still open on this request.\nOpen the request to see each one and its investigation.')}</th><th>Status</th><th></th></tr></thead>
       <tbody>${rows.map(r => `<tr class="clickable" onclick="go('/lab/request/${r.id}')">
         <td data-label="Request"><div class="req-no">${esc(r.request_no)}</div><div class="tiny muted">${r.qa_signed_at ? 'QA approved ' + relTime(r.qa_signed_at) : r.ipqa_signed_at ? 'IPQA sampled ' + relTime(r.ipqa_signed_at) + ', no QA review (' + esc(r.stage) + ')' : 'sent straight to QC (' + esc(r.stage) + ')'}</div></td>
+        ${showQc ? `<td data-label="QC number">${r.qc_number ? `<span class="mono strong">${esc(r.qc_number)}</span>` : '<span class="muted small">Not assigned</span>'}</td>` : ''}
         <td data-label="Product / Batch"><div class="strong">${esc(r.product_name)}</div><div class="tiny muted mono">${esc(r.batch_no)}</div></td>
         <td data-label="Stage"><span class="chip">${esc(r.stage)}</span></td>
         <td data-label="Tests">${testsCell(r)}</td>
@@ -2392,7 +2394,7 @@ function viewLabInbox(){
       <div class="card">
         <div class="card-b filter-bar" style="border-bottom:1px solid var(--line-2);padding:14px 18px"><div class="row">
           <div class="search filter-search"><span class="ic">${I.search}</span>
-            <input class="inp" id="inboxQ" autocomplete="off" name="okl-inbox-search" style="padding-left:34px;border-radius:20px" placeholder="Search request, batch or product" value="${esc(inboxQ)}"></div>
+            <input class="inp" id="inboxQ" autocomplete="off" name="okl-inbox-search" style="padding-left:34px;border-radius:20px" placeholder="Search request, QC number, batch or product" value="${esc(inboxQ)}"></div>
           ${!isSup ? `<div class="hint">${I.info}<span>Receiving and assigning needs the QC Supervisor sign-off.</span></div>` : ''}
         </div></div>
         ${qcmNote}${body}
@@ -2406,7 +2408,7 @@ function viewLabInbox(){
 
 // stages QC receives but does not test (QC, 29 Oct 2026)
 const NO_TEST_STAGES = ['Compression'];
-// 116: first the batch details, then Receive (opens the assignment step) or Return to QA Supervisor
+// 126: first the batch details, then Receive (opens the assignment step) or Return to QA Supervisor
 function labReceive(id){
   if (!labCache['/inbox'] || labCache['/inbox'].error){
     api(LAB + '/inbox').then(dd => { labCache['/inbox'] = dd; labReceive(id); }).catch(e => toast('Could not load the analysts', e.message, 'err'));
@@ -2464,7 +2466,7 @@ function labReceiveSign(id){
   });
 }
 
-// 117: "Start it" on the batch page starts the worksheet for that test and opens it
+// 127: "Start it" on the batch page starts the worksheet for that test and opens it
 async function labStartHere(assignmentId){
   try {
     const res = await labPost('/worksheet/create', { assignment_ids: [assignmentId] });
@@ -2480,7 +2482,7 @@ function labNextSteps(r){
   const step = (text, btn) => out.push(`<div class="next-step">${I.info}<span>${text}</span>${btn || ''}</div>`);
   const btn = (label, href) => `<a class="btn btn-primary btn-sm" href="#${href}">${esc(label)}</a>`;
   if (['pending_qc_notify', 'sent_to_qc'].includes(st)) step('Next: the <b>QC Supervisor</b> receives the sample and assigns the tests.');
-  const ret = labOpenReturn(r);   // 116
+  const ret = labOpenReturn(r);   // 126
   if (st === 'returned_to_qa') step(`Returned to the <b>QA Supervisor</b> by ${esc(ret ? ret.by : 'QC')} to correct the request${ret ? ': <i>' + esc(ret.comment) + '</i>' : ''}. They correct it and send it to QC again${ret && ret.from_status === 'qc_received' ? ' (back into the lab with its tests)' : ''}.`);
   if (QA_APPROVES.includes(r.stage) && ['qc_received', 'qc_released'].includes(st) && !r.qc_approved_at)
     step('For Finished Product, the <b>QA Manager</b> approves for production when approving the batch after the QC Manager\'s review (<b>released</b>). That updates the shop floor app (Secondary packing) and notifies the supervisors on WhatsApp.');
@@ -2512,7 +2514,7 @@ function labNextSteps(r){
   return out.length ? `<div class="card" style="margin-bottom:16px"><div class="card-h"><h3>What happens next</h3></div><div class="card-b">${out.join('')}</div></div>` : '';
 }
 function viewLabRequest(id){
-  labLastBatch = String(id);   // 119: a check signed on a worksheet comes back here
+  labLastBatch = String(id);   // 129: a check signed on a worksheet comes back here
   const d = labGet('/request?id=' + id);
   if (!d) return labWait('Batch', 'QC Laboratory');
   if (d.error) return labFail('Batch', 'QC Laboratory', d.error);
@@ -2531,7 +2533,7 @@ function viewLabRequest(id){
     acts.push(`<button class="btn ${hasLabRole('qc_manager') ? 'btn-ghost' : 'btn-primary'}" onclick="labAssignQcNumber(${r.id})">Assign QC number</button>`);
   if (canApproveProduction(r) && ['qc_received', 'qc_released'].includes(st) && !r.qc_approved_at)
     acts.push(`<button class="btn btn-primary" onclick="labApprove(${r.id})">${I.check || ''} Approve for production</button>`);
-  // 116: the review button exists only once the QC Supervisor has checked every test (and the batch is not returned)
+  // 126: the review button exists only once the QC Supervisor has checked every test (and the batch is not returned)
   if (hasLabRole('qc_manager') && labWaitsForQcm(r)) acts.push(`<button class="btn btn-primary" onclick="labDecide(${r.id})">Review (QC Manager)</button>`);
   if (hasLabRole('qa_manager') && ['qc_released', 'qc_not_released'].includes(st)){
     acts.push(`<button class="btn btn-primary" onclick="labQaAck(${r.id})">${qaApproves(r) ? 'Approve, and approve for production' : 'Approve'} (QA Manager)</button>`);
@@ -2541,7 +2543,7 @@ function viewLabRequest(id){
   if (hasLabRole('qc_supervisor') && openRet && openRet.kind === 'qc_manager' && !(openRet.analysis_ids || []).length && r.all_checked)
     acts.push(`<button class="btn btn-primary" onclick="labQcsResend(${r.id})">Send back to QC Manager</button>`);
   if (hasLabRole('qc_supervisor') && labCanReturnToQa(r)) acts.push(`<button class="btn btn-ghost" onclick="labReturnToQa(${r.id})">Return to QA Supervisor</button>`);
-  if (typeof paperBtn === 'function' && r.status !== 'void' && paperBtn(r)) acts.push(paperBtn(r));   // 119: the scan of the paper kept during a downtime
+  if (typeof paperBtn === 'function' && r.status !== 'void' && paperBtn(r)) acts.push(paperBtn(r));   // 129: the scan of the paper kept during a downtime
   // Recall (058): only the person who signed, only until the next person signs (the server checks again)
   const me = S && S.me ? String(S.me.id) : '', ids = r.ids || {}, mine = k => ids[k] != null && String(ids[k]) === me;
   const label = `${r.request_no} - ${r.product_name} ${r.batch_no}`;
@@ -2635,7 +2637,7 @@ function labDecide(id){
   const fails = (r.results || []).filter(x => x.pass === false).length;
   const sheets = [...new Map(r.assignments.filter(a => !a.cancelled && a.analysis_id).map(a => [a.analysis_id, a])).values()];
   const last = (r.returns || []).filter(x => x.resolved_at && ['qc_manager', 'qa_manager'].includes(x.kind)).slice(-1)[0];
-  // 116: what changed since the last return (worksheets submitted or checked after it)
+  // 126: what changed since the last return (worksheets submitted or checked after it)
   const since = last ? sheets.filter(a => [a.performed_at, a.checked_at].some(t => t && new Date(t) > new Date(last.at))) : [];
   signDialog({
     title: 'QC Manager review', sub: `${r.request_no} - ${r.product_name} batch ${r.batch_no}`, ok: 'Sign',
@@ -2648,7 +2650,7 @@ function labDecide(id){
         <label class="radio-card"><input type="radio" name="dec" value="not_released" ${fails ? 'checked' : ''}> Not released</label>
         <label class="radio-card"><input type="radio" name="dec" value="return"> Return to QC Supervisor</label></div>
       <div id="dcRet" class="hide" style="margin-bottom:12px"><div class="small" style="margin-bottom:6px">Tick the tests it concerns (optional). Ticked tests go back to the QC Supervisor to check again; the others stay checked.</div>
-        ${sheets.map(a => { const lk = (r.ws_locked || {})[a.analysis_id];   // 119: a worksheet shared with a batch already reviewed is locked
+        ${sheets.map(a => { const lk = (r.ws_locked || {})[a.analysis_id];   // 129: a worksheet shared with a batch already reviewed is locked
           return `<label class="small" style="display:flex;gap:8px;align-items:flex-start;margin:4px 0${lk ? ';opacity:.75' : ''}"><input type="checkbox" data-ret="${a.analysis_id}" ${lk ? 'disabled' : ''} style="margin-top:2px"> <span>${esc(TEST_TYPES[a.test_type] || a.test_type)} - worksheet #${a.analysis_id} (${esc(a.analyst)})${lk
             ? `<br><span class="tiny muted">Cannot be ticked: this one worksheet was also used for batch ${esc(lk)}, which you have already reviewed, so its results are locked. If something is wrong in it, write it in the comment.</span>` : ''}</span></label>`; }).join('')}</div>
       <div class="field"><label for="dcCom" id="dcComL">Comments</label><textarea class="inp" id="dcCom" rows="2"></textarea></div>`,
@@ -2759,7 +2761,7 @@ function labQaAck(id){
   });
 }
 
-/* ---- 116: returns between the gates ---- */
+/* ---- 126: returns between the gates ---- */
 // after a return the person goes back where they were (or to the inbox)
 let labLastBatch = null;
 function labAfterReturn(){ labClear(); if (typeof refreshPending === 'function') refreshPending(); if (history.length > 1) history.back(); else go('/lab/inbox'); }
@@ -2865,7 +2867,7 @@ function wsInit(d){
   const a = d.analysis;
   noteTplDp(d.templates);
   ws = { id: a.id, src: d, ctx: d, inputs: JSON.parse(JSON.stringify(a.inputs || {})), calc: a.calc || null, dirty: false, timer: null,
-         run: { equipment_id: a.equipment_id || '', reagents: a.reagents || '', started_at: a.started_at || '' },   // 102: start = date and time; the end is the submit
+         run: { equipment_ids: wsEqIds(a), equipment_na: !!a.equipment_na, reagents: a.reagents || '', started_at: a.started_at || '' },   // 102: start = date and time; the end is the submit; 130: several instruments or Not applicable
          tab: ws && ws.id === a.id ? ws.tab : (d.templates[0] || {}).id };
   ws.savedApis = JSON.parse(JSON.stringify((a.inputs || {}).apis || {}));   // the standards as last saved (a change needs a reason)
   wsEnsure();
@@ -3348,8 +3350,7 @@ function viewLabWorksheet(id){
       ${wsProductionApprovals(d)}
       <div class="grid g2" style="margin-bottom:16px;align-items:start">
         <div class="card"><div class="card-h"><div><h3>Run details</h3><div class="sub">Every field on this worksheet is required to submit</div></div></div><div class="card-b"><div class="grid g2">
-          ${['microbiology', 'identification'].includes(a.test_type) ? '' : `<div class="field"><label>Instrument</label><select class="inp${wsMiss(ws.run.equipment_id)}" data-r="equipment_id" ${edit ? '' : 'disabled'}><option value="">Choose...</option>
-            ${d.equipment.map(q => `<option value="${q.id}" ${String(ws.run.equipment_id) === String(q.id) ? 'selected' : ''}>${esc(q.eq_no)} ${esc(q.eq_type || '')}</option>`).join('')}</select></div>
+          ${['microbiology', 'identification'].includes(a.test_type) ? '' : `${wsEqField(d, edit)}
           <div class="field"><label>Mobile phase / reagent lots</label><input class="inp${wsMiss(ws.run.reagents)}" data-r="reagents" value="${esc(ws.run.reagents)}" ${edit ? '' : 'disabled'} placeholder="separate them with commas">
             ${edit && (d.reagent_sources || []).length ? `<select class="inp" id="wsReuseReagents" aria-label="Reuse previous mobile phase or reagent lots"><option value="">Reuse a previous entry...</option>${d.reagent_sources.map(s => `<option value="${s.analysis_id}">#${s.analysis_id} - ${esc(s.started_on || '')} - ${esc(s.analyst)}: ${esc(s.reagents)}</option>`).join('')}</select><div class="tiny muted">Confirm the preparation and lots are still suitable before reuse.</div>` : ''}
             <div id="wsReagents" style="margin-top:6px">${reagentChips(ws.run.reagents)}</div></div>`}
@@ -3384,6 +3385,9 @@ function viewLabWorksheet(id){
       </div>`,
     bind(){
       wsBindInputs();
+      const eqAdd = $('#wsEqAdd'), eqNa = $('#wsEqNa');   // 130
+      if (eqAdd) eqAdd.onchange = () => { if (eqAdd.value){ ws.run.equipment_ids = ws.run.equipment_ids.concat(String(eqAdd.value)); ws.run.equipment_na = false; ws.dirty = true; render(); } };
+      if (eqNa) eqNa.onchange = () => { ws.run.equipment_na = eqNa.checked; ws.dirty = true; render(); };
       $$('[data-r]').forEach(el => el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => { ws.run[el.dataset.r] = el.value; ws.dirty = true; wsUnmark(el);
         if (el.dataset.r === 'reagents'){ const box = $('#wsReagents'); if (box) box.innerHTML = reagentChips(el.value); } }));
       const reuse = $('#wsReuseReagents');
@@ -3422,6 +3426,21 @@ function wsBindInputs(){
 }
 // reagents / mobile phase lots: typed with commas, shown one per item (058); stored as typed
 const reagentList = s => String(s || '').split(/[,;\n]+/).map(x => x.trim()).filter(Boolean);
+/* 130 (8 Dec 2026, user): "Equipment used": the QC Analyst picks one or more instruments, or Not applicable (no equipment used).
+   equipment_ids keeps the order picked; an older worksheet has its one equipment_id. */
+function wsEqIds(a){ return ((a.equipment_ids || []).length ? a.equipment_ids : (a.equipment_id ? [a.equipment_id] : [])).map(String); }
+function eqName(list, id){ const q = (list || []).find(x => String(x.id) === String(id)); return q ? (q.eq_no + ' ' + (q.eq_type || '')).trim() : '#' + id; }
+function eqText(d, a){ if (a.equipment_na) return 'Not applicable'; const ids = wsEqIds(a); return ids.length ? ids.map(id => eqName(d.equipment, id)).join(', ') : '--'; }
+function wsEqField(d, edit){
+  const ids = ws.run.equipment_ids, na = ws.run.equipment_na, miss = ws.showMissing && wsEditable() && !ids.length && !na;
+  return `<div class="field"><label>Equipment used ${qInfo('Every instrument you used for this analysis: pick one, then add more if you used more.\nTick Not applicable when no equipment was used.')}</label>
+    <div id="wsEqBox" style="${miss ? 'border:1px solid var(--danger);border-radius:8px;padding:6px' : ''}">
+      <div id="wsEqList">${ids.map(id => `<span class="chip" style="margin:0 4px 4px 0">${esc(eqName(d.equipment, id))}${edit ? ` <a href="javascript:void 0" onclick="wsEqDel('${esc(id)}')" aria-label="Remove ${esc(eqName(d.equipment, id))}" style="margin-left:4px;text-decoration:none">&times;</a>` : ''}</span>`).join('')}${!edit && !ids.length && !na ? '<span class="muted">--</span>' : ''}</div>
+      ${edit && !na ? `<select class="inp" id="wsEqAdd" aria-label="Add equipment"><option value="">${ids.length ? 'Add another instrument...' : 'Choose...'}</option>${d.equipment.filter(q => !ids.includes(String(q.id))).map(q => `<option value="${q.id}">${esc(q.eq_no)} ${esc(q.eq_type || '')}</option>`).join('')}</select>` : ''}
+      <label class="small" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="wsEqNa" ${na ? 'checked' : ''} ${edit && !ids.length ? '' : 'disabled'}> Not applicable (no equipment used)</label>
+    </div></div>`;
+}
+function wsEqDel(id){ ws.run.equipment_ids = ws.run.equipment_ids.filter(x => x !== String(id)); ws.dirty = true; render(); }
 function reagentChips(s){ return reagentList(s).map(x => `<span class="chip" style="margin:0 4px 4px 0">${esc(x)}</span>`).join(''); }
 function wsTab(tid){ ws.tab = tid; render(); }
 function wsUnmark(el){ if (String(el.value).trim() !== '') el.classList.remove('err'); }
@@ -3599,7 +3618,8 @@ function wsPaintSusp(t, r, rs, si, m){
   return false;
 }
 function wsBody(extra){
-  return Object.assign({ analysis_id: ws.id, inputs: ws.inputs, equipment_id: ws.run.equipment_id, reagents: ws.run.reagents,
+  return Object.assign({ analysis_id: ws.id, inputs: ws.inputs, equipment_ids: ws.run.equipment_ids, equipment_na: ws.run.equipment_na,   // 130
+                         equipment_id: ws.run.equipment_ids[0] || '', reagents: ws.run.reagents,
                          started_at: ws.run.started_at }, extra || {});
 }
 async function wsSave(){
@@ -3623,8 +3643,9 @@ function wsSubmit(){
   const returned = ws.ctx.analysis.status === 'returned';
   // 065: microbiology has no instrument and no reagent lots; 102: nor has identification (Complies / Does not comply only)
   const norun = ['microbiology', 'identification'].includes(ws.ctx.analysis.test_type);
-  const run = [...(norun ? [] : [['equipment_id', 'instrument'], ['reagents', 'mobile phase / reagent lots']]),
+  const run = [...(norun ? [] : [['reagents', 'mobile phase / reagent lots']]),
                ['started_at', 'start date and time']].filter(([k]) => !String(ws.run[k] || '').trim()).map(([, l]) => l);
+  if (!norun && !ws.run.equipment_ids.length && !ws.run.equipment_na) run.unshift('equipment used (or tick Not applicable)');   // 130
   const calcOk = (ws.calc || {}).ok;
   if (run.length || !calcOk){
     ws.showMissing = true; render();
@@ -3662,7 +3683,7 @@ function wsCheck(){
       if (act === 'return' && !reason) throw new Error('Say why it is returned.');
       await labPost('/worksheet/check', { analysis_id: ws.id, password, action: act, reason, seen: labSeen('/worksheet?id=' + ws.id) });
       toast(act === 'check' ? 'Checked' : 'Returned to the analyst', `Worksheet #${ws.id}`, 'ok');
-      // 119 (user): back to the batch, to pick the next worksheet (the batch this was opened from, else its first batch)
+      // 129 (user): back to the batch, to pick the next worksheet (the batch this was opened from, else its first batch)
       const ids = ((ws.ctx || {}).samples || []).map(x => String(x.request_id)).filter(Boolean);
       const to = ids.includes(labLastBatch) ? labLastBatch : ids[0];
       labClear(); if (typeof refreshPending === 'function') refreshPending();
@@ -3848,7 +3869,7 @@ async function labDownloadTestZip(button){
 }
 
 /* ============================================================ OOS log ============================================================ */
-// 116: every OOS entry stays in the log: Open, Closed (reason + CAPA) or Invalidated (reason); QC results and IPQA results
+// 126: every OOS entry stays in the log: Open, Closed (reason + CAPA) or Invalidated (reason); QC results and IPQA results
 let oosF = { status: '', source: '', stage: '', product: '', q: '' };
 const OOS_STATUS = { open: ['Open', 'b-danger'], closed: ['Closed', 'b-slate'], invalidated: ['Invalidated', 'b-info'] };
 function oosCanAct(e){
@@ -3925,12 +3946,15 @@ function viewLabMaster(){
   if (d.roles && !S.lab) S.signRoles = d.roles;
   if (mdTab === 'changes') mdTab = 'approvals';   // the old tab name (links, tests)
   const qcs = isStarter(), qcm = hasLabRole('qc_manager'), qam = hasLabRole('qa_manager');
-  const mdTabOk = k => oklTabOk('qsync.master.' + k);   // 118: each tab has its own access line
+  const mdTabOk = k => oklTabOk('qsync.master.' + k);   // 128: each tab has its own access line
   const ap = mdApprovalItems(d);
   const mine = ap.filter(x => x.forMe).length;
   // a link from My approvals or an e-mail: #/lab/master?open=tpl:12 / chg:5 opens that item once (the sign dialog when it is yours)
   const open = (/[?&]open=((?:tpl|chg):\d+)/.exec(currentPath()) || [])[1];
   if (open && open !== mdOpened){ mdOpened = open; mdTab = 'approvals'; setTimeout(() => { mdOpenItem(open); try { history.replaceState(null, '', '#/lab/master'); } catch (e) { /* ignore */ } }, 50); }
+  // 130: #/lab/master?tab=history (the system review's links) opens that tab once
+  const tabQ = (/[?&]tab=(products|standards|equipment|templates|approvals|history)\b/.exec(currentPath()) || [])[1];
+  if (tabQ){ mdTab = tabQ; try { history.replaceState(null, '', '#/lab/master'); } catch (e) { /* ignore */ } }
   const tabs = [['products', 'Products and specs', 0], ['standards', 'Working standards', 0], ['equipment', 'Equipment', 0], ['templates', 'Method templates', 0],
                 ['approvals', `Approvals${ap.length ? ` (${ap.length} open)` : ''}`, mine], ['history', 'History', 0]].filter(t => mdTabOk(t[0]));
   if (!tabs.length) return { title:'Lab master data', crumb:'Administration', html: pageHead('Lab master data', '') + oklTabDenied('any Lab master data tab') };
@@ -3945,7 +3969,7 @@ function viewLabMaster(){
         <td>${fmtDate(w.expiry_date)}</td><td>${w.usable_today ? '<span class="badge b-ok">Yes</span>' : `<span class="badge b-danger">${!w.active ? 'Inactive' : w.expiry_date ? 'Expired' : 'No expiry date'}</span>`}</td>
         <td style="text-align:right">${qcs ? `<button class="btn btn-ghost btn-sm" onclick="mdStandard(${w.id})">${I.edit} Request change</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
   } else if (mdTab === 'equipment'){
-    const ed = hasLabRole('qc_supervisor');   // 117: a change request, started by the QC Supervisor, approved by the QC Manager
+    const ed = hasLabRole('qc_supervisor');   // 127: a change request, started by the QC Supervisor, approved by the QC Manager
     body = `<div class="card"><div class="card-h"><div><h3>Equipment</h3><div class="sub">Adding or changing equipment is a change request: the QC Supervisor starts it, the QC Manager approves it.</div></div>${ed ? `<button class="btn btn-primary btn-sm" onclick="mdEquipment()">${I.plus} Add equipment</button>` : ''}</div>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Number</th><th>Type</th><th>Description</th><th>Calibration due</th><th>Active</th><th></th></tr></thead><tbody>
       ${d.equipment.map(q => `<tr><td class="mono strong">${esc(q.eq_no)}</td><td>${esc(q.eq_type || '')}</td><td class="small">${esc(q.description || '')}</td><td>${fmtDate(q.calibration_due)}</td>
@@ -4062,7 +4086,7 @@ function tplActions(t, d, inModal){
     b.push(`<button class="btn btn-ghost btn-sm" onclick="${close}mdTemplate(${t.id},'edit')">${I.edit} Edit</button>`);
     b.push(`<button class="btn btn-primary btn-sm" onclick="${close}mdTplSubmit(${t.id})">Send for review</button>`);
   }
-  // 117: a draft never sent for approval can be deleted (no reason asked)
+  // 127: a draft never sent for approval can be deleted (no reason asked)
   if (t.stage_of_change === 'draft' && (qcs || t.drafted_by_id === d.me)) b.push(`<button class="btn btn-ghost btn-sm" style="color:var(--danger)" onclick="${close}mdTplDelete(${t.id})">Delete draft</button>`);
   if (t.stage_of_change === 'in_review' && qcm && t.drafted_by_id !== d.me) b.push(`<button class="btn btn-primary btn-sm" onclick="${close}mdTplReview(${t.id})">Approve</button>`);
   if (t.stage_of_change === 'in_review' && t.drafted_by_id === d.me) b.push(recallBtn('template', t.id, `${t.api} v${t.version}`, true));
@@ -4354,7 +4378,7 @@ function mdTplReview(id){
 }
 // ---- changes to standards and products
 const limitText = x => esc(x.spec_text || [x.spec_min, x.spec_max].map(v => (v === '' || v == null ? '--' : v)).join(' to '));
-const CHG_KIND = { standard: 'Working standard', equipment: 'Equipment', product: 'Product' };   // 117
+const CHG_KIND = { standard: 'Working standard', equipment: 'Equipment', product: 'Product' };   // 127
 function chgText(c){
   const P = c.payload || {};
   if (c.kind === 'equipment') return `<table class="tbl"><tbody>${[['Number', P.eq_no], ['Type', P.eq_type], ['Description', P.description], ['Calibration due', P.calibration_due ? fmtDate(P.calibration_due) : 'not entered'],
@@ -4391,7 +4415,7 @@ function chgDecide(id){
 function chgResend(id){
   const c = (labCache['/masterdata'].changes || []).find(x => x.id === id); if (!c) return;
   if (c.kind === 'standard') return mdStandard(null, Object.assign({}, c.payload, { id_change: c.id }));
-  if (c.kind === 'equipment') return mdEquipment(null, Object.assign({}, c.payload, { id_change: c.id }));   // 117
+  if (c.kind === 'equipment') return mdEquipment(null, Object.assign({}, c.payload, { id_change: c.id }));   // 127
   productDialog(c);
 }
 // a new product (all its details and specifications), or a returned one corrected
@@ -5040,7 +5064,7 @@ function printWorksheetHtml(d, opt){
   const batchSamples = d.samples.filter(b => !opt.only || opt.only.map(String).includes(String(b.assignment_id)));
   const stages = [...new Set(batchSamples.map(b => b.stage || a.stage))], stageTitle = stages.join(', ') || a.stage;
   const f = formFor(stages.length === 1 ? stages[0] : 'Mixed stages', (d.templates[0] || {}).method_ref);
-  const eq = d.equipment.find(q => String(q.id) === String(a.equipment_id));
+  const eqTxt = eqText(d, a), eq = eqTxt !== '--';   // 130: every instrument, or Not applicable
   const samples = inp.samples || [];
   const show = sm => !opt.only || opt.only.map(String).includes(String(sm.assignment_id));
   const S = !emb || samples.filter(show).length > 1;   // the sample column (several samples of this batch, or the worksheet print)
@@ -5111,7 +5135,7 @@ function printWorksheetHtml(d, opt){
     return html;
   }).join('');
   const norun = ['microbiology', 'identification'].includes(test);
-  const runRow = `<table class="kv">${norun && !eq && !reagentList(a.reagents).length ? '' : `<tr><th>Instrument</th><td>${esc(eq ? eq.eq_no + ' ' + (eq.eq_type || '') : '--')}</td><th>Reagent / mobile phase lots</th><td>${reagentList(a.reagents).length ? reagentList(a.reagents).map(x => esc(x)).join('<br>') : '--'}</td></tr>`}
+  const runRow = `<table class="kv">${norun && !eq && !reagentList(a.reagents).length ? '' : `<tr><th>Equipment used</th><td>${esc(eqTxt)}</td><th>Reagent / mobile phase lots</th><td>${reagentList(a.reagents).length ? reagentList(a.reagents).map(x => esc(x)).join('<br>') : '--'}</td></tr>`}
       <tr><th>Started</th><td>${startedText(a)}</td><th>Ended (submitted)</th><td>${a.performed_at ? fmtDateTime(a.performed_at) : '--'}</td></tr></table>`;
   if (emb) return `<div class="sheet-part"><h3 class="part-title">${esc(TEST_TYPES[test] || test)}</h3>${runRow}${printSharedPart(d, c, inp, samples, show, test, S, sTh, sTd)}${parts}</div>`;
   return `<div class="sheet">
@@ -5237,9 +5261,9 @@ const REPORT_TITLES = { 'Finished Product': 'Finished Product Analysis Report', 
   'Mixing': 'Bulk Analysis Report', 'Compression': 'Core Tablet Analysis Report' };
 const REPORT_FORMAT_NO = 'OKL/QCD/048/A1-00';
 // (m) the letterhead, the title and the document number repeat at the top of every printed page (a table head repeats on each page)
-function reportFrame(title, docNo, body){
+function reportFrame(title, docNo, body, dept){   // 130: dept, for QA's documents (system review, restore certificate)
   return `<div class="sheet"><table class="report-frame"><thead><tr><td>
-      <div class="letterhead">Orange Kalbe Limited - Quality Control Department</div>
+      <div class="letterhead">Orange Kalbe Limited - ${esc(dept || 'Quality Control Department')}</div>
       <div class="sheet-head"><div><h2>${esc(title)}</h2></div><div class="doc">${esc(docNo || '')}</div></div></td></tr></thead>
     <tbody><tr><td>${body}</td></tr></tbody></table></div>`;
 }
@@ -5333,7 +5357,7 @@ function viewLabDetail(id){
   if (sheets.some(x => !x)) return labWait('Reports', 'QC Laboratory');
   const bad = sheets.find(x => x.error);
   if (bad) return labFail('Reports', 'QC Laboratory', bad.error);
-  // 119: returned to the QA Supervisor: say so, and give the QA Supervisor the way to correct it
+  // 129: returned to the QA Supervisor: say so, and give the QA Supervisor the way to correct it
   const rqa = d.request.status === 'returned_to_qa' ? `<div class="notice warn" style="margin-bottom:12px">${I.info} <span><b>Returned by QC to the QA Supervisor</b> to correct the batch details.${typeof hasSignoff === 'function' && hasSignoff('qa_supervisor')
     ? ` <a class="btn btn-primary btn-sm" style="margin-left:8px" href="#/sheet/${d.request.id}">Correct the request</a>` : ''}</span></div>` : '';
   return { title: `Reports - ${d.request.request_no}`, crumb: 'QC Laboratory',

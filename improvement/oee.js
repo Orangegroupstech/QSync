@@ -830,7 +830,7 @@ function namesTab(kind){
     (unk.length && ed ? `<div class="card" style="margin-bottom:14px"><div class="card-h"><div><h3>Not in the list yet (${unk.length})</h3><div class="sub">Found in the months uploaded. Until placed, a machine counts under its sheet and a reason as operational.</div></div></div>
         <div class="card-b">${unknownForm(unk)}<button class="btn btn-primary" id="oeeUnkSave" style="margin-top:10px">Save these names</button></div></div>` : '')
     + `<div class="small muted" style="margin-bottom:10px">${note}</div>
-      <div class="row" style="gap:10px;margin-bottom:10px;flex-wrap:wrap">${filters}<input class="inp" id="setQ" placeholder="Search" value="${esc(OEE.setQ)}" style="max-width:240px"><span class="small muted" style="margin-left:auto">${groups.length} shown</span></div>
+      <div class="row" style="gap:10px;margin-bottom:10px;flex-wrap:wrap">${filters}<input class="inp" id="setQ" placeholder="Search" value="${esc(OEE.setQ)}" style="max-width:240px">${kind === 'reason' && ed ? `<button class="btn btn-primary btn-sm" id="oeeAddReason">${I.plus} Add a reason</button>` : ''}<span class="small muted" style="margin-left:auto">${groups.length} shown</span></div>
       <div class="card"><div class="tbl-wrap"><table class="tbl" style="min-width:760px"><thead><tr>${head}${ed ? '<th></th>' : ''}</tr></thead><tbody>${rows || `<tr><td colspan="7" class="muted">Nothing matches.</td></tr>`}</tbody></table></div></div>`,
     () => {
       const sc = $('#setCat'); if (sc) sc.onchange = () => { OEE.setCat = sc.value; render(); };
@@ -842,7 +842,23 @@ function namesTab(kind){
         if (await saveNames(names)) { toast('Saved', names.length + ' name(s) placed.', 'ok', 3500); reload(); }
       };
       $$('[data-ne]').forEach(b => b.onclick = () => editName(kind, groups[+b.dataset.ne]));
+      const ar = $('#oeeAddReason'); if (ar) ar.onclick = () => addReason();
     });
+}
+// 8 Dec 2026 (user: "I can't add new DT reasons"): a reason that is in no file yet, typed here; Machine issues can then choose it
+function addReason(){
+  const close = openModal({ title: 'Add a downtime reason', size: 'narrow',
+    body: `<div class="field"><label for="arV">Reason</label><input class="inp" id="arV" maxlength="100" placeholder="e.g. Waiting for QC approval"></div>
+      <div class="field"><label for="arG">Category</label><select class="inp" id="arG">${['Operational', 'Machine', 'Planned', 'Idle'].map(v => `<option>${v}</option>`).join('')}</select>
+      <div class="tiny muted">Machine = the machine failed (a job for Engineering). Operational, Planned and Idle = not the machine.</div></div>`,
+    footer: `<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="arOk">Add</button>`,
+    onMount: (wr) => { $('#arOk', wr).onclick = async () => {
+      const v = $('#arV', wr).value.trim().replace(/\s+/g, ' '), g = $('#arG', wr).value;
+      if (v.length < 2) { toast('Not complete', 'Type the reason.', 'warn', 4000); return; }
+      const ck = oeeCompact(v), had = Object.values(OEE.N.reason).find(n => oeeCompact(n.raw) === ck);
+      if (had) { toast('Already in the list', '"' + (had.value || had.raw) + '" is the same reason (capitals, spaces and punctuation do not count).', 'warn', 6000); return; }
+      if (await saveNames([{ kind: 'reason', raw: v, value: v, grp: g }])) { close(); toast('Reason added', v + ' (' + g + ')', 'ok', 3000); reload(); }
+    }; } });
 }
 function editName(kind, x){
   const isR = kind === 'reason';
@@ -893,7 +909,7 @@ PI_HELP.push(['chart', 'OEE dashboard', [
   '<b>BDRB</b>: the weekly report. <b>Week ends on</b> sets the report week (7 days to that day); <b>Weeks shown</b> and <b>Target OEE %</b> (kept on this computer). OEE per week with the target, DT by month, availability / productivity / quality / OEE per week, the downtime by section for the week and the last three weeks. <b>Print / PDF</b> prints it.',
   'Notes: OEE = availability x performance x quality from the summed minutes and pieces; a run over 100% performance counts as 100% (tap the Performance tile for the list). <b>Excel</b> downloads what is on screen.']]);
 PI_HELP.push(['settings', 'Settings', [
-  'Menu > <b>Settings</b>. <b>Downtime reasons</b>: one list, every spelling of a reason together; the category is used for workbooks before August 2026. <b>Machines</b>: Engineering &gt; Equipment, with each machine&#39;s spellings, stage and group (rename a machine or add spellings in Equipment). <b>Products</b>: QSync&#39;s products (solid or liquid from QSync) and the names not counted.',
+  'Menu > <b>Settings</b>. <b>Downtime reasons</b>: one list, every spelling of a reason together; <b>Add a reason</b> puts in one no file has yet (Machine issues can then choose it); the category is used for workbooks before August 2026. <b>Machines</b>: Engineering &gt; Equipment, with each machine&#39;s spellings, stage and group (rename a machine or add spellings in Equipment). <b>Products</b>: QSync&#39;s products (solid or liquid from QSync) and the names not counted.',
   'A name in the files that is not in the lists shows at the top to be placed. <b>RCA rules</b>: how long a stop, or how many repeats in how many days, starts an RCA.']]);
 PI_HELP_PAGE['OEE dashboard'] = '/oee';
 PI_HELP_PAGE['Settings'] = '/settings';
