@@ -4,11 +4,15 @@
    One result column (OK / Not done) instead of Dr, Cl, CC, Oil, CF; a remark only where something was not done or a note
    was written; start, finish and total from the job; signed by the people who did the task (the job's technicians, else
    whoever closed it), with the time it was closed in the console. Opens as its own A4 page: Print, or Save as PDF.
-   pmReportHtml(job, asset) is plain (also used by workflow/tests/pm_report_test.js); pmReportOpen(id) is the button.
+   pmReportHtml(job, asset) is plain; pmReportOpen(id) is the button.
+   132 (11 Dec 2026): the equipment's own form number (AHU F1-01, pre-cooler F2-01, else F1:00); headings per section and per
+   outdoor unit; Done by + Checked by (Engineering supervisor) + Approved by (Engineering Manager) from the console sign-offs;
+   "Plain copy" prints the same page with empty signature and date lines, for signing on paper.
    ============================================================ */
 const PMR_REASONS = { no_material: 'Material not available', no_time: 'No time (production running)', not_needed: 'Not needed this time', other: 'Other' };
-const PMR_SECTIONS = { 'Mechanics': 'Mechanics', 'Electric & air': 'Electric & Air Compressor', 'Auxiliary': 'Auxiliary' };
-const PMR_ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
+const PMR_SECTIONS = { 'Mechanics': 'Mechanics', 'Electric & air': 'Electric & Air Compressor', 'Auxiliary': 'Auxiliary', 'Indoor': 'Indoor unit', 'Outdoor': 'Outdoor unit' };
+const ESIG_TEXT = 'Signed with password';  // the e-signature line under a signer's name
+const PMR_ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
 
 function pmrEsc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 // a moment in Lagos time: { date: '18/06/2026', time: '11:00' }
@@ -33,8 +37,9 @@ function pmReportHtml(j, asset, opts){
   const checks = j.checks || [];
   const sections = [];
   for (const c of checks) {
-    let s = sections.find(x => x.name === c.section);
-    if (!s) sections.push(s = { name: c.section, items: [] });
+    const g = c.group || c.section;   // 132: an AHU's outdoor items have one heading per outdoor unit
+    let s = sections.find(x => x.name === g);
+    if (!s) sections.push(s = { name: g, items: [] });
     s.items.push(c);
   }
   const done = checks.filter(c => c.result === 'done').length, notDone = checks.filter(c => c.result === 'not_done').length, blank = checks.length - done - notDone;
@@ -53,6 +58,10 @@ function pmReportHtml(j, asset, opts){
   const other = j.work_done && j.work_done !== 'PM checklist completed.' ? j.work_done : '';
   const parts = (j.parts || []).filter(p => p.status !== 'cancelled' && !p.reversed_by);
   const made = pmrLagos(opts.now || new Date());
+  const form = j.pm_form_no || (j.approval && j.approval.form_no) || 'OKL/ENG/002/F1:00';
+  const ap = j.approval || null, spvAt = ap && ap.spv_at ? pmrLagos(ap.spv_at) : null, mgrAt = ap && ap.mgr_at ? pmrLagos(ap.mgr_at) : null;
+  const signedLine = (at, txt) => at ? `<div class="when">${txt}, ${pmrEsc(at.date)} ${pmrEsc(at.time)}</div>` : '';
+  const waiting = st => ap && ap.state === st ? '<span class="nd">Waiting</span>' : ap && ap.state === 'returned' ? '<span class="nd">Returned</span>' : '';
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>PM report ${pmrEsc(j.job_id)} - ${pmrEsc(j.asset_name || j.machine_name || '')}</title>
 <style>
 @page{size:A4;margin:12mm}
@@ -82,9 +91,13 @@ tr.bad td{background:#fdf1ef}
 .box td{height:24px}
 .sig td{height:40px}
 .foot{margin-top:10px;font-size:10px;color:#555}
+.signs{width:100%;margin-top:10px}.signs td,.signs th{width:33.3%}.signs td{height:46px}
+.when{font-size:10px;color:#555;margin-top:4px}
+.psig{display:none}body.plain .psig{display:table-row}body.plain .esig{display:none}
+.line{border-bottom:1px solid #555;height:22px;margin-top:6px}
 @media print{body{background:#fff;padding:0}.sheet{border:none;padding:0;max-width:none}.bar{display:none}tr{page-break-inside:avoid}}
 </style></head><body>
-<div class="bar"><button onclick="window.close()">Close</button><button class="p" onclick="window.print()">Print / Save as PDF</button></div>
+<div class="bar"><button onclick="window.close()">Close</button><button id="pl" onclick="document.body.classList.toggle('plain');this.textContent=document.body.classList.contains('plain')?'Console sign-offs':'Plain copy (sign on paper)'">Plain copy (sign on paper)</button><button class="p" onclick="window.print()">Print / Save as PDF</button></div>
 <div class="sheet">
   <div class="head">${opts.logo ? `<img src="${pmrEsc(opts.logo)}" alt="">` : ''}<div class="co">Orange Kalbe Ltd<br>Engineering Dept.</div><h1>PREVENTIVE MAINTENANCE REPORT</h1></div>
   <div class="meta">
@@ -92,9 +105,9 @@ tr.bad td{background:#fdf1ef}
     <div><b>PM date</b>: ${pmrEsc(fi.date || st.date)}</div>
     <div><b>Machine no.</b>: ${pmrEsc(asset.eq_no || j.asset || '')}</div>
     <div><b>Job no.</b>: ${pmrEsc(j.job_id)}</div>
-    <div><b>Location</b>: ${pmrEsc(asset.area || j.area || '')}</div>
+    <div><b>Location</b>: ${pmrEsc([asset.area || j.area, asset.location].filter(Boolean).join(', '))}</div>
     <div><b>Status</b>: ${j.status === 'done' ? 'Finished' : 'Not finished'}</div>
-    <div class="form">OKL/ENG/002/F1:00</div>
+    <div class="form">${pmrEsc(form)}</div>
   </div>
   <table><thead><tr><th>No.</th><th>Item check</th><th>Standard</th><th>Result</th><th>Remarks</th></tr></thead><tbody>${rows || '<tr><td colspan="5">No checklist items.</td></tr>'}</tbody></table>
   <div class="sum">${pmrEsc(summary)}</div>
@@ -105,19 +118,30 @@ tr.bad td{background:#fdf1ef}
       <tr><th>Date</th><th>Time</th><th>Date</th><th>Time</th></tr>
       <tr><td>${pmrEsc(st.date)}</td><td>${pmrEsc(st.time)}</td><td>${pmrEsc(fi.date)}</td><td>${pmrEsc(fi.time)}</td></tr>
       <tr><th>Total</th><td colspan="3"><b>${pmrEsc(pmrTotal(j.started_at, j.finished_at))}</b></td></tr></table>
-    <table class="sig"><tr><th>Done by (technician${signers.length === 1 ? '' : 's'})</th></tr>
-      <tr><td>${signers.length ? signers.map(pmrEsc).join('<br>') : '<span style="color:#b3261e">No one recorded on the job</span>'}
-        ${j.finished_at && signers.length ? `<div style="font-size:10px;color:#555;margin-top:4px">Signed in the OKL console when the job was closed, ${pmrEsc(fi.date)} ${pmrEsc(fi.time)}${j.closed_by && people.length ? ', closed by ' + pmrEsc(j.closed_by) : ''}.</div>` : ''}</td></tr></table>
+    <div></div>
   </div>
+  <table class="signs"><tr><th>Done by (technician${signers.length === 1 ? '' : 's'})</th><th>Checked by (Engineering supervisor)</th><th>Approved by (Engineering Manager)</th></tr>
+    <tr class="esig"><td>${signers.length ? signers.map(pmrEsc).join('<br>') : '<span class="nd">No one recorded on the job</span>'}
+        ${j.finished_at && signers.length ? `<div class="when">Signed in the OKL console when the job was closed, ${pmrEsc(fi.date)} ${pmrEsc(fi.time)}${j.closed_by && people.length ? ', closed by ' + pmrEsc(j.closed_by) : ''}.</div>` : ''}</td>
+      <td>${ap ? (ap.spv_by ? pmrEsc(ap.spv_by) + signedLine(spvAt, ap.spv_filled ? 'Filled it as supervisor' : ESIG_TEXT) : ap.mgr_at || ap.state === 'mgr' ? '<span class="when">Not needed: filled by a supervisor</span>' : waiting('spv')) : '<span class="when">Before console sign-offs</span>'}</td>
+      <td>${ap ? (ap.mgr_by && ap.mgr_at ? pmrEsc(ap.mgr_by) + signedLine(mgrAt, ESIG_TEXT) : waiting('mgr') || waiting('spv')) : '<span class="when">Before console sign-offs</span>'}</td></tr>
+    <tr class="psig"><td>${signers.map(pmrEsc).join('<br>')}<div class="line"></div><div class="when">Signature / date</div></td>
+      <td>${pmrEsc(ap && ap.spv_by || '')}<div class="line"></div><div class="when">Signature / date</div></td>
+      <td>${pmrEsc(ap && ap.mgr_by || '')}<div class="line"></div><div class="when">Signature / date</div></td></tr></table>
   <div class="foot">Printed from the OKL console on ${pmrEsc(made.date)} ${pmrEsc(made.time)}. The record is job ${pmrEsc(j.job_id)} in Engineering &gt; Calls and jobs; this page is a copy of it.</div>
 </div></body></html>`;
 }
 
-function pmReportOpen(id){
-  const j = (typeof JB !== 'undefined' && JB.one) ? JB.one[id] : null;
-  if (!j) return;
-  const w = window.open('', '_blank');
+async function pmReportOpen(id){
+  let j = (typeof JB !== 'undefined' && JB.one) ? JB.one[id] : null;
+  const w = window.open('', '_blank');   // opened at once (a pop-up opened after waiting is blocked)
   if (!w) { toast('The report did not open', 'Allow pop-ups for this site, then try again.', 'warn', 6000); return; }
+  if (!j) {   // 133: from PM History (Print report) the PM is not loaded yet
+    w.document.write('<p style="font:14px sans-serif;padding:20px">Loading the PM report...</p>');
+    try { const r = await api('/webhook/engineering/api/jobs/one?id=' + encodeURIComponent(id)); j = r.job; if (j && typeof JB !== 'undefined' && JB.one) JB.one[id] = j; }
+    catch (err) { w.document.body.innerHTML = '<p style="font:14px sans-serif;padding:20px">Could not load the PM: ' + pmrEsc(err.message) + '</p>'; return; }
+    if (!j) { w.document.body.innerHTML = '<p style="font:14px sans-serif;padding:20px">That PM was not found.</p>'; return; }
+  }
   w.document.open();
   w.document.write(pmReportHtml(j, typeof eqByCode === 'function' ? eqByCode(j.asset) : null, { logo: new URL('../logo.png', location.href).href }));
   w.document.close();

@@ -176,7 +176,7 @@ function pageOf(path){
   const hit = PAGES.find(([pre]) => p === pre || p.startsWith(pre + '/'));
   return hit ? hit[1] : 'qsync';
 }
-function canOpen(path){ return /^\/(help|my-approvals|ipqa|ipqa-new|qa|compression)(\/|\?|$)/.test(String(path == null ? currentPath() : path)) ? true : !!levelOf(pageOf(path)); }   // How to use: everyone
+function canOpen(path){ return /^\/(help|my-approvals|ipqa|ipqa-new|qa|compression|coa|brc|backup-files)(\/|\?|$)/.test(String(path == null ? currentPath() : path)) ? true : !!levelOf(pageOf(path)); }   // How to use: everyone
 function canRaiseRequest(){ return ['submit', 'edit'].includes(levelOf('qsync.requests')); }
 function noAccess(){
   try { sessionStorage.setItem('okl.notice', 'You do not have access to QSync. Ask an admin if you need it.'); } catch(e) { /* ignore */ }
@@ -551,7 +551,7 @@ function viewNewRequest(){
   if (!canRaiseRequest()) return { title:'New test request', crumb:'Workspace', html:`<div class="card"><div class="card-b">${emptyState('lock','View-only access','Raising a test request needs "submit" access to Test requests. Ask an admin to grant it in User Management.')}</div></div>` };
   // the one form shared with the Production console (frontend/testrequest.js)
   const pg = oklTestRequest.page({ api: API_BASE, products: (S && S.products) || [], icons: I, toast, pageHead, cancelHref: '#/requests',
-    onDone: async () => { await bootstrap(); rqReset(); go('/requests'); } });
+    onDone: async () => { await bootstrap(); rqReset(); location.replace('#/requests'); } });   // 133: Back does not reopen the sent form
   return { title:'New test request', crumb:'Workspace', html: pg.html, bind: pg.bind };
 }
 
@@ -573,7 +573,8 @@ async function rqLoad(more){
   if (!more) RQ = { key, rows: [], total: null, next: null, busy: true, error: '' }; else RQ.busy = true;
   render();
   try {
-    const d = await api('/webhook/admin/api/requests?' + rqParams(more && RQ.next ? { after_t: RQ.next.t, after_id: RQ.next.id } : {}).toString());
+    const nx = more && RQ.next ? (RQ.next.offset != null ? { offset: RQ.next.offset } : { after_t: RQ.next.t, after_id: RQ.next.id }) : {};   // 134: a column sort pages by position
+    const d = await api('/webhook/admin/api/requests?' + rqParams(nx).toString());
     if (!RQ || RQ.key !== key) return;                    // the filters changed meanwhile: that answer is for an old list
     RQ.rows = RQ.rows.concat(d.rows || []); RQ.total = d.total; RQ.next = d.next || null; RQ.busy = false;
   } catch (e) { if (RQ && RQ.key === key) { RQ.busy = false; RQ.error = e.message; } }
@@ -589,6 +590,16 @@ function resultBadge(r){
   if (ev === null) return `<span class="badge b-slate">Not tested</span>`;
   return ev === 'pass' ? `<span class="badge b-ok">${I.check} IPQA pass</span>` : `<span class="badge b-danger">${I.x} IPQA out of spec</span>`;   // IPQA checks only: QC results show on the batch pages
 }
+// 134 (user): click a heading to sort the whole list (on the server, so it holds across "Show 50 more"); again = the other way
+function rqTh(col, label){
+  const m = /^(\w+)_(asc|desc)$/.exec(listState.sort || ''), on = m && m[1] === col;
+  return `<th class="th-sort" onclick="rqSortBy('${col}')" title="Sort by ${esc(label)}">${esc(label)}<span class="arr">${on ? (m[2] === 'asc' ? '▲' : '▼') : '↕'}</span></th>`;
+}
+function rqSortBy(col){
+  const m = /^(\w+)_(asc|desc)$/.exec(listState.sort || '');
+  listState.sort = col + '_' + (m && m[1] === col && m[2] === (col === 'updated' ? 'desc' : 'asc') ? (col === 'updated' ? 'asc' : 'desc') : (col === 'updated' ? 'desc' : 'asc'));
+  render();
+}
 function viewRequests(){
   const want = rqParams().toString();
   if (!RQ || RQ.key !== want) setTimeout(() => { if (!RQ || RQ.key !== rqParams().toString()) rqLoad(false); }, 0);
@@ -599,7 +610,7 @@ function viewRequests(){
   const resultOptions = [['pass','IPQA pass'],['fail','IPQA out of spec'],['untested','Not tested']]
     .map(([k,label]) => `<option value="${k}" ${listState.result===k?'selected':''}>${label}</option>`).join('');
   const years = S.request_years || yearsFromDates(S.requests, 'createdAt');
-  const sortOptions = [['updated','Recently updated'],['created','Newest first'],['oldest','Oldest first']]
+  const sortOptions = [['updated','Recently updated'],['created','Newest first'],['oldest','Oldest first']].concat(/_(asc|desc)$/.test(listState.sort) ? [[listState.sort, 'By the column heading']] : [])
     .map(([k,label]) => `<option value="${k}" ${listState.sort===k?'selected':''}>${label}</option>`).join('');
   const loading = !RQ || RQ.key !== want || (RQ.busy && !rows.length);
   const more = RQ && RQ.next ? `<button class="btn btn-ghost btn-sm" ${RQ.busy ? 'disabled' : ''} onclick="rqLoad(true)">${RQ.busy ? 'Loading...' : 'Show 50 more'}</button>` : '';
@@ -607,7 +618,7 @@ function viewRequests(){
   const body = RQ && RQ.error ? `<div class="card-b">${emptyState('alert', 'Could not load the requests', esc(RQ.error), '<button class="btn btn-primary" onclick="rqLoad(false)">Try again</button>')}</div>`
     : loading ? `<div class="card-b small muted">Loading...</div>`
     : rows.length ? `<div class="tbl-wrap"><table class="tbl" data-nopage data-nosort>
-      <thead><tr><th>Request</th><th>Product / Batch</th><th>Stage</th><th>Status</th><th>IPQA result</th><th>Updated</th><th></th></tr></thead>
+      <thead><tr>${rqTh('request', 'Request')}${rqTh('product', 'Product / Batch')}${rqTh('stage', 'Stage')}${rqTh('status', 'Status')}<th>IPQA result</th>${rqTh('updated', 'Updated')}<th></th></tr></thead>
       <tbody>${rows.map(r => `
         <tr class="clickable" onclick="go('/sheet/${r.id}')">
           <td data-label="Request"><div class="req-no">${esc(r.requestNo)}</div></td>
@@ -860,13 +871,13 @@ function reportsTimingHtml(d){
   const t = d.timing || {}, steps = (t.steps || []).filter(s => s.key !== 'total'), total = (t.steps || []).find(s => s.key === 'total') || {};
   const max = Math.max(1, ...steps.map(s => Number(s.avg_h) || 0));
   return `<div class="grid g4" style="margin-bottom:16px">
-      <div class="stat acc-info"><div class="lbl">Whole cycle, average ${qInfo('From the request (or Production\'s sign-off) to the QA Manager\'s approval, for batches that got there.\nClock hours: nights and weekends count.')}</div><div class="val" style="font-size:22px">${hrs(total.avg_h)}</div><div class="meta">request to QA Manager approval, ${total.n || 0} batches</div></div>
-      <div class="stat acc-info"><div class="lbl">Whole cycle, median ${qInfo('The middle batch: half were faster, half slower.\nOne very slow batch pulls the average up but hardly moves the median.')}</div><div class="val" style="font-size:22px">${hrs(total.median_h)}</div><div class="meta">half the batches are faster</div></div>
-      <div class="stat acc-warn"><div class="lbl">Longest</div><div class="val" style="font-size:22px">${hrs(total.max_h)}</div><div class="meta">one batch</div></div>
-      <div class="stat acc-brand"><div class="lbl">Not finished yet ${qInfo('Batches raised in the period that have not reached the QA Manager\'s approval yet. They are not in the times above.')}</div><div class="val">${(t.open || []).length}</div><div class="meta">batches still moving</div></div></div>
+      <div class="stat acc-info"><div class="lbl">Whole cycle, average ${qInfo('From the request (or Production\'s sign-off) to the QA Manager\'s approval, for runs that got there.\nClock hours: nights and weekends count.')}</div><div class="val" style="font-size:22px">${hrs(total.avg_h)}</div><div class="meta">request to QA Manager approval, ${total.n || 0} runs</div></div>
+      <div class="stat acc-info"><div class="lbl">Whole cycle, median ${qInfo('The middle run: half were faster, half slower.\nOne very slow run pulls the average up but hardly moves the median.')}</div><div class="val" style="font-size:22px">${hrs(total.median_h)}</div><div class="meta">half the runs are faster</div></div>
+      <div class="stat acc-warn"><div class="lbl">Longest</div><div class="val" style="font-size:22px">${hrs(total.max_h)}</div><div class="meta">one run</div></div>
+      <div class="stat acc-brand"><div class="lbl">Not finished yet ${qInfo('Runs raised in the period that have not reached the QA Manager\'s approval yet. They are not in the times above.')}</div><div class="val">${(t.open || []).length}</div><div class="meta">runs still moving</div></div></div>
     <div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>Time of each step</h3><div class="sub">Average (bar), median and longest, from one sign-off to the next</div></div></div>
-      <div class="card-b">${steps.map(s => `<div style="margin-bottom:14px" title="${esc(s.label)}: average ${hrs(s.avg_h)}, median ${hrs(s.median_h)}, longest ${hrs(s.max_h)} (${s.n} batches)">
-        <div class="row between"><div class="small strong">${esc(s.label)}</div><div class="small"><b class="tnum">${hrs(s.avg_h)}</b> <span class="muted">median ${hrs(s.median_h)} - longest ${hrs(s.max_h)} - ${s.n} batches</span></div></div>
+      <div class="card-b">${steps.map(s => `<div style="margin-bottom:14px" title="${esc(s.label)}: average ${hrs(s.avg_h)}, median ${hrs(s.median_h)}, longest ${hrs(s.max_h)} (${s.n} runs)">
+        <div class="row between"><div class="small strong">${esc(s.label)}</div><div class="small"><b class="tnum">${hrs(s.avg_h)}</b> <span class="muted">median ${hrs(s.median_h)} - longest ${hrs(s.max_h)} - ${s.n} runs</span></div></div>
         <div class="bar" style="margin-top:6px"><i style="width:${clamp((Number(s.avg_h) || 0) / max * 100, 2, 100)}%"></i></div></div>`).join('')}
         <div class="tiny muted">Test start = the earliest start the analysts entered on the batch's worksheets (date and time, from 27 Nov 2026; older worksheets are left out of the two steps that need it). End of tests = the last worksheet submitted.</div></div></div>
     <div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>Analyst time per test ${qInfo('From the start the analyst entered on the worksheet to its submit.\nWorksheets from before 27 Nov 2026 have no start time and are not counted.')}</h3><div class="sub">Start entered to worksheet submitted</div></div></div>
@@ -875,15 +886,15 @@ function reportsTimingHtml(d){
         : `<div class="card-b">${emptyState('chart', 'No timed worksheets yet', 'Worksheets started from 27 Nov 2026 have a start time.')}</div>`}</div>
     <div class="grid g2" style="align-items:start">
       <div class="card"><div class="card-h"><div><h3>Month by month</h3><div class="sub">Average whole cycle and QC receipt to release</div></div></div>
-        ${(t.by_month || []).length ? `<div class="tbl-wrap"><table class="tbl" style="min-width:0"><thead><tr><th>Month</th><th>Batches</th><th>Whole cycle</th><th>QC receipt to release</th></tr></thead><tbody>
-          ${t.by_month.map(m => `<tr><td>${esc(m.month)}</td><td class="tnum">${m.n}</td><td class="tnum">${hrs(m.avg_total_h)}</td><td class="tnum">${hrs(m.avg_release_h)}</td></tr>`).join('')}</tbody></table></div>` : `<div class="card-b">${emptyState('chart', 'No finished batches yet', '')}</div>`}</div>
-      <div class="card"><div class="card-h"><div><h3>Slowest batches</h3><div class="sub">Whole cycle, longest first</div></div></div>
+        ${(t.by_month || []).length ? `<div class="tbl-wrap"><table class="tbl" style="min-width:0"><thead><tr><th>Month</th><th>Runs</th><th>Whole cycle</th><th>QC receipt to release</th></tr></thead><tbody>
+          ${t.by_month.map(m => `<tr><td>${esc(m.month)}</td><td class="tnum">${m.n}</td><td class="tnum">${hrs(m.avg_total_h)}</td><td class="tnum">${hrs(m.avg_release_h)}</td></tr>`).join('')}</tbody></table></div>` : `<div class="card-b">${emptyState('chart', 'No finished runs yet', '')}</div>`}</div>
+      <div class="card"><div class="card-h"><div><h3>Slowest runs</h3><div class="sub">Whole cycle, longest first</div></div></div>
         ${(t.slowest || []).length ? `<div class="tbl-wrap"><table class="tbl" style="min-width:0"><thead><tr><th>Request</th><th>Product / batch</th><th>Whole cycle</th><th>Slowest step</th></tr></thead><tbody>
           ${t.slowest.map(x => { const st = Object.entries(x.steps || {}).filter(([k]) => k !== 'total').sort((a, b) => b[1] - a[1])[0];
             const lab = st ? ((t.steps || []).find(s => s.key === st[0]) || {}).label : '';
             return `<tr class="clickable" onclick="go('/sheet/${x.request_id}')"><td class="req-no">${esc(x.request_no)}</td><td>${esc(x.product)}<div class="tiny muted mono">${esc(x.batch_no)} - ${esc(x.stage)}</div></td>
-              <td class="tnum strong">${hrs(x.total_h)}</td><td class="small">${st ? esc(lab) + ': ' + hrs(st[1]) : '--'}</td></tr>`; }).join('')}</tbody></table></div>` : `<div class="card-b">${emptyState('chart', 'No finished batches yet', '')}</div>`}</div></div>
-    ${(t.open || []).length ? `<div class="card" style="margin-top:16px"><div class="card-h"><div><h3>Waiting now</h3><div class="sub">Batches not finished, and how long since their last step</div></div></div>
+              <td class="tnum strong">${hrs(x.total_h)}</td><td class="small">${st ? esc(lab) + ': ' + hrs(st[1]) : '--'}</td></tr>`; }).join('')}</tbody></table></div>` : `<div class="card-b">${emptyState('chart', 'No finished runs yet', '')}</div>`}</div></div>
+    ${(t.open || []).length ? `<div class="card" style="margin-top:16px"><div class="card-h"><div><h3>Waiting now</h3><div class="sub">Runs not finished, and how long since their last step</div></div></div>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Request</th><th>Product / batch</th><th>Where</th><th>Waiting</th></tr></thead><tbody>
       ${t.open.slice().sort((a, b) => b.waiting_h - a.waiting_h).slice(0, 25).map(x => `<tr class="clickable" onclick="go('/sheet/${x.request_id}')"><td class="req-no">${esc(x.request_no)}</td>
         <td>${esc(x.product)}<div class="tiny muted mono">${esc(x.batch_no)} - ${esc(x.stage)}</div></td><td class="small">${esc((STATUS[x.status] || {}).label || ((typeof LAB_STATUS !== 'undefined' && LAB_STATUS[x.status]) || {}).label || x.status)}</td>
@@ -973,8 +984,8 @@ function viewReports(){
    Role labels (used by the Audit Trail filter; people are managed in User Management)
    ============================================================ */
 const ROLE_LABELS = {
-  production:'Production', ipqa:'IPQA', qa_supervisor:'QA Supervisor',
-  qc_supervisor:'QC Supervisor', admin:'Admin', qc_analyst:'QC Analyst', qc_manager:'QC Manager', qa_manager:'QA Manager',
+  production:'Production', ipqa:'IPQA', qa_supervisor:'QA Supervisor / Assistant QA Manager',
+  qc_supervisor:'QC Supervisor / Assistant QC Manager', admin:'Admin', qc_analyst:'QC Analyst', qc_manager:'QC Manager', qa_manager:'QA Manager',
 };
 
 

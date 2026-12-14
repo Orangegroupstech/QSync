@@ -371,7 +371,9 @@ function miReconHtml(iss, d, can){
   const asset = (iss.lines.find(l => l.asset) || {}).asset;
   const jobs = (d.jobs || []).filter(j => !(d.issues || []).some(o => o.job_id === j.job_id)).sort((a, b) => (b.asset_code === asset) - (a.asset_code === asset));
   let extra = '';
-  if (rc.decision === 'operational') extra = `<select class="inp" data-mi-rc-reason="${iss.id}" style="padding:5px 8px;max-width:280px"><option value="">Choose the reason...</option>${groups}</select>`;
+  // 132: a reason not in the list is added where it is chosen (as an operational reason)
+  if (rc.decision === 'operational') extra = `<select class="inp" data-mi-rc-reason="${iss.id}" style="padding:5px 8px;max-width:280px"><option value="">Choose the reason...</option>${groups}<option value="__new" ${rc.isNew ? 'selected' : ''}>+ A new reason...</option></select>`
+    + (rc.isNew ? `<input class="inp" data-mi-rc-new="${iss.id}" maxlength="100" placeholder="The new reason (added to the list)" value="${esc(rc.reason || '')}" style="padding:5px 8px;max-width:260px">` : '');
   else if (rc.decision === 'duplicate') extra = `<select class="inp" data-mi-rc-dup="${iss.id}" style="padding:5px 8px;max-width:320px"><option value="">The same stop as...</option>${others.map(o => `<option value="${o.id}" ${String(o.id) === String(rc.dup_of) ? 'selected' : ''}>${esc(miIssueName(o) + ': ' + miIssueWhat(o))}</option>`).join('')}</select>`;
   else if (rc.decision === 'job' && !iss.job_id) extra = `<select class="inp" data-mi-rc-job="${iss.id}" style="padding:5px 8px;max-width:320px"><option value="">A new job for Engineering to fill</option>${jobs.map(j => `<option value="${esc(j.job_id)}" ${j.job_id === rc.job ? 'selected' : ''}>Link ${miJobLine(j)}</option>`).join('')}</select>`;
   return `<div style="margin-top:10px;padding:10px 12px;border-radius:var(--r-sm);background:var(--warn-bg, #fff7e6)">
@@ -533,16 +535,23 @@ function miReasonPick(iss){
   const groups = ['Machine', 'Operational', 'Planned', 'Idle'].map(g => { const l = (d.reasons || []).filter(r => r.grp === g);
     return l.length ? `<optgroup label="${g}">${l.map(r => `<option value="${esc(r.value)}" ${r.value === cur ? 'selected' : ''}>${esc(r.value)}</option>`).join('')}</optgroup>` : ''; }).join('');
   openModal({ title: 'The reason', sub: miIssueName(iss) + ': ' + texts.concat(iss.lines.filter(l => l.kind === 'oee').map(l => l.problem)).join(' / '), size: 'narrow',
-    body: `<div class="field"><label>Reason (Settings &gt; Downtime reasons)</label><select class="inp" id="miRP"><option value="">No reason (clear)</option>${groups}</select></div>
+    body: `<div class="field"><label>Reason (Settings &gt; Downtime reasons)</label><select class="inp" id="miRP"><option value="">No reason (clear)</option>${groups}<option value="__new">+ A new reason...</option></select></div>
+      <div class="grid g2 hide" id="miRN"><div class="field"><label for="miRNt">The new reason</label><input class="inp" id="miRNt" maxlength="100"></div>
+        <div class="field"><label for="miRNk">Usually a</label><select class="inp" id="miRNk">${['Machine', 'Operational', 'Planned', 'Idle'].map(g => `<option>${g}</option>`).join('')}</select>
+          <div class="tiny muted">Only the usual kind: what is decided for this stop below still wins.</div></div></div>
       ${texts.length ? `<label class="small" style="display:block;margin-top:8px"><input type="checkbox" id="miRR" checked> Remember ${texts.map(t => '"' + esc(t) + '"').join(', ')} as this reason</label>
         <div class="tiny muted" style="margin-top:4px">Next time the same words come in, the reason is filled by itself. The spellings show in Process Improvement &gt; Settings &gt; Downtime reasons.</div>` : ''}
-      <div class="tiny muted" style="margin-top:8px">A reason that is not in the list: add it in Process Improvement &gt; Settings &gt; Downtime reasons first.</div>`,
+      <div class="tiny muted" style="margin-top:8px">Not in the list? Choose <b>+ A new reason</b>: it is added to Process Improvement &gt; Settings &gt; Downtime reasons.</div>`,
     footer: `<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="miRS">Save</button>`,
-    onMount: (w, close) => { $('#miRS', w).onclick = async () => {
-      const v = $('#miRP', w).value, rem = $('#miRR', w);
-      const r = await miSave({ op: 'reason', issue: iss.id, reason: v || null, remember: !!(v && rem && rem.checked) }, ['Reason saved']);
-      if (r) close();
-    }; } });
+    onMount: (w, close) => {
+      $('#miRP', w).onchange = e => { const on = e.target.value === '__new'; $('#miRN', w).classList.toggle('hide', !on); if (on) $('#miRNt', w).focus(); };
+      $('#miRS', w).onclick = async () => {
+        const isNew = $('#miRP', w).value === '__new', v = isNew ? $('#miRNt', w).value.trim() : $('#miRP', w).value, rem = $('#miRR', w);
+        if (isNew && v.length < 3) { toast('Give the new reason', '3 to 100 characters.', 'warn'); return; }
+        const r = await miSave({ op: 'reason', issue: iss.id, reason: v || null, remember: !!(v && rem && rem.checked), new_kind: isNew ? $('#miRNk', w).value : undefined },
+          ['Reason saved', isNew ? '"' + v + '" is added to the downtime reasons.' : '']);
+        if (r) close();
+      }; } });
 }
 
 function miBind(){
@@ -558,17 +567,22 @@ function miBind(){
   on('[data-mi-recon-edit]', 'onclick', el => { MI.rcEdit[el.dataset.miReconEdit] = true; render(); });
   on('[data-mi-rc-cancel]', 'onclick', el => { delete MI.rcEdit[el.dataset.miRcCancel]; delete MI.rc[el.dataset.miRcCancel]; render(); });
   on('[data-mi-rc-dec]', 'onchange', el => { const rc = MI.rc[el.dataset.miRcDec] = MI.rc[el.dataset.miRcDec] || {}; rc.decision = el.value; render(); });
-  on('[data-mi-rc-reason]', 'onchange', el => { (MI.rc[el.dataset.miRcReason] = MI.rc[el.dataset.miRcReason] || {}).reason = el.value; });
+  on('[data-mi-rc-reason]', 'onchange', el => { const rc = MI.rc[el.dataset.miRcReason] = MI.rc[el.dataset.miRcReason] || {};
+    if (el.value === '__new') { rc.isNew = true; rc.reason = ''; render(); const n = $(`[data-mi-rc-new="${el.dataset.miRcReason}"]`); if (n) n.focus(); }
+    else { const was = rc.isNew; rc.isNew = false; rc.reason = el.value; if (was) render(); } });
+  on('[data-mi-rc-new]', 'oninput', el => { (MI.rc[el.dataset.miRcNew] = MI.rc[el.dataset.miRcNew] || {}).reason = el.value.trim(); });
   on('[data-mi-rc-dup]', 'onchange', el => { (MI.rc[el.dataset.miRcDup] = MI.rc[el.dataset.miRcDup] || {}).dup_of = el.value; });
   on('[data-mi-rc-job]', 'onchange', el => { (MI.rc[el.dataset.miRcJob] = MI.rc[el.dataset.miRcJob] || {}).job = el.value; });
   on('[data-mi-rc-clear]', 'onclick', async el => { const id = +el.dataset.miRcClear; const r = await miSave({ op: 'recon', issue: id, decision: 'clear' }, ['Decision cleared']); if (r) { delete MI.rc[id]; delete MI.rcEdit[id]; } });
   on('[data-mi-rc-save]', 'onclick', async el => {
     const id = +el.dataset.miRcSave, rc = MI.rc[id] || {};
     if (!rc.decision) { toast('Choose what it was', '', 'warn'); return; }
-    if (rc.decision === 'operational' && !rc.reason) { toast('Choose the reason', 'An operational stop needs its reason from the list.', 'warn'); return; }
+    if (rc.decision === 'operational' && !rc.reason) { toast('Choose the reason', 'An operational stop needs its reason: from the list, or a new one.', 'warn'); return; }
+    if (rc.decision === 'operational' && rc.isNew && rc.reason.length < 3) { toast('Give the new reason', '3 to 100 characters.', 'warn'); return; }
     if (rc.decision === 'duplicate' && !rc.dup_of) { toast('Choose the stop', 'Which stop is it the same as?', 'warn'); return; }
-    const r = await miSave({ op: 'recon', issue: id, decision: rc.decision, reason: rc.reason || null, job: rc.job || null, dup_of: rc.dup_of ? +rc.dup_of : null },
-      ['Saved', rc.decision === 'job' && !rc.job ? 'A job for Engineering to fill was made.' : '']);
+    const r = await miSave({ op: 'recon', issue: id, decision: rc.decision, reason: rc.reason || null, job: rc.job || null, dup_of: rc.dup_of ? +rc.dup_of : null,
+        new_kind: rc.decision === 'operational' && rc.isNew ? 'Operational' : undefined },
+      ['Saved', rc.decision === 'job' && !rc.job ? 'A job for Engineering to fill was made.' : rc.isNew ? '"' + rc.reason + '" is added to the downtime reasons.' : '']);
     if (r) { delete MI.rc[id]; delete MI.rcEdit[id]; }
   });
   const ho = $('#miHowOpen'); if (ho) ho.onclick = () => { MI.howOpen = true; try { localStorage.removeItem('okl.mi.how'); } catch (e) { /* ignore */ } render(); };

@@ -207,7 +207,6 @@ function navModel(){
       { path:'/people', label:'People', icon:'users' },
       { path:'/roles', label:'Roles', icon:'layers' },
       { path:'/approvers', label:'Approvers', icon:'key' },
-      { path:'/requesters', label:'Outside-form requesters', icon:'users' },
       { path:'/audit', label:'Activity', icon:'activity' },
       { path:'/suggestions', label:'Suggestions', icon:'info' },
     ] },
@@ -364,8 +363,12 @@ window.addEventListener('hashchange', render);
    ============================================================ */
 const CONSOLES = [ { key:'employees', label:'Human Resource' }, { key:'procurement', label:'Procurement' }, { key:'qsync', label:'QSync' }, { key:'engineering', label:'Engineering' }, { key:'production', label:'Production' }, { key:'improvement', label:'Process Improvement' }, { key:'tasks', label:'My tasks' } ];
 const SIGNOFFS = [ { key:'signoff.production', label:'Production' }, { key:'signoff.ipqa', label:'IPQA' },
-                   { key:'signoff.qa_supervisor', label:'QA Supervisor' }, { key:'signoff.qc_supervisor', label:'QC Supervisor' },
-                   { key:'signoff.qc_analyst', label:'QC Analyst' }, { key:'signoff.qc_manager', label:'QC Manager' }, { key:'signoff.qa_manager', label:'QA Manager' } ];
+                   { key:'signoff.qa_supervisor', label:'QA Supervisor / Assistant QA Manager' }, { key:'signoff.qc_supervisor', label:'QC Supervisor / Assistant QC Manager' },
+                   { key:'signoff.qc_analyst', label:'QC Analyst' }, { key:'signoff.qc_manager', label:'QC Manager' }, { key:'signoff.qa_manager', label:'QA Manager' },
+                   // 132: Engineering PM sign-offs (supervisor, then manager)
+                   { key:'signoff.eng_supervisor', label:'Engineering supervisor' }, { key:'signoff.eng_manager', label:'Engineering Manager' },
+                   // 135: prepares the Batch Release Certificate (QSync)
+                   { key:'signoff.qa_officer', label:'QA Officer' } ];
 // 128: a role can carry sign-offs (Roles > Edit, at the bottom of the panel); a person can also have one ticked directly
 // 130 (8 Dec 2026, user): pages switched off completely (kept, not deleted): not shown in the access tree
 const OFF_PAGES = ['employees.salary'];
@@ -411,8 +414,8 @@ function accessChips(a){
   const chips = [];
   if (a.is_admin) chips.push({ h: `<span class="badge b-brand">Admin</span>`, t: 'Admin' });
   (a.roles || []).forEach(r => chips.push({ h: `<span class="chip on">${esc(r)}</span>`, t: r + ' (' + roleSummary((S.roles || []).find(x => x.role === r) || {}) + ')' }));
-  accessLines(effectiveMap(expandAccess(a.grants))).forEach(l => chips.push({ h: `<span class="chip">${esc(l)}</span>`, t: l + ' (own access)' }));
-  (a.signoff || []).forEach(k => chips.push({ h: `<span class="chip">Signs ${esc(scopeLabel(k))}</span>`, t: 'Signs ' + scopeLabel(k) }));
+  accessLines(ownBeyondRoles(a)).forEach(l => chips.push({ h: `<span class="chip">${esc(l)}</span>`, t: l + ' (own access, more than the roles give)' }));   // 133: each access once
+  (a.signoff || []).filter(k => !(a.signoff_via || {})[k]).forEach(k => chips.push({ h: `<span class="chip">Signs ${esc(scopeLabel(k))}</span>`, t: 'Signs ' + scopeLabel(k) }));
   (a.seats || []).forEach(s => chips.push({ h: `<span class="chip">Approver: ${esc(s)}</span>`, t: 'Approver: ' + s }));
   if (!chips.length) return '<span class="muted small">No access yet</span>';
   const SHOW = 2, rest = chips.slice(SHOW);
@@ -569,8 +572,9 @@ function showPins(title, rows, extraHtml){
 }
 async function openAppLogins(){
   if (!(await confirmDialog('Machine-app logins',
-    `This gives everyone on the employee list (staff and casuals) a way to confirm themselves at a machine:
+    `This gives everyone in the <b>Production</b> department on the employee list (staff and casuals) a way to confirm themselves at a machine:
      <ul style="margin:8px 0 0 18px;padding:0"><li>People with no account get one with a <b>random first PIN</b>. Everyone it covers gets the role <b>Production operator</b> (Machine screens) and nothing else.</li>
+     <li>Someone HR adds to Production gets that role and the machine app straight away; this shows their <b>first PIN</b>. Other departments: give the role on Roles.</li>
      <li>People who already use the console keep their own password.</li>
      <li>Anyone who looks like an existing account that is not linked to an employee is <b>skipped</b>: link that account first (Manage), then run this again.</li></ul>
      <p style="margin-top:8px">The first PINs are shown <b>once</b>, so be ready to print. Safe to run again later for new staff.</p>`, 'Create logins'))) return;
@@ -710,6 +714,12 @@ function roleCarried(roleNames, prefix){   // { 'signoff.x' | 'actions.x': role 
     (prefix === 'signoff.' ? (r.signoffs || []) : (r.pages || []).map(p => p.scope)).filter(k => String(k).startsWith(prefix)).forEach(k => { if (!out[k]) out[k] = n; }); });
   return out;
 }
+// 133 (user 11 Dec 2026): what a person's own lines open BEYOND their roles (a line a role already gives at the same level or higher is not shown twice)
+function ownBeyondRoles(a){
+  const own = effectiveMap(expandAccess(a.grants)), floor = roleFloor(a.roles), out = {};
+  Object.entries(own).forEach(([k, l]) => { if ((ACCESS_RANK[l] || 0) > (ACCESS_RANK[(floor[k] || {}).level] || 0)) out[k] = l; });
+  return out;
+}
 /* The tree. opts: { own: {scope: level} (the lines), floor: {scope: {level, from}} (People only), locked: bool (admin),
    signoffs: [scopes ticked], actions: [scopes given], carried: () => { signoff: {scope: role}, actions: {scope: role} } (People only) }.
    Returns { html, bind(root, onChange), value() -> lines, effective(), signoffs(), actions(), setFloor(f) } */
@@ -739,11 +749,16 @@ function accessTree(opts){
   const hit = pg => !q || norm(pg.label).includes(q) || tabsOf(pg.scope).some(t => norm(t.label).includes(q));
   const hits = m => !q || norm(m.label).includes(q) || childrenOf(m.scope).some(hit);
   const handSet = m => Object.keys(own).filter(k => own[k] && k !== m && k.startsWith(m + '.')).length;
+  // 133: a page's tabs fold under it; open when asked, when one is set by hand, or when the search finds a tab
+  const pgOpen = new Set(Object.keys(own).filter(k => own[k] && isTabScope(k)).map(parentScope));
+  const tabsShown = pg => pgOpen.has(pg.scope) || (q && tabsOf(pg.scope).some(t => norm(t.label).includes(q)));
   const row = (pg, depth) => {
     const hint = PAGE_HINT[pg.scope] && window.oklInfo ? window.oklInfo(PAGE_HINT[pg.scope], 'What View and Edit allow here') : '';
     const hide = q && !norm(pg.label).includes(q) && !(depth === 1 && hit(pg)) && !norm((modulesList().find(x => x.scope === pg.module) || {}).label).includes(q);
-    return `<div class="tree-row tree-page${depth > 1 ? ' tree-in' : ''}${hide ? ' tree-hide' : ''}"><span class="tree-tog"></span>
-        <div class="tree-name"><span>${depth > 1 ? '<span class="tiny muted">tab · </span>' : ''}${esc(pg.label)} ${hint}</span></div>
+    const nTabs = depth === 1 ? tabsOf(pg.scope).length : 0, shut = depth > 1 && !tabsShown({ scope: parentScope(pg.scope) });
+    return `<div class="tree-row tree-page${depth > 1 ? ' tree-in' : ''}${nTabs ? ' has-tabs' + (tabsShown(pg) ? ' open' : '') : ''}${shut ? ' grp-shut' : ''}${hide ? ' tree-hide' : ''}"${depth > 1 ? ` data-pg="${esc(parentScope(pg.scope))}"` : ''}>
+        ${nTabs ? `<button type="button" class="tree-tog" data-tabs="${esc(pg.scope)}" aria-label="Show the tabs">${I.chevR}</button>` : '<span class="tree-tog"></span>'}
+        <div class="tree-name"${nTabs ? ` data-tabs="${esc(pg.scope)}" style="cursor:pointer"` : ''}><span>${depth > 1 ? '<span class="tiny muted">tab · </span>' : ''}${esc(pg.label)} ${hint}${nTabs ? ` <span class="tiny muted">${nTabs} tabs</span>` : ''}</span></div>
         <div class="tree-src-cell">${src(pg.scope)}</div>
         <select class="inp tree-sel" data-line="${esc(pg.scope)}" ${locked ? 'disabled' : ''}>${opts2(pg.scope, false)}</select></div>`;
   };
@@ -781,6 +796,13 @@ function accessTree(opts){
   };
   const wire = () => {
     root.querySelectorAll('[data-tog]').forEach(b => b.onclick = () => b.closest('.tree-mod').classList.toggle('open'));
+    root.querySelectorAll('[data-tabs]').forEach(b => b.onclick = e => {   // 133: show / hide one page's tabs
+      if (e.target.closest('select, a, .info')) return;
+      const pg = b.dataset.tabs, on = !pgOpen.has(pg);
+      if (on) pgOpen.add(pg); else pgOpen.delete(pg);
+      const r = b.closest('.tree-row'); r.classList.toggle('open', on);
+      root.querySelectorAll(`.tree-row[data-pg="${pg}"]`).forEach(t => t.classList.toggle('grp-shut', !on));
+    });
     root.querySelectorAll('select[data-line]').forEach(s => s.onchange = () => {
       const k = s.dataset.line;
       own[k] = s.value;
@@ -804,6 +826,15 @@ function accessTree(opts){
       container.querySelectorAll('[data-all]').forEach(b => b.onclick = () => root.querySelectorAll('.tree-mod').forEach(e => { if (!e.dataset.m.startsWith('__')) e.classList.toggle('open', b.dataset.all === '1'); })); },
     setFloor(f, c){ Object.keys(floor).forEach(k => delete floor[k]); Object.assign(floor, f); if (c) carried = c; if (root) paint(); },
     value(){ return Object.assign({}, own); },
+    // 133: the lines to save: a line that changes nothing (a role gives the same or more, or it repeats the line above) is left out
+    pruned(){
+      const all = allScopes(), effOf = m => { const o = {}; all.forEach(k => { const x = lineLevel(m, k); o[k] = higher(x === 'none' ? '' : x, floorOf(k)); }); return o; };
+      const want = effOf(own), out = Object.assign({}, own), same = m => { const e = effOf(m); return all.every(k => (e[k] || '') === (want[k] || '')); };
+      Object.keys(out).sort((a, b) => b.split('.').length - a.split('.').length).forEach(k => {
+        const v = out[k]; delete out[k]; if (!same(out)) out[k] = v;
+      });
+      return out;
+    },
     effective(){ const out = {}; allScopes().forEach(k => { const v = eff(k); if (v) out[k] = v; }); return out; },
     signoffs(){ return [...signs]; },
     actions(){ return [...acts]; },
@@ -837,7 +868,7 @@ function openManage(id){
       </div>
 
       <div data-pane="access" class="hide">
-        <div class="small muted" style="margin-bottom:10px">${esc(LEVEL_HELP)} A page or tab not set follows the line above it; open a console to set one on its own (even lower, or no access). Lines marked "from role" cannot go lower here. Sign-offs and special actions are at the bottom.</div>
+        <div class="small muted" style="margin-bottom:10px">${esc(LEVEL_HELP)} A page or tab not set follows the line above it; open a console to set one on its own (even lower, or no access), and a page's arrow to see its tabs. Lines marked "from role" cannot go lower here; a line that only repeats what a role gives is not kept when you save. Sign-offs and special actions are at the bottom.</div>
         ${a.is_admin ? `<div class="notice info" style="margin-bottom:10px">${I.info}<div>Admins open and edit everything and manage people. Nothing to set here.</div></div>` : ''}
         ${tree.html}
       </div>
@@ -917,7 +948,7 @@ function openManage(id){
       $('[data-link]', w).onclick = () => { const v = $('#mgEmp', w).value; if (!v) { toast('Choose the employee first', '', 'err'); return; } link(v); };
       const ul = $('[data-unlink]', w); if (ul) ul.onclick = async () => { if (await confirmDialog('Unlink?', `Unlink <b>${esc(a.name)}</b> from staff no. ${esc(a.enroll_id)}? They also come off the machine app.`, 'Unlink')) link(''); };
       $('[data-save]', w).onclick = async () => {
-        const grants = (a.is_admin ? (a.grants || []).filter(g => !/^(signoff|actions)\./.test(String(g.scope))) : compressAccess(tree.value()))
+        const grants = (a.is_admin ? (a.grants || []).filter(g => !/^(signoff|actions)\./.test(String(g.scope))) : compressAccess(tree.pruned()))   // 133: no repeats of a role
           .concat(tree.actions().map(k => ({ scope: k, level: 'edit' })))
           .concat(tree.signoffs().map(k => ({ scope: k })));   // 128: only the sign-offs ticked here; a role's come with the role
         const body = { id: a.id, roles: checkedRoles(), grants };
@@ -1112,7 +1143,8 @@ function aprFiltered(){
     (!q || (String(r.name) + ' ' + String(r.email) + ' ' + String(r.employee_name || '') + ' ' + String(r.enroll_id || '')).toLowerCase().includes(q)))
     .sort((x, y) => aprDept(x).localeCompare(aprDept(y)) || (aprRank[x.stage] - aprRank[y.stage]) || String(x.name).localeCompare(String(y.name)));
 }
-// requester rows are not shown here: they are only for the forms used outside the console, managed on Outside-form requesters
+// requester rows are not shown: they were only for the request forms used outside the console, which send everyone to the
+// console since the sign-in gates closed (15 Nov 2026); the page Outside-form requesters was taken off in 133 (12 Dec 2026)
 const aprIsReq = r => r.stage === 'requester';
 const aprShown = () => (aprState.rows || []).filter(r => !aprIsReq(r));
 function aprPaintFilters(){
@@ -1136,11 +1168,10 @@ function aprPaint(){
   }
   const all = aprShown(), rows = aprFiltered().filter(r => !aprIsReq(r)), unlinked = all.filter(r => !r.enroll_id).length, other = all.filter(r => r.enroll_id && aprIssues(r).length).length + all.filter(r => !r.enroll_id && !EMAIL_OK(r.email)).length;
   const hr = r => r.flow === 'dept' && r.stage === 'manager' && /\(HR approver\)/.test(r.used_by || '');
-  const hasReq = new Set(aprState.rows.filter(r => r.flow === 'dept' && r.stage === 'requester').map(r => String(r.department).toLowerCase()));
   // why a row cannot be removed (empty = it can). The server enforces the same rules.
   const keep = r => r.flow === 'engineering' ? 'Each step of the engineering flow needs exactly one person, so it can only be changed, not removed.'
     : hr(r) ? 'This is the HR approver for Leave. Change who it is instead of removing it.'
-    : (r.stage === 'manager' && hasReq.has(String(r.department).toLowerCase())) ? 'The external department form still lists requesters, so it needs a manager. Change the manager instead.' : '';
+    : '';   // 133: a manager can be removed even if old outside-form requester rows remain (those forms are closed)
   box.innerHTML = `${unlinked || other ? `<div class="notice warn" style="margin:14px">${I.alert}<div>${unlinked ? `<b>${unlinked}</b> of ${all.length} approver${all.length === 1 ? ' is' : 's are'} not linked to an employee record yet. ` : ''}${other ? `<b>${other}</b> ha${other === 1 ? 's' : 've'} an email that looks wrong or an employee who has left. ` : ''}Linking lets Leave recognise the person exactly (their own leave is never sent to themselves).</div></div>` : ''}
     ${rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Department</th><th>Role</th><th>Person</th><th>Employee record</th><th>Used by</th><th></th></tr></thead><tbody>
       ${rows.map(r => `<tr>
@@ -1155,8 +1186,7 @@ function aprPaint(){
       </tbody></table></div>` : `<div class="small muted" style="padding:14px">No approvers match these filters.</div>`}
     <div class="small muted" style="padding:14px">${rows.length === all.length ? all.length : rows.length + ' of ' + all.length} approver${all.length === 1 ? '' : 's'}. <b>Managers</b> approve Procurement requests and are the first approver for Leave.
       <b>Business Support/HR is the HR department:</b> its manager is the HR approver for Leave, after the person's own manager.
-      <b>Remove</b> is greyed out where the system needs that person: the engineering steps, the HR approver, and a manager whose department still has requesters. Change them instead (hover the button to see why).
-      Requesters for the forms used outside the console are on <a href="#/requesters">Outside-form requesters</a>.</div>`;
+      <b>Remove</b> is greyed out where the system needs that person: the engineering steps and the HR approver. Change them instead (hover the button to see why).</div>`;
 }
 route('/approvers', () => ({
   title:'Approvers', crumb:'Admin',
@@ -1296,12 +1326,13 @@ async function rqRemove(roleKey){
   try { await api('/webhook/users/api/approvers/delete', { method:'POST', body:{ role_key: roleKey } }); toast('Removed', row.name + ' was removed.', 'ok'); aprLoad(true); }
   catch (err) { toast('Could not remove', err.message, 'err'); }
 }
-route('/requesters', () => ({
+route('/requesters', () => { location.replace('#/approvers'); return { title:'Approvers', crumb:'Admin', html:'' }; });   // 133: page taken off
+const rqRouteOld = () => ({
   title:'Outside-form requesters', crumb:'Admin',
   html: `${pageHead('Outside-form requesters', 'Who can be picked as the requester on the request forms used outside the console.',
     `<button class="btn btn-primary" onclick="aprOpen('', 'requester')">${I.plus} Add requester</button>`)}<div id="rqBody"></div>`,
   bind(){ rqPaint(); aprLoad(true); },
-}));
+});
 
 async function aprRemove(roleKey){
   const row = (aprState.rows || []).find(r => r.role_key === roleKey); if (!row) return;

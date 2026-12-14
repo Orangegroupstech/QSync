@@ -118,7 +118,8 @@
           if (res.status === 403) throw new Error('You cannot raise a test request. Ask an admin to give you "submit" access to Test requests.');
           if (!res.ok || j.error) throw new Error(j.error || j.message || 'The server refused it. Check every field (the manufacturing month cannot be in the future) and try again.');
           subToken = '';
-          if (cfg.toast) cfg.toast('Request submitted', (j.requestNo || 'Your request') + ' has been raised and IPQA/QC notified.', 'ok');
+          if (j.duplicate) { if (cfg.toast) cfg.toast('Already sent', (j.requestNo || 'This request') + ' was already raised for this batch and stage a moment ago. Nothing new was sent.', 'info', 9000); }   // 133
+          else if (cfg.toast) cfg.toast('Request submitted', (j.requestNo || 'Your request') + ' has been raised and IPQA/QC notified.', 'ok');
           if (window.oklFormKeep && window.oklFormKeep.sent) window.oklFormKeep.sent(body);
           if (cfg.onDone) await cfg.onDone(j);
         } catch (x) {

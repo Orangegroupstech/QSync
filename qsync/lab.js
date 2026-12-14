@@ -24,7 +24,7 @@ const NEW_TESTS = ['weight_variation', 'ph'];       // offered only for a produc
 function labRoles(){ return (S && S.lab && S.lab.roles) || (S && S.signRoles) || []; }
 // who may start a method template or a change (042): a QC Supervisor or a QA Supervisor
 function isStarter(){ return hasLabRole('qc_supervisor') || hasLabRole('qa_supervisor'); }
-function starterTitle(){ return hasLabRole('qc_supervisor') ? 'QC Supervisor' : 'QA Supervisor'; }
+function starterTitle(){ return hasLabRole('qc_supervisor') ? 'QC Supervisor / Assistant QC Manager' : 'QA Supervisor / Assistant QA Manager'; }   // 134: fixed titles
 function hasLabRole(r){ return labRoles().includes(r); }
 // 091: QC Analyst, QC Supervisor or QC Manager approve for production, except Finished Product: the QA Manager's acknowledgement approves it
 const QA_APPROVES = ['Finished Product'];
@@ -437,7 +437,7 @@ function labNextSteps(r){
         step(`The <b>QC Supervisor</b> checks worksheet #${w} against the chromatograms / results, then signs it or returns it.`, hasLabRole('qc_supervisor') && !mine ? btn('Check worksheet #' + w, '/lab/worksheet/' + w) : '');
     });
     const allChecked = live.length && live.every(a => a.analysis_status === 'checked');
-    if (allChecked && !r.qc_number) step('Every worksheet is checked. The <b>QC Supervisor</b> assigns the QC number: the batch cannot go from QC to QA without one.', hasLabRole('qc_supervisor') ? `<button class="btn btn-primary btn-sm" onclick="labAssignQcNumber(${r.id})">Assign QC number</button>` : '');
+    if (allChecked && !r.qc_number) step('Every worksheet is checked. The <b>QC Supervisor or an analyst</b> assigns the QC number: the batch cannot go from QC to QA without one.', hasLabRole('qc_supervisor') || hasLabRole('qc_analyst') ? `<button class="btn btn-primary btn-sm" onclick="labAssignQcNumber(${r.id})">Assign QC number</button>` : '');
     if (ret && ret.kind === 'qc_manager')
       step(`Returned by the <b>QC Manager</b> ${esc(ret.by)}: <i>${esc(ret.comment)}</i>. ${(ret.analysis_ids || []).length ? 'The <b>QC Supervisor</b> checks worksheet ' + ret.analysis_ids.map(x => '#' + x).join(', ') + ' again (or returns it to the analyst); then it goes back to the QC Manager by itself.' : 'The <b>QC Supervisor</b> sorts it out and signs "Send back to QC Manager" (button at the top).'}`);
     else if (allChecked && r.open_oos) step('Every worksheet is checked. The open OOS entries are closed or invalidated (QC Supervisor or QC Manager) in the OOS log; then the <b>QC Manager</b> reviews.', (hasLabRole('qc_manager') || hasLabRole('qc_supervisor')) ? btn('Open the OOS log', '/lab/oos') : '');
@@ -464,7 +464,7 @@ function viewLabRequest(id){
       .forEach(w => acts.push(`<a class="btn btn-primary" href="#/lab/worksheet/${w}">Check worksheet #${w}</a>`));
     if (!NO_TEST_STAGES.includes(r.stage)) acts.push(`<button class="btn btn-ghost" onclick="labChangeTests(${r.id})">${I.edit} Change tests</button>`);
   }
-  if (hasLabRole('qc_supervisor') && ['qc_received', 'qc_released', 'qc_not_released'].includes(st) && !r.qc_number && st === 'qc_received')
+  if ((hasLabRole('qc_supervisor') || hasLabRole('qc_analyst')) && !r.qc_number && st === 'qc_received')   // 134: analysts too
     acts.push(`<button class="btn ${hasLabRole('qc_manager') ? 'btn-ghost' : 'btn-primary'}" onclick="labAssignQcNumber(${r.id})">Assign QC number</button>`);
   if (canApproveProduction(r) && ['qc_received', 'qc_released'].includes(st) && !r.qc_approved_at)
     acts.push(`<button class="btn btn-primary" onclick="labApprove(${r.id})">${I.check || ''} Approve for production</button>`);
@@ -493,7 +493,7 @@ function viewLabRequest(id){
   const dec = r.qc_decision ? (r.qc_decision === 'released' ? 'Released' : 'Not released') + ': ' : '';
   return {
     title: r.request_no, crumb:'QC Laboratory',
-    html: `${pageHead(`${r.request_no} - QC lab view`, `${esc(r.product_name)} - batch <span class="mono">${esc(r.batch_no)}</span> - ${esc(r.stage)} - QC number: <b>${esc(r.qc_number || 'Not assigned')}</b>${labCanChangeQc(r) ? ` <a href="javascript:void 0" onclick="labChangeQcNumber(${r.id})" title="Change this QC number (a mistake). Allowed until the QC Manager approves the results." style="white-space:nowrap">${I.edit} Change</a>` : ''}`, batchNav(r.id, 'lab') + acts.join(''))}
+    html: `${pageHead(`${r.request_no} - QC lab view`, `${esc(r.product_name)} - batch <span class="mono">${esc(r.batch_no)}</span> - ${esc(r.stage)} - QC number: <b>${esc(r.qc_number || 'Not assigned')}</b>${labCanChangeQc(r) ? ` <a href="javascript:void 0" onclick="labChangeQcNumber(${r.id})" title="Change this QC number (a mistake). Allowed until the QC Manager approves the results." style="white-space:nowrap">${I.edit} Change</a>` : ''}`, batchNav(r.id, 'lab', r.stage) + acts.join(''))}
       <div class="card" style="margin-bottom:16px"><div class="card-b"><div class="kv-grid">
         <div class="kv-item"><div class="k">Status</div><div class="v">${labStatusBadge(st)}</div></div>
         ${one(r.stage === 'Granulation' ? 'Sample taken by (IPQA)' : 'Checks done by (IPQA)', r.ipqa_signed_by, r.ipqa_signed_at, `<div class="tiny muted">Sample: ${r.sample_qty ? esc(r.sample_qty) + ' ' + esc(r.sample_qty_unit || '') : r.qc_received_qty != null ? esc(r.qc_received_qty) + ' ' + esc(r.qc_received_qty_unit || '') : '--'}</div>`)}
@@ -577,7 +577,7 @@ function labDecide(id){
   signDialog({
     title: 'QC Manager review', sub: `${r.request_no} - ${r.product_name} batch ${r.batch_no}`, ok: 'Sign',
     meaning: 'Released or not released: you sign as "Reviewed by" (QC Manager) and it goes to the QA Manager. Return: it goes back to the QC Supervisor with your comment.',
-    body: `${r.qc_number ? '' : `<div class="notice" style="margin-bottom:12px;color:var(--danger)">${I.alert} <span>This batch has no QC number yet. The QC Supervisor assigns it on the QC lab view; your review cannot be signed until then.</span></div>`}<div class="small" style="margin-bottom:12px">${(r.results || []).length} result(s), ${fails ? `<b style="color:var(--danger)">${fails} out of specification</b>` : 'all within specification'}.</div>
+    body: `${r.qc_number ? '' : `<div class="notice" style="margin-bottom:12px;color:var(--danger)">${I.alert} <span>This batch has no QC number yet. The QC Supervisor or an analyst assigns it on the QC lab view; your review cannot be signed until then.</span></div>`}<div class="small" style="margin-bottom:12px">${(r.results || []).length} result(s), ${fails ? `<b style="color:var(--danger)">${fails} out of specification</b>` : 'all within specification'}.</div>
       ${last ? `<div class="notice info" style="margin-bottom:12px">${I.info}<div><b>Since the return of ${fmtDateTime(last.at)}</b> (${esc(last.comment)}):
         ${since.length ? since.map(a => `worksheet <a href="#/lab/worksheet/${a.analysis_id}">#${a.analysis_id}</a> (${esc(TEST_TYPES[a.test_type] || a.test_type)}) ${a.performed_at && new Date(a.performed_at) > new Date(last.at) ? 'corrected by ' + esc(a.performed_by || a.analyst) + ' and ' : ''}checked by ${esc(a.checked_by || '')}`).join('; ') : 'no worksheet changed'}${last.resolution ? '. ' + esc(last.resolution) : ''}.</div></div>` : ''}
       <div class="radio-cards" style="margin-bottom:14px">
@@ -755,11 +755,14 @@ function labQamReturn(id){
 
 /* ============================================================ My analyses ============================================================ */
 let mySel = new Set();
+let myQ = '';   // 134: My analyses search (request, batch, QC number, product, worksheet no.)
 function viewLabMy(){
   const d = labGet('/my');
   if (!d) return labWait('My analyses', 'QC Laboratory');
   if (d.error) return labFail('My analyses', 'QC Laboratory', d.error);
-  const waiting = d.waiting || [];
+  const q = myQ.trim().toLowerCase(), hit = t => !q || String(t).toLowerCase().includes(q);
+  const waiting = (d.waiting || []).filter(w => hit([w.request_no, w.batch_no, w.product_name, w.qc_number, w.stage, TEST_TYPES[w.test_type] || w.test_type].join(' ')));
+  const sheets = (d.worksheets || []).filter(x => q ? hit(['#' + x.id, x.id, x.product_name, x.stage, TEST_TYPES[x.test_type] || x.test_type, x.find, (x.batches || []).join(' ')].join(' ')) : x.recent !== false);
   mySel = new Set([...mySel].filter(x => waiting.some(w => w.assignment_id === x)));
   const chosen = waiting.filter(w => mySel.has(w.assignment_id));
   const mixed = new Set(chosen.map(w => [w.product_name, w.test_type].join('|'))).size > 1;
@@ -768,6 +771,7 @@ function viewLabMy(){
     html: `${pageHead('My analyses', 'Tests assigned to you, and your worksheets. One worksheet = one HPLC run: pick every batch that goes into the run.',
               `<button class="btn btn-ghost" onclick="labRefresh()">${I.play} Refresh</button>`)}
       ${!hasLabRole('qc_analyst') ? `<div class="notice" style="margin-bottom:16px">${I.info} You do not have the analyst sign-off, so no tests can be assigned to you.</div>` : ''}
+      <div class="search" style="margin-bottom:14px;max-width:460px"><span class="ic">${I.search}</span><input class="inp" id="myQ" autocomplete="off" name="okl-my-search" style="padding-left:34px;border-radius:20px" placeholder="Search request, batch, QC number, product or worksheet no." value="${esc(myQ)}"></div>
       <div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>Waiting for a worksheet</h3><div class="sub">Same product and test; different stages are allowed. Product groups do not yet allow different products in one worksheet.</div></div>
         <button class="btn btn-primary btn-sm" id="myStart" ${chosen.length && !mixed ? '' : 'disabled'}>${I.plus} Start worksheet (${chosen.length})</button></div>
         ${mixed ? `<div class="card-b" style="padding-top:0"><div class="hint" style="color:var(--danger)">${I.alert}<span>Choose the same product and test; stages may differ.</span></div></div>` : ''}
@@ -777,14 +781,15 @@ function viewLabMy(){
             <td><span class="chip">${esc(w.stage)}</span><div class="tiny">QC: ${esc(w.qc_number || 'Not assigned')}</div></td><td>${esc(TEST_TYPES[w.test_type] || w.test_type)}</td><td class="small">${fmtDate(w.due_date)}</td></tr>`).join('')}
           </tbody></table></div>` : `<div class="card-b">${emptyState('inbox', 'Nothing waiting', 'Tests appear here when the QC Supervisor assigns them to you.')}</div>`}
       </div>
-      <div class="card"><div class="card-h"><h3>My worksheets</h3></div>
-        ${(d.worksheets || []).length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Worksheet</th><th>Product / Stage</th><th>Test</th><th>Batches</th><th>Status</th><th>Updated</th></tr></thead><tbody>
-          ${d.worksheets.map(x => `<tr class="clickable" onclick="go('/lab/worksheet/${x.id}')"><td class="strong">#${x.id}</td><td>${esc(x.product_name)}<div class="tiny muted">${esc(x.stage)}</div></td>
+      <div class="card"><div class="card-h"><div><h3>My worksheets</h3><div class="sub">${q ? `${sheets.length} found among all your worksheets` : 'Open ones and those of the last 30 days. Search to find older ones.'}</div></div></div>
+        ${sheets.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Worksheet</th><th>Product / Stage</th><th>Test</th><th>Batches</th><th>Status</th><th>Updated</th></tr></thead><tbody>
+          ${sheets.map(x => `<tr class="clickable" onclick="go('/lab/worksheet/${x.id}')"><td class="strong">#${x.id}</td><td>${esc(x.product_name)}<div class="tiny muted">${esc(x.stage)}</div></td>
             <td>${esc(TEST_TYPES[x.test_type] || x.test_type)}</td><td class="mono small">${esc((x.batches || []).join(', '))}</td>
             <td>${wsBadge(x.status)}${x.return_reason ? `<div class="tiny" style="color:var(--danger);margin-top:3px">${esc(x.return_reason)}</div>` : ''}</td><td class="small muted">${relTime(x.updated_at)}</td></tr>`).join('')}
-          </tbody></table></div>` : `<div class="card-b">${emptyState('doc', 'No worksheets yet', '')}</div>`}
+          </tbody></table></div>` : `<div class="card-b">${emptyState('doc', q ? 'No worksheet matches' : 'No worksheets yet', '')}</div>`}
       </div>`,
     bind(){
+      const mq = $('#myQ'); if (mq) mq.addEventListener('input', debounce(e => { myQ = e.target.value; render(); const x = $('#myQ'); if (x){ x.focus(); x.setSelectionRange(x.value.length, x.value.length); } }, 260));
       $$('[data-sel]').forEach(c => c.onchange = () => { const v = Number(c.dataset.sel); if (c.checked) mySel.add(v); else mySel.delete(v); render(); });
       const b = $('#myStart'); if (b) b.onclick = async () => {
         b.disabled = true;
@@ -1867,7 +1872,7 @@ function labOosClose(key, action){
 /* ============================================================ Lab master data ============================================================ */
 let mdTab = 'products', mdProduct = null;
 const TPL_STAGE = { draft: 'Draft', returned: 'Returned', in_review: 'With QC Manager', reviewed: 'With QA Manager (old route)', approved: 'Approved', retired: 'Retired' };
-const CHG_STATUS = { submitted: [c => (['standard', 'equipment'].includes(c.kind) ? 'With QC Manager' : 'With QC Manager (review)'), 'b-warn'], reviewed: [() => 'With QA Manager', 'b-warn'],
+const CHG_STATUS = { submitted: [c => (['standard', 'equipment', 'product_info'].includes(c.kind) ? 'With QC Manager' : 'With QC Manager (review)'), 'b-warn'], reviewed: [() => 'With QA Manager', 'b-warn'],
                      approved: [() => 'Approved', 'b-ok'], returned: [() => 'Returned', 'b-danger'] };
 // Lab master data (065, 13 Nov 2026): Method templates is a grid per product group (test x API, the current version in each cell);
 // Approvals is one list of everything not finished, with the button to act in the row (yours first); History is what is finished.
@@ -1888,10 +1893,10 @@ function viewLabMaster(){
   const open = (/[?&]open=((?:tpl|chg):\d+)/.exec(currentPath()) || [])[1];
   if (open && open !== mdOpened){ mdOpened = open; mdTab = 'approvals'; setTimeout(() => { mdOpenItem(open); try { history.replaceState(null, '', '#/lab/master'); } catch (e) { /* ignore */ } }, 50); }
   // 130: #/lab/master?tab=history (the system review's links) opens that tab once
-  const tabQ = (/[?&]tab=(products|standards|equipment|templates|approvals|history)\b/.exec(currentPath()) || [])[1];
+  const tabQ = (/[?&]tab=(products|standards|equipment|templates|approvals|history|lists)\b/.exec(currentPath()) || [])[1];
   if (tabQ){ mdTab = tabQ; try { history.replaceState(null, '', '#/lab/master'); } catch (e) { /* ignore */ } }
   const tabs = [['products', 'Products and specs', 0], ['standards', 'Working standards', 0], ['equipment', 'Equipment', 0], ['templates', 'Method templates', 0],
-                ['approvals', `Approvals${ap.length ? ` (${ap.length} open)` : ''}`, mine], ['history', 'History', 0]].filter(t => mdTabOk(t[0]));
+                ['approvals', `Approvals${ap.length ? ` (${ap.length} open)` : ''}`, mine], ['history', 'History', 0], ['lists', 'Lists', 0]].filter(t => mdTabOk(t[0]));   // 135: Lists
   if (!tabs.length) return { title:'Lab master data', crumb:'Administration', html: pageHead('Lab master data', '') + oklTabDenied('any Lab master data tab') };
   if (!tabs.some(t => t[0] === mdTab)) mdTab = tabs[0][0];
   let body = '';
@@ -1911,6 +1916,7 @@ function viewLabMaster(){
         <td>${q.active ? 'Yes' : 'No'}</td><td style="text-align:right">${ed ? `<button class="btn btn-ghost btn-sm" onclick="mdEquipment(${q.id})">${I.edit} Request change</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
   } else if (mdTab === 'templates') body = mdTemplatesBody(d, qcs);
   else if (mdTab === 'approvals') body = mdApprovalsBody(ap, qcs);
+  else if (mdTab === 'lists') body = mdListsBody(d);   // 135 (certs.js)
   else body = mdHistoryBody(d);
   return {
     title:'Lab master data', crumb:'Administration',
@@ -2036,7 +2042,7 @@ function mdApprovalItems(d){
     const forMe = (c.status === 'submitted' && qcm && c.initiated_by_id !== me) || (c.status === 'reviewed' && qam && c.initiated_by_id !== me && c.reviewed_by_id !== me)
       || (c.status === 'returned' && c.initiated_by_id === me);
     const acts = [`<button class="btn btn-ghost btn-sm" onclick="chgView(${c.id})">View</button>`];
-    if (c.status === 'submitted' && qcm && c.initiated_by_id !== me) acts.push(`<button class="btn btn-primary btn-sm" onclick="chgDecide(${c.id})">${['standard', 'equipment'].includes(c.kind) ? 'Approve' : 'Review'}</button>`);
+    if (c.status === 'submitted' && qcm && c.initiated_by_id !== me) acts.push(`<button class="btn btn-primary btn-sm" onclick="chgDecide(${c.id})">${['standard', 'equipment', 'product_info'].includes(c.kind) ? 'Approve' : 'Review'}</button>`);
     if (c.status === 'reviewed' && qam && c.initiated_by_id !== me && c.reviewed_by_id !== me) acts.push(`<button class="btn btn-primary btn-sm" onclick="chgDecide(${c.id})">Approve</button>`);
     if (c.status === 'returned' && c.initiated_by_id === me && qcs) acts.push(`<button class="btn btn-primary btn-sm" onclick="chgResend(${c.id})">${I.edit} Correct and send again</button>`);
     if (c.status === 'submitted' && c.initiated_by_id === me) acts.push(recallBtn('change', c.id, c.title, true));
@@ -2122,9 +2128,10 @@ function mdProductsBody(qcs){
   const p = mdProduct != null ? products.find(x => Number(x.id) === Number(mdProduct)) : null;
   if (!p) return `<div class="card"><div class="card-h"><div><h3>Products and specifications</h3><div class="sub">What IPQA checks at each stage. A new product or a change is started by a QC or QA Supervisor, reviewed by the QC Manager and approved by the QA Manager; the IPQA sheet uses it as soon as it is approved.</div></div>
       ${qcs ? `<button class="btn btn-primary btn-sm" onclick="productDialog()">${I.plus} New product</button>` : ''}</div>
-    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Product</th><th>Method group</th><th>Type</th><th>Prefix</th><th>Shelf life</th><th>Stages checked by IPQA</th><th></th></tr></thead><tbody>
-    ${products.map(x => { const st = [...new Set((x.specs || []).map(y => y.stage))];
-      return `<tr class="clickable" onclick="mdProduct=${x.id};render()"><td class="strong">${esc(x.name)}</td><td>${esc(((((labCache['/masterdata'] || {}).product_flags || {})[x.name]) || {}).method_group || 'No group')}</td><td><span class="badge b-brand">${esc(x.type)}</span></td><td class="mono">${esc(x.prefix)}</td>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Product</th><th>Spec no.</th><th>Method group</th><th>Type</th><th>Prefix</th><th>Shelf life</th><th>Stages checked by IPQA</th><th></th></tr></thead><tbody>
+    ${products.map(x => { const st = [...new Set((x.specs || []).map(y => y.stage))], miss = x.missing || [];
+      return `<tr class="clickable" onclick="mdProduct=${x.id};render()"><td class="strong">${esc(x.name)}${miss.length ? `<div class="tiny blink" style="color:var(--danger)" title="A CoA cannot be made until these are filled">Missing: ${esc(miss.join(', '))}</div>` : ''}</td>
+        <td class="mono small">${esc(x.specNo || '--')}</td><td>${esc(((((labCache['/masterdata'] || {}).product_flags || {})[x.name]) || {}).method_group || 'No group')}</td><td><span class="badge b-brand">${esc(x.type)}</span></td><td class="mono">${esc(x.prefix)}</td>
         <td>${esc(x.shelfLifeMonths)} months</td><td class="small">${esc(st.join(', ') || '--')}</td><td style="text-align:right">${I.chevR}</td></tr>`; }).join('')}</tbody></table></div></div>`;
   const stages = [...new Set((p.specs || []).map(y => y.stage))];
   const md = labCache['/masterdata'] || {};
@@ -2143,7 +2150,7 @@ function mdProductsBody(qcs){
         ${hasLabRole('qc_supervisor') || hasLabRole('qc_manager') ? `<button class="btn btn-ghost btn-sm" onclick="mdGroup('${esc(p.name).replace(/'/g, '&#39;')}')">Change group</button>` : ''}</div></div>
       <div class="row" style="gap:8px">${qcs ? `<button class="btn btn-ghost btn-sm" onclick="editShelfLife(${p.id})">${I.edit} Change shelf life</button>
         <button class="btn btn-primary btn-sm" onclick="mdSpecAdd(${p.id})">${I.plus} Add a check</button>` : ''}</div></div></div>
-    ${phCard}${qcCard}
+    ${mdInfoCard(p)}${phCard}${qcCard}
     <h3 style="margin:6px 0 10px">IPQA checks</h3>
     ${stages.length ? stages.map(stage => `<div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>${esc(stage)}</h3><div class="sub">On the IPQA sheet at this stage</div></div></div>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Parameter</th><th>Acceptance criteria</th><th>Type</th><th>On the IPQA sheet</th><th></th></tr></thead><tbody>
@@ -2248,6 +2255,31 @@ function mdStandard(id, again){
       await labPost('/change/submit', body); toast('Sent to the QC Manager', payload.ws_no, 'ok'); mdTab = 'changes'; labRefresh();
     } });
 }
+// 134 (user 11 Dec 2026): specification number (one per product), composition and packaging; a change request like equipment
+function mdInfoCard(p){
+  const miss = p.missing || [], ed = isStarter();
+  return `<div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>Product details${miss.length ? ` <span class="badge b-danger blink">Missing: ${esc(miss.join(', '))}</span>` : ''}</h3>
+      <div class="sub">On the Certificate of Analysis and the report. A CoA cannot be made until all four are filled. A change is started by a QC or QA Supervisor and approved by the QC Manager.</div></div>
+      ${ed ? `<button class="btn ${miss.length ? 'btn-primary' : 'btn-ghost'} btn-sm" onclick="mdProductInfo(${p.id})">${I.edit} ${miss.length >= 4 ? 'Fill in' : 'Request change'}</button>` : ''}</div>
+    <div class="card-b"><table class="tbl"><tbody>${[['Specification number', p.specNo], ['CoA code', p.coaCode], ['Composition', p.composition], ['Packaging', p.packaging]]
+      .map(r => `<tr><th style="width:200px;text-align:left">${r[0]}</th><td style="white-space:pre-wrap">${r[1] ? esc(r[1]) : '<span class="muted">Not filled</span>'}</td></tr>`).join('')}</tbody></table></div></div>`;
+}
+function mdProductInfo(productId, again){
+  const p = (S.products || []).find(x => Number(x.id) === Number(productId)) || {};
+  const row = again || { spec_no: p.specNo || '', coa_code: p.coaCode || '', composition: p.composition || '', packaging: p.packaging || '' };
+  signDialog({ title: again ? 'Correct the change' : 'Product details - ' + (p.name || ''), sub: 'The QC Manager approves it before it takes effect.', ok: 'Sign and send', size: 'narrow',
+    meaning: `You start this change as ${starterTitle()}. Nothing changes until the QC Manager approves it.`,
+    body: `<div class="field"><label for="pi_spec">Specification number (each product has its own)</label><input class="inp" id="pi_spec" maxlength="60" value="${esc(row.spec_no || '')}"></div>
+      <div class="field"><label for="pi_coa">CoA code (2-6 letters or digits, in the CoA number: OKL/QC/<b>MNT</b>/26/065)</label><input class="inp" id="pi_coa" maxlength="6" style="text-transform:uppercase;max-width:140px" value="${esc(row.coa_code || '')}"></div>
+      <div class="field"><label for="pi_comp">Composition (as on the CoA, e.g. "Each tablet contains: Paracetamol BP 500 mg ...")</label><textarea class="inp" id="pi_comp" rows="4" maxlength="2000">${esc(row.composition || '')}</textarea></div>
+      <div class="field"><label for="pi_pack">Packaging (e.g. "Blister of 10 tablets x 10 in a carton")</label><input class="inp" id="pi_pack" maxlength="500" value="${esc(row.packaging || '')}"></div>`,
+    submit: async ({ password, wrap }) => {   // user 12 Dec: no reason asked for product details (the server writes one)
+      const payload = { spec_no: $('#pi_spec', wrap).value.trim(), coa_code: $('#pi_coa', wrap).value.trim().toUpperCase(), composition: $('#pi_comp', wrap).value.trim(), packaging: $('#pi_pack', wrap).value.trim() };
+      const body = { payload, password };
+      if (again) body.id = again.id_change; else { body.kind = 'product_info'; body.action = 'edit'; body.target_id = productId; }
+      await labPost('/change/submit', body); toast('Sent to the QC Manager', (p.name || '') + ' details', 'ok'); labRefresh();
+    } });
+}
 function mdEquipment(id, again){
   const row = again || (id ? (labCache['/masterdata'].equipment || []).find(q => q.id === id) : null);
   const f = [['eq_no', 'Equipment number (e.g. EQ/QC/029)'], ['eq_type', 'Type (e.g. HPLC)'], ['description', 'Description'], ['calibration_due', 'Calibration due', 'date']];
@@ -2313,11 +2345,13 @@ function mdTplReview(id){
 }
 // ---- changes to standards and products
 const limitText = x => esc(x.spec_text || [x.spec_min, x.spec_max].map(v => (v === '' || v == null ? '--' : v)).join(' to '));
-const CHG_KIND = { standard: 'Working standard', equipment: 'Equipment', product: 'Product' };   // 127
+const CHG_KIND = { standard: 'Working standard', equipment: 'Equipment', product: 'Product', product_info: 'Product details' };   // 127, 134
 function chgText(c){
   const P = c.payload || {};
   if (c.kind === 'equipment') return `<table class="tbl"><tbody>${[['Number', P.eq_no], ['Type', P.eq_type], ['Description', P.description], ['Calibration due', P.calibration_due ? fmtDate(P.calibration_due) : 'not entered'],
     ['In use', P.active === false ? 'No' : 'Yes']].map(r => `<tr><th>${r[0]}</th><td>${esc(r[1] || '')}</td></tr>`).join('')}</tbody></table>`;
+  if (c.kind === 'product_info') return `<table class="tbl"><tbody>${[['Specification number', P.spec_no], ['Composition', P.composition], ['Packaging', P.packaging]]   // 134
+    .map(r => `<tr><th>${r[0]}</th><td style="white-space:pre-wrap">${esc(r[1] || '')}</td></tr>`).join('')}</tbody></table>`;
   if (c.kind === 'standard') return `<table class="tbl"><tbody>${[['Number', P.ws_no], ['Substance', P.substance], ['Potency', P.potency_pct + ' %'], ['Expiry', P.expiry_date ? fmtDate(P.expiry_date) : 'not entered'],
     ['Notes', P.notes || ''], ['Can be used', P.active === false ? 'No' : 'Yes']].map(r => `<tr><th>${r[0]}</th><td>${esc(r[1] || '')}</td></tr>`).join('')}</tbody></table>`;
   const specs = (P.specs || []).map(x => `<tr><td>${esc(x.stage)}</td><td>${esc(x.parameter_name)}${c.action === 'edit' ? ' (added)' : ''}</td><td>${limitText(x)} ${esc(x.unit || '')}${x.optional ? ' - optional on the IPQA sheet' : ''}</td></tr>`).join('');
@@ -2337,7 +2371,7 @@ function chgView(id){
 }
 function chgDecide(id){
   const c = (labCache['/masterdata'].changes || []).find(x => x.id === id); if (!c) return;
-  const last = ['standard', 'equipment'].includes(c.kind) || c.status === 'reviewed', role = c.status === 'submitted' ? 'QC Manager' : 'QA Manager';
+  const last = ['standard', 'equipment', 'product_info'].includes(c.kind) || c.status === 'reviewed', role = c.status === 'submitted' ? 'QC Manager' : 'QA Manager';
   signDialog({ title: last ? 'Approve change' : 'Review change', sub: c.title, ok: last ? 'Sign approval' : 'Sign review',
     meaning: last ? `You approve this as ${role}. It takes effect now.` : `You review this as ${role}. The QA Manager then approves it.`,
     body: `<div class="small" style="margin-bottom:10px"><b>Why:</b> ${esc(c.reason || '')}</div>${chgText(c)}<button class="btn btn-ghost btn-sm" id="chReturn" type="button" style="margin-top:10px">Return to ${esc(c.initiated_by)} instead</button>`,
@@ -2351,6 +2385,7 @@ function chgResend(id){
   const c = (labCache['/masterdata'].changes || []).find(x => x.id === id); if (!c) return;
   if (c.kind === 'standard') return mdStandard(null, Object.assign({}, c.payload, { id_change: c.id }));
   if (c.kind === 'equipment') return mdEquipment(null, Object.assign({}, c.payload, { id_change: c.id }));   // 127
+  if (c.kind === 'product_info') return mdProductInfo(c.target_id, Object.assign({}, c.payload, { id_change: c.id }));   // 134
   productDialog(c);
 }
 // a new product (all its details and specifications), or a returned one corrected
@@ -3207,7 +3242,7 @@ function labBatchHead(d){
   const r = d.request, T = r.titles || {};
   const rank = { identification: 0, assay: 1, dissolution: 2, content_uniformity: 3, weight_variation: 3, ph: 4, microbiology: 5 };
   const done = [...new Set(r.assignments.filter(a => !a.cancelled).map(a => a.test_type))].sort((a, b) => (rank[a] ?? 4) - (rank[b] ?? 4)).map(x => TEST_TYPES[x] || x);
-  return `<h4>Batch details</h4>
+  return `<h4 style="display:flex;justify-content:space-between;gap:12px"><span>Batch details</span><span style="font-weight:normal">Spec No.: <b>${esc(r.spec_no || 'Not set')}</b></span></h4>
     <table class="kv"><tr><th>Product</th><td>${esc(r.product_name)}</td><th>Batch No</th><td>${esc(r.batch_no)}</td></tr>
       <tr><th>Stage</th><td>${esc(r.stage)}</td><th>QC number</th><td>${esc(r.qc_number || 'Not assigned')}</td></tr>
       <tr><th>Tests done</th><td>${esc(done.join(', ') || '--')}</td><th>Sampled</th><td>${r.sampled_at ? fmtDate(r.sampled_at) : '--'}</td></tr>
@@ -3272,7 +3307,7 @@ function labDetailHtml(d, sheets){
   };
   const orderedSheets = sheets.slice().sort((a, b) => (rank[a.analysis.test_type] ?? 4) - (rank[b.analysis.test_type] ?? 4) || Number(a.analysis.id) - Number(b.analysis.id));
   // 1 Dec 2026 (user): one format number on every Analysis Report, all products and stages
-  return reportFrame(REPORT_TITLES[r.stage] || 'Analysis Report', REPORT_FORMAT_NO, `
+  return reportFrame(REPORT_TITLES[r.stage] || 'Analysis Report', REPORT_FORMAT_NO + '  |  QC No.: ' + (r.qc_number || 'Not assigned'), `
     ${labBatchHead(d)}
     ${live.some(a => a.test_type !== 'microbiology') || chemicalResults.length ? `<h4>Chemical results summary</h4>
     ${resultsTable(chemicalResults, labOpenTests(r, 'chemical', 5), 'No chemical results yet.')}` : ''}
@@ -3296,7 +3331,7 @@ function viewLabDetail(id){
   const rqa = d.request.status === 'returned_to_qa' ? `<div class="notice warn" style="margin-bottom:12px">${I.info} <span><b>Returned by QC to the QA Supervisor</b> to correct the batch details.${typeof hasSignoff === 'function' && hasSignoff('qa_supervisor')
     ? ` <a class="btn btn-primary btn-sm" style="margin-left:8px" href="#/sheet/${d.request.id}">Correct the request</a>` : ''}</span></div>` : '';
   return { title: `Reports - ${d.request.request_no}`, crumb: 'QC Laboratory',
-    html: `${pageHead(`${d.request.request_no} - Reports`, `As complete as the current stage: ${esc(labStatusText(d.request.status))}`, batchNav(id, 'detail'))}${rqa}${labDetailHtml(d, sheets)}` };
+    html: `${pageHead(`${d.request.request_no} - Reports`, `As complete as the current stage: ${esc(labStatusText(d.request.status))}`, batchNav(id, 'detail', d.request.stage))}${rqa}${labDetailHtml(d, sheets)}` };
 }
 function viewLabChromatograms(id){
   const d = labGet('/request?id=' + id);
@@ -3320,19 +3355,20 @@ function viewLabChromatograms(id){
       <div class="card-h"><h3>${esc(TEST_TYPES[type] || type)} (${list.length})</h3><button class="btn btn-primary btn-sm no-print" onclick="labDownloadTestZip(this)">Download all for this test (ZIP)</button></div>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Worksheet</th><th>File</th><th>SHA-256</th><th>Uploaded</th><th></th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div></div>`).join('');
   return { title: `Chromatogram / result - ${d.request.request_no}`, crumb: 'QC Laboratory',
-    html: `${pageHead(`${d.request.request_no} - chromatogram / result`, 'Stored chromatogram / result PDFs for this batch. Each file is fingerprint-checked before download.', batchNav(id, 'chromatograms'))}
+    html: `${pageHead(`${d.request.request_no} - chromatogram / result`, 'Stored chromatogram / result PDFs for this batch. Each file is fingerprint-checked before download.', batchNav(id, 'chromatograms', d.request.stage))}
       <div class="card"><div class="card-h"><div><h3>Chromatogram / result (${files.length})</h3><div class="sub">Current PDFs only. The worksheet's analyst can replace or delete them until the batch is closed.</div></div></div>
         ${files.length ? '' : `<div class="card-b">${emptyState('doc', 'No chromatogram / result yet', 'Files added to this batch’s QC worksheets will appear here.')}</div>`}
         ${sheets.map(sheet => labAttachmentAudit(sheet)).join('')}</div>${groupCards}` };
 }
 
 // the same buttons, in the same place, on every page of a batch; the page you are on is highlighted
-function batchNav(id, here){
+function batchNav(id, here, stage){   // 135: + the certificates (BRC: Finished Product)
   const b = (key, href, label, icon) => key === here
     ? `<span class="btn btn-ink" aria-current="page">${icon} ${label}</span>`
     : `<a class="btn btn-ghost" href="${href}">${icon} ${label}</a>`;
   return `<button class="btn btn-ghost" onclick="window.print()">${I.print} Print / save as PDF</button>
     ${b('detail', '#/lab/detail/' + id, 'Reports', I.doc)}${b('chromatograms', '#/lab/chromatograms/' + id, 'Chromatogram / result', I.doc)}${b('lab', '#/lab/request/' + id, 'QC lab view', I.inbox)}
+    <a class="btn btn-ghost" href="#/coa/${esc(id)}">${I.doc} CoA</a>${stage === 'Finished Product' ? `<a class="btn btn-ghost" href="#/brc/${esc(id)}">${I.doc} BRC</a>` : ''}
     <a class="btn btn-ghost" href="#/requests">${I.chevL} Back to requests</a>`;
 }
 
@@ -3350,8 +3386,8 @@ route('/lab/chromatograms/:id', p => viewLabChromatograms(p.id));
 /* ============================================================ Relievers (040) ============================================================ */
 // While someone is away (leave, travel, sick), another person signs in their role for the days set. The reliever uses their own
 // login; their sign-offs show their own name, "as reliever for ...". Set by an admin, the QC Manager or the QA Manager.
-const RELIEF_ROLES = [['qc_manager', 'QC Manager'], ['qc_supervisor', 'QC Supervisor'], ['qc_analyst', 'QC Analyst'], ['qa_manager', 'QA Manager'],
-  ['qa_supervisor', 'QA Supervisor'], ['ipqa', 'IPQA'], ['production', 'Production']];
+const RELIEF_ROLES = [['qc_manager', 'QC Manager'], ['qc_supervisor', 'QC Supervisor / Assistant QC Manager'], ['qc_analyst', 'QC Analyst'], ['qa_manager', 'QA Manager'],
+  ['qa_supervisor', 'QA Supervisor / Assistant QA Manager'], ['ipqa', 'IPQA'], ['production', 'Production']];
 const reliefRole = k => (RELIEF_ROLES.find(r => r[0] === k) || [k, k])[1];
 const RELIEF_STATE = { active: ['Active now', 'b-ok'], planned: ['Planned', 'b-warn'], ended: ['Ended', 'b-slate'], cancelled: ['Cancelled', 'b-slate'] };
 function viewLabRelievers(){

@@ -1,5 +1,5 @@
 /* QSync QA records (129, 4 Dec 2026): the periodic system review (SOP QCD 048 6.8.4-6.8.5), the paper record of a downtime on a
-   batch (6.7.7), and the backups and restore tests with Form-02 (6.10). Data: the QSync Lab "Inbox and Decisions" and
+   batch (6.7.7), and the backups and restore tests with the Annexure-03 log (6.10). Data: the QSync Lab "Inbox and Decisions" and
    "Chromatograms" workflows (okl_qcl_review_*, okl_qcl_paper_*, okl_sys_backup_log ...). */
 
 /* ============================================================ System review ============================================================ */
@@ -96,7 +96,7 @@ const RV_LINK = { audit: '/audit', methods: '/lab/master?tab=history', specs: '/
                   oos: '/lab/oos', access: '', relievers: '/lab/relievers', backups: '/backups', paper: '/requests' };
 const RV_TITLE = { audit: 'Audit trail', methods: 'Method versions approved', specs: 'Changes approved (specifications, standards, equipment)', recalls: 'Recalls',
                    voids: 'Voided requests', returns: 'Returns between the gates', oos: 'OOS raised', access: 'User access changes', relievers: 'Relievers set',
-                   backups: 'Backups and restore tests', paper: 'Paper records (downtime)' };
+                   backups: 'Backups and restore files', paper: 'Paper records (downtime)' };
 function rvRecordsTable(r){
   if (!(r.rows || []).length) return `<div class="small muted">None in this period.</div>`;
   return `<div class="tbl-wrap"><table class="tbl" style="min-width:0"><thead><tr>${r.columns.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>
@@ -160,105 +160,84 @@ function viewReviewPrint(id){
     } };
 }
 
-/* ============================================================ Backups and restore tests ============================================================ */
-const BK_KIND = { nightly: 'Nightly backup', restore_daily: 'Daily QSync restore check', restore_monthly: 'Monthly full restore test', restore_manual: 'Restore test (run from here)' };
-const fmtBytes = n => n == null ? '--' : n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.round(n / 1024) + ' kB';
-let bkTimer = null;
-// 129 (user, 4 Dec 2026): two tabs. "Restore test": the button and the result of the newest test (its steps while it runs).
-// "History": every nightly backup and restore test, one line each, opened in place for the details; then the Form-02 rows.
-let bkState = { tab: 'restore', kind: '', open: {} };
-function bkBadge(st){ return st === 'ok' ? '<span class="badge b-ok">OK</span>' : st === 'failed' ? '<span class="badge b-danger">FAILED</span>' : `<span class="badge b-warn">${esc(st === 'requested' ? 'waiting to start' : st)}</span>`; }
-function bkSummary(r){
-  const det = r.details || {}, cmp = det.compare || [], rep = det.reports || [];
-  if (r.kind === 'nightly') return r.status === 'ok' ? `Backed up${r.size_bytes ? ', ' + fmtBytes(r.size_bytes) : ''}` : esc(r.message || r.status);
-  if (!cmp.length) return esc(r.message || (r.status === 'ok' ? 'Passed' : r.status));
-  const diff = cmp.filter(c => !c.same).length, rdiff = rep.filter(x => !x.same).length;
-  return `${cmp.length} QSync tables compared, ${diff ? `<b style="color:var(--danger)">${diff} differ</b>` : 'all the same'}${rep.length ? `; ${rep.length} batch report(s) read back, ${rdiff ? `<b style="color:var(--danger)">${rdiff} differ</b>` : 'all the same'}` : ''}`;
+/* ============================================================ Backups and restore files ============================================================ */
+// 136 (12 Dec 2026, user): the Backups page is ONE page, the restore files: the QSync Google Sheet at the top, a How-to like the
+// restoration e-mail, then each weekly test with its three files (QSync restore file, Excel copy, offline restore page), the way
+// the e-mail shows them. The old tabs (Restore test, Form-02 log (now the Annexure-03 log), History) are gone; each test's Restore certificate stays.
+// /backups (menu, Backups page access) and /backup-files (the e-mail's link, for the people the e-mail goes to) show the same.
+const BK_KIND = { nightly: 'Nightly backup', restore_weekly: 'Weekly restore test', restore_daily: 'Daily QSync restore check (until 136)', restore_monthly: 'Monthly full restore test', restore_manual: 'Restore test (run from here)' };
+const fmtBytes = n => n == null ? '--' : n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' kB';
+function bkBadge(st){ return st === 'ok' ? '<span class="badge b-ok">PASSED</span>' : st === 'failed' ? '<span class="badge b-danger">FAILED</span>' : `<span class="badge b-warn">${esc(st === 'requested' ? 'waiting to start' : st)}</span>`; }
+const bkWeekday = n => ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][Number(n) || 1];
+const RF_KIND = { db: ['QSync restore file', 'Every QSync table and every batch, made from the copy restored from the backup. Open it with the offline restore page.'],
+                  xlsx: ['QSync Excel copy', 'Last night\'s copy of QSync as an Excel workbook (the same as the QSync Google Sheet).'],
+                  html: ['Offline restore page', 'Opens the restore file in Chrome or Edge with no internet and no QSync: check it, search, print reports and CoAs.'] };
+const SHEET_URL = id => 'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(id);
+function rfGuide(){
+  const step = (n, t, x) => `<div class="row" style="gap:10px;align-items:flex-start;margin-bottom:8px"><div style="flex:none;width:24px;height:24px;border-radius:50%;background:var(--accent, #ED6B1F);color:#fff;font-weight:700;font-size:13px;line-height:24px;text-align:center">${n}</div><div class="small"><b>${t}</b><br>${x}</div></div>`;
+  return `<div class="card" style="margin-bottom:14px"><div class="card-h"><div><h3>How to use this page: your mini restore (about 10 minutes)</h3>
+      <div class="sub">Every night the server backs up all the data. Every week it restores QSync from the backup into a separate copy (the live data is never touched), checks it, and makes these files. Use them to see for yourself that QSync can be brought back.</div></div></div>
+    <div class="card-b" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:4px 24px">
+      ${step(1, 'Download the three files', 'From the newest week below: the <b>QSync restore file</b>, the <b>QSync Excel copy</b> and the <b>Offline restore page</b>. Save them in one folder.')}
+      ${step(2, 'Open the offline restore page', 'Double-click restore-offline.html. It opens in Chrome or Edge and works with no internet and no QSync.')}
+      ${step(3, 'Choose the restore file', 'The page checks it by itself: <b style="color:var(--ok, #14532D)">File complete and unchanged</b> in green. A red warning means: do not use it, tell the system administrator.')}
+      ${step(4, 'Compare the counts', 'Every QSync table: rows in the file against the rows the restore test counted. They must be the same.')}
+      ${step(5, 'Open a batch you know', 'Search by batch, product or QC number: results, sign-offs, history. Print its Analysis Report and, for a closed batch, its CoA.')}
+      ${step(6, 'The Excel copy', 'Opens in Excel, with the same tabs as the QSync Google Sheet (link at the top of this page).')}
+    </div><div class="card-b" style="padding-top:0"><div class="tiny muted">The files hold QSync data: keep them on work computers only. Each week's restore file and Excel copy can be downloaded for 7 days; the offline restore page is always here.</div></div></div>`;
 }
-function bkDetails(r){
-  const det = r.details || {}, q = det.qsync || {}, mods = det.modules || {};
-  return `${r.message ? `<div class="small" style="margin-bottom:8px">${esc(r.message)}</div>` : ''}
-    <div class="tiny muted" style="margin-bottom:8px">${fmtDateTime(r.started_at || r.requested_at)}${r.finished_at ? ' to ' + fmtDateTime(r.finished_at) : ''}${r.requested_by ? ' · asked by ' + esc(r.requested_by) : ''}${r.backup_file ? ' · backup ' + esc(r.backup_file) : ''}${r.size_bytes ? ' · ' + fmtBytes(r.size_bytes) : ''}</div>
-    ${(r.steps || []).length ? `<div class="small strong" style="margin-bottom:4px">Steps</div><ol class="small" style="margin:0 0 10px;padding-left:18px">${r.steps.map(s => `<li><span class="muted">${fmtDateTime(s.at)}</span> ${esc(s.text)}</li>`).join('')}</ol>` : ''}
-    ${Object.keys(mods).length ? `<div class="tiny muted" style="margin-bottom:8px">Backed up, by module: ${Object.entries(mods).map(([m, x]) => `${esc(m)} ${x.tables} tables, ${x.rows} rows`).join(' · ')}</div>` : ''}
-    ${(det.compare || []).length ? `<div class="tbl-wrap"><table class="tbl" style="min-width:0"><thead><tr><th>QSync table</th><th>Rows at the backup</th><th>Rows restored</th><th>Same content</th></tr></thead><tbody>
-      ${det.compare.map(c => `<tr><td class="mono small">${esc(c.table)}</td><td class="tnum">${c.rows_backup}</td><td class="tnum">${c.rows_restored}</td><td>${c.same ? '<span class="badge b-ok">Yes</span>' : '<span class="badge b-danger">No</span>'}</td></tr>`).join('')}</tbody></table></div>` : ''}
-    ${(det.reports || []).length ? `<div class="small strong" style="margin:10px 0 4px">Closed batches: report built from the restored copy, data compared with live</div>${det.reports.map(x => `<div class="small">${esc(x.request_no)} · ${esc(x.product_name)} ${esc(x.batch_no)}: ${x.tests} test(s), ${x.results} result(s), ${esc(x.status)} ${x.built === false ? '<span class="badge b-danger">the report does not build</span>' : x.same ? '<span class="badge b-ok">report builds, data same as live</span>' : '<span class="badge b-danger">data differs from live</span>'}</div>`).join('')}` : ''}
-    ${q.tables ? `<div class="tiny muted" style="margin-top:6px">QSync: ${q.tables} tables, ${q.rows} rows, ${q.attachments || 0} chromatogram / paper files in the store.</div>` : ''}`;
+function rfResult(r){
+  const reps = r.reports || [], ch = r.chromatogram || null, db = (r.files || []).find(f => f.kind === 'db');
+  return `<ul class="small" style="margin:0;padding-left:18px;line-height:1.6">
+      ${r.tables ? `<li>${r.tables} QSync tables compared with what the backup held: ${r.differ ? `<b style="color:var(--danger)">${r.differ} differ</b>` : 'all the same'}</li>` : r.message ? `<li>${esc(r.message)}</li>` : ''}
+      ${reps.length ? `<li>${reps.length} batch report(s) rebuilt from the restored copy: ${reps.map(x => `${esc(x.request_no)} (${esc(x.product_name)} ${esc(x.batch_no)})${x.same ? '' : ' <b style="color:var(--danger)">DIFFERS</b>'}`).join(', ')}</li>` : ''}
+      ${ch && ch.file_name ? `<li>A chromatogram (${esc(ch.file_name)}) read back from the backup: ${ch.same === true ? 'identical to the one uploaded' : `<b style="color:var(--danger)">${esc(ch.note || 'NOT identical')}</b>`}</li>` : ''}
+      <li>${db ? `The QSync restore file was made from the restored copy: ${db.batches || 0} batches, ${fmtBytes(db.bytes)}${db.complete ? ', complete and unchanged' : ', <b style="color:var(--danger)">its check failed</b>'}` : 'No restore file was made by this test.'}</li></ul>`;
+}
+function rfRow(kind, f){
+  const [label, what] = RF_KIND[kind];
+  if (kind === 'html') return `<tr><td class="strong">${label}<div class="tiny muted mono">restore-offline.html</div></td><td class="small">${what}</td><td class="small tnum">--</td><td><span class="badge b-ok">Ready</span></td><td class="small">Always</td>
+      <td><a class="btn btn-primary btn-sm" href="restore-offline.html" download="restore-offline.html">${I.download || ''} Download</a></td></tr>`;
+  if (!f) return `<tr><td class="strong">${label}</td><td class="small">${what}</td><td class="small tnum">--</td><td><span class="badge b-warn">Not made</span></td>
+      <td class="small muted" colspan="2">${kind === 'xlsx' ? 'Last night\'s Excel copy was not found: the QSync Google Sheet (top of the page) has the same data.' : 'This test made no restore file.'}</td></tr>`;
+  return `<tr><td class="strong">${label}<div class="tiny muted mono">${esc(f.name)}</div></td><td class="small">${what}${kind === 'db' && f.batches ? ` ${f.batches} batches.` : ''}</td>
+      <td class="small tnum">${fmtBytes(f.bytes)}</td><td>${f.complete ? '<span class="badge b-ok">Complete</span>' : `<span class="badge b-danger">${kind === 'xlsx' ? 'Not a whole Excel file' : 'Check failed'}</span>`}</td>
+      <td class="small">${f.available ? fmtDateTime(f.expires_at) : '<span class="muted">Expired</span>'}</td>
+      <td>${f.available ? `<button class="btn btn-primary btn-sm" onclick="rfDownload(${f.id}, this)">${I.download || ''} Download</button>` : ''}</td></tr>`;
+}
+function rfRun(r, d, newest){
+  const files = r.files || [], by = k => files.find(f => f.kind === k);
+  const cert = d.backups_page && ['ok', 'failed'].includes(r.status) ? bkCertBtn(r) : '';
+  return `<div class="card" style="margin-bottom:12px"><div class="card-h"><div><h3>${newest ? 'This week: ' : ''}${esc(BK_KIND[r.kind] || r.kind)} of ${fmtDateTime(r.finished_at)} ${bkBadge(r.status)}</h3>
+        <div class="sub">QSync restored from ${esc(r.backup_file || 'the backup')} into a separate copy; the live data was not touched.</div></div>${cert}</div>
+      <div class="card-b" style="padding-bottom:6px">${rfResult(r)}</div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>File</th><th>What it is</th><th>Size</th><th>Check</th><th>Available until</th><th></th></tr></thead><tbody>
+      ${rfRow('db', by('db'))}${rfRow('xlsx', by('xlsx'))}${rfRow('html')}</tbody></table></div></div>`;
 }
 function viewBackups(){
-  const d = labGet('/backups');
-  if (!d) return labWait('Backups and restore tests', 'Administration');
-  if (d.error) return labFail('Backups and restore tests', 'Administration', d.error);
-  const runs = d.runs || [], live = runs.find(r => r.kind === 'restore_manual' && ['requested', 'running'].includes(r.status));
-  clearTimeout(bkTimer); if (live) bkTimer = setTimeout(bkPoll, 5000);
-  const tab = bkState.tab === 'history' ? 'history' : 'restore';
-  const tabs = `<div class="tabs" style="margin-bottom:14px">${[['restore', 'Restore test'], ['history', 'History']].map(([k, l]) => `<div class="tab ${tab === k ? 'active' : ''}" onclick="bkState.tab='${k}';render()">${l}</div>`).join('')}</div>`;
-  const head = pageHead('Backups and restore tests', 'Every night the server backs up all the data (all modules, chromatograms included) and checks that QSync can be restored from it. A restore test never touches the live data: it is loaded into a separate copy, compared, then deleted.',
-    d.can_golive ? `<button class="btn btn-ghost" onclick="bkGoLive()">Go live: backup e-mail + Form-02 reminder</button>` : '') + tabs;
-  let body;
-  if (tab === 'restore'){
-    const latest = live || runs.find(r => r.kind.startsWith('restore_')), night = runs.find(r => r.kind === 'nightly');
-    body = `<div class="card" style="margin-bottom:14px"><div class="card-b">
-        <div class="row" style="gap:16px;align-items:center;flex-wrap:wrap">
-          ${d.can_restore ? `<button class="btn btn-primary" onclick="bkRestore()" ${live ? 'disabled' : ''}>${live ? 'Restore test running...' : 'Run restore test'}</button>`
-            : `<span class="small muted">Running a restore test is a special action (Users > person > Access > Special actions). Ask an admin if you need it.</span>`}
-          <div class="small" style="flex:1;min-width:220px">The newest nightly backup is loaded into a separate copy, every QSync table is compared with what the backup held, the batch reports are read back, then the copy is deleted. It takes a few minutes.</div></div>
-        ${night ? `<div class="tiny muted" style="margin-top:10px">Last nightly backup: ${fmtDateTime(night.started_at || night.requested_at)} ${bkBadge(night.status)}</div>` : ''}</div></div>
-      ${latest ? `<div class="card" style="margin-bottom:14px"><div class="card-h"><div><h3>${live ? 'Running now' : 'Newest result'}: ${esc(BK_KIND[latest.kind] || latest.kind)} ${bkBadge(latest.status)}</h3>
-          <div class="sub">${bkSummary(latest)}</div></div>${bkCertBtn(latest)}</div><div class="card-b">${live && bkStale(live) ? `<div class="notice warn" style="margin-bottom:10px">${I.info}<div>${esc(bkStale(live))}</div></div>` : ''}${bkDetails(latest)}</div></div>`
-        : `<div class="card"><div class="card-b">${emptyState('clock', 'No restore test yet', 'Press Run restore test, or wait for the nightly check.')}</div></div>`}
-      <div class="notice info">${I.info}<div>Form-02 (QSync Backup and Restoration Verification Log) is filled automatically, one row a day, in the Google Sheet${d.form02_sheet ? ` (<a href="https://docs.google.com/spreadsheets/d/${esc(d.form02_sheet)}" target="_blank" rel="noopener">open Form-02</a>)` : ''}. QA verifies each row from the evidence in History and types their name in the Sheet.
-        The daily QSync backup e-mail goes to: ${esc(((d.email_roles || []).map(x => x.replace(/_/g, ' ')).join(', ')) || '--')} and the admins.${d.golive_done ? '' : ' The QC and QA Managers are added at go-live.'}</div></div>`;
-  } else {
-    const kinds = [['', 'All'], ['nightly', 'Nightly backups'], ['restore', 'Restore tests']];
-    const list = runs.filter(r => !bkState.kind || (bkState.kind === 'nightly' ? r.kind === 'nightly' : r.kind.startsWith('restore_')));
-    body = `<div class="row" style="gap:8px;margin-bottom:10px;flex-wrap:wrap">${kinds.map(([k, l]) => `<button class="btn btn-sm ${bkState.kind === k ? 'btn-primary' : 'btn-ghost'}" onclick="bkState.kind='${k}';render()">${l}</button>`).join('')}</div>
-      ${list.length ? `<div class="card" style="margin-bottom:14px"><div class="tbl-wrap"><table class="tbl"><thead><tr><th style="width:28px"></th><th>When</th><th>What</th><th>Result</th><th>Summary</th></tr></thead><tbody>
-        ${list.map(r => { const o = !!bkState.open[r.id];
-          return `<tr class="clickable" onclick="bkToggle(${r.id})"><td>${o ? '&#9662;' : '&#9656;'}</td><td class="small">${fmtDateTime(r.started_at || r.requested_at)}</td><td class="small">${esc(BK_KIND[r.kind] || r.kind)}</td><td>${bkBadge(r.status)}</td><td class="small">${bkSummary(r)} ${bkCertBtn(r)}</td></tr>`
-            + (o ? `<tr><td></td><td colspan="4" style="background:var(--surface-3, #f6f8f6)">${bkDetails(r)}</td></tr>` : ''); }).join('')}</tbody></table></div></div>`
-        : `<div class="card" style="margin-bottom:14px"><div class="card-b">${emptyState('clock', 'Nothing recorded yet', 'The first nightly backup writes its result here.')}</div></div>`}
-      ${(d.form02 || []).length ? `<div class="card"><div class="card-h"><h3>Form-02 rows</h3><div class="sub">What was written to the Sheet</div></div><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Sr. No.</th><th>Date</th><th>Backup verification</th><th>Restoration attempt</th><th>Completed by</th><th>Remarks</th></tr></thead><tbody>
-        ${d.form02.map(f => `<tr><td>${f.sr_no}</td><td>${fmtDate(f.day)}</td><td>${esc(f.backup_status)}</td><td>${esc(f.restore_status)}</td><td>${esc(f.completed_by)}</td><td class="small muted">${esc(f.remarks || '')}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
-  }
-  return { title: 'Backups and restore tests', crumb: 'Administration', keepScroll: true, html: head + body };
+  const d = labGet('/backups/files');
+  if (!d) return labWait('Backups and restore files', 'QSync');
+  if (d.error) return labFail('Backups and restore files', 'QSync', d.error);
+  const runs = d.runs || [], night = d.last_nightly;
+  const btns = `${d.qsync_sheet ? `<a class="btn btn-primary" href="${SHEET_URL(d.qsync_sheet)}" target="_blank" rel="noopener">${I.doc || ''} QSync Google Sheet</a>` : ''}
+    ${d.form02_sheet ? `<a class="btn btn-ghost" href="${SHEET_URL(d.form02_sheet)}" target="_blank" rel="noopener">Annexure-03 log (Sheet)</a>` : ''}
+    ${d.can_golive ? `<button class="btn btn-ghost" onclick="bkGoLive()">Go live: backup e-mails + Annexure-03 log reminder</button>` : ''}`;
+  const head = pageHead('Backups and restore files', `Every night the server backs up all the data; every ${bkWeekday(d.restore_weekday)} it restores QSync from the backup and makes the files below. The QSync Google Sheet is the live copy of QSync, refreshed through the day.`, btns);
+  const facts = `<div class="tiny muted" style="margin:-4px 0 12px">${night ? `Last nightly backup: ${fmtDateTime(night.at)} ${night.status === 'ok' ? '<span class="badge b-ok">OK</span>' : bkBadge(night.status)}${night.size_bytes ? ' · ' + fmtBytes(night.size_bytes) : ''} · ` : ''}Weekly restore test: ${bkWeekday(d.restore_weekday)} 03:40, e-mail at 07:30 to ${esc(((d.email_roles || []).map(x => x.replace(/_/g, ' ')).join(', ')) || '--')} and the admins${d.golive_done ? '' : ' (the QC and QA Managers are added at go-live)'}.</div>`;
+  const list = runs.length ? rfRun(runs[0], d, true)
+    : `<div class="card" style="margin-bottom:12px"><div class="card-b">${emptyState('clock', 'No restore files yet', 'The weekly restore test makes them; the restoration e-mail says when they are ready.')}</div>
+        <div class="tbl-wrap"><table class="tbl"><tbody>${rfRow('html')}</tbody></table></div></div>`;
+  return { title: 'Backups and restore files', crumb: 'QSync', keepScroll: true, html: head + facts + rfGuide() + list };
 }
-// 130 (8 Dec 2026): while a test waits or runs, read the log quietly every 5 s and redraw only when something changed
-// (it used to empty the page and reload it every 5 s, so the screen blinked "Loading..." the whole time)
-function bkPoll(){
-  if (!currentPath().startsWith('/backups')) return;
-  api(LAB + '/backups').then(d => {
-    if (!currentPath().startsWith('/backups')) return;
-    if (JSON.stringify(d) !== JSON.stringify(labCache['/backups'])) { labCache['/backups'] = d; render(); }
-    else { clearTimeout(bkTimer); bkTimer = setTimeout(bkPoll, 5000); }
-  }).catch(() => { clearTimeout(bkTimer); bkTimer = setTimeout(bkPoll, 15000); });
-}
-// a test the server has not picked up (it looks once a minute), or one that stopped writing steps: say so instead of "running" forever
-function bkStale(r){
-  const mins = t => t ? (Date.now() - new Date(t).getTime()) / 60000 : 0;
-  if (r.status === 'requested' && mins(r.requested_at) > 3) return `The server has not started this test yet (asked ${Math.round(mins(r.requested_at))} minutes ago; it looks every minute). Leave the page: the result is saved in History. If it is still waiting in an hour, tell the system administrator.`;
-  const last = ((r.steps || []).slice(-1)[0] || {}).at || r.started_at;
-  if (r.status === 'running' && mins(last) > 20) return `No new step for ${Math.round(mins(last))} minutes: the test may have stopped. Tell the system administrator.`;
-  return '';
-}
-function bkToggle(id){ bkState.open[id] = !bkState.open[id]; render(); }
-// 130 (8 Dec 2026, user): the test can rebuild a batch you choose (besides the latest closed one); its Restore certificate is the evidence
-function bkRestore(){
-  const list = (labCache['/backups'] || {}).closed_batches || [];
-  openModal({ title: 'Run a restore test', size: 'narrow',
-    body: `<p class="small">The newest backup is loaded into a separate copy, checked, and the copy is deleted. The live data is never touched. It takes a few minutes; this page shows each step.</p>
-      <p class="small">The test rebuilds the batch report of the latest closed batch from the backup. You can name one more batch to rebuild, for example one you know well:</p>
-      <div class="field"><label for="bkBatch">Batch to rebuild (optional)</label><select class="inp" id="bkBatch"><option value="">Only the latest closed batch</option>
-        ${list.map(b => `<option value="${esc(b.request_no)}">${esc(b.request_no)} - ${esc(b.product_name)} ${esc(b.batch_no)} (${esc(b.stage || '')})</option>`).join('')}</select></div>`,
-    footer: `<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="bkGo">Run it</button>` });
-  const btn = $('#bkGo');
-  if (btn) btn.onclick = async () => {
-    btn.disabled = true;
-    try { await labPost('/backups/restore', { request_no: ($('#bkBatch') || {}).value || '' }); document.querySelectorAll('.overlay').forEach(o => o.remove());
-      toast('Restore test asked', 'The server starts it within a minute; the steps show here.', 'ok'); bkState.tab = 'restore'; labRefresh(); }
-    catch (e) { btn.disabled = false; toast('Could not start it', e.message, 'err'); }
-  };
+async function rfDownload(id, btn){
+  if (btn) { btn.disabled = true; btn.textContent = 'Downloading...'; }
+  try {
+    const f = await api(LAB + '/backups/file?id=' + id);
+    const blob = f.encoding === 'base64' ? new Blob([Uint8Array.from(atob(f.content), c => c.charCodeAt(0))], { type: f.mime }) : new Blob([f.content], { type: f.mime });
+    const url = URL.createObjectURL(blob), a = document.createElement('a'); a.href = url; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000); toast('Downloaded', f.name, 'ok');
+  } catch (e) { toast('Could not download it', e.message, 'err'); }
+  if (btn) { btn.disabled = false; btn.textContent = 'Download'; }
 }
 function bkCertBtn(r){ return r.kind.startsWith('restore_') && ['ok', 'failed'].includes(r.status) ? `<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();go('/backups/certificate/${r.id}')">${I.doc || ''} Restore certificate</button>` : ''; }
 
@@ -327,8 +306,8 @@ function viewRestoreReport(id){
       + html };
 }
 function bkGoLive(){
-  signDialog({ title: 'QSync go-live (one-off)', sub: 'Backup e-mail to the QC and QA Managers, Form-02 reminder to QA', ok: 'Go live',
-    meaning: 'The QC and QA Managers start getting the daily QSync backup e-mail, and QA gets a daily reminder to verify Form-02. Then this button and its access line are removed.',
+  signDialog({ title: 'QSync go-live (one-off)', sub: 'Backup e-mail to the QC and QA Managers, Annexure-03 log reminder to QA', ok: 'Go live',
+    meaning: 'The QC and QA Managers start getting the daily QSync backup e-mail, and QA gets a daily reminder to verify the Annexure-03 log. Then this button and its access line are removed.',
     submit: async ({ password }) => { await labPost('/backups/golive', { password }); toast('QSync is live', 'The button is gone.', 'ok'); labRefresh(); } });
 }
 
@@ -376,3 +355,4 @@ route('/review/print/:id', p => viewReviewPrint(p.id));   // 130
 route('/backups', () => viewBackups());
 route('/backups/certificate/:id', p => viewRestoreCert(p.id));   // 130
 route('/backups/report/:id', p => viewRestoreReport(p.id));
+route('/backup-files', () => viewBackups());   // 136: the same page (the e-mail's link)

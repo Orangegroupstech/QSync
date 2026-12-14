@@ -393,7 +393,7 @@ route('/', () => viewProdRequest('item'));
 
 // Make a new test request: the same form as QSync (frontend/testrequest.js), served here. The server needs "submit" on Test requests (Users console).
 function viewProdTest(){
-  const pg = oklTestRequest.page({ api: API_BASE, icons: I, toast, pageHead, cancelHref: '#/requests', onDone: () => { location.hash = '#/requests'; } });
+  const pg = oklTestRequest.page({ api: API_BASE, icons: I, toast, pageHead, cancelHref: '#/requests', onDone: () => { location.replace('#/requests'); } });   // 133: Back does not reopen the sent form
   return { title:'Make a new test request', crumb:'Requests', html: pg.html, bind: pg.bind };
 }
 route('/test', viewProdTest);

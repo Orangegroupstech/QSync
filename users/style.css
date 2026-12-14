@@ -729,3 +729,5 @@ input.inp,select.inp,textarea.inp{border-color:#9FAEA4}
   .tree-sub,.tree-in{padding-left:24px}
   .tree-in{background:linear-gradient(to right,transparent 34px,var(--brand) 34px,var(--brand) 36px,transparent 36px)}
 }
+/* 133: a page's tabs fold under it */
+.tree-page.has-tabs.open .tree-tog svg{transform:rotate(90deg)}

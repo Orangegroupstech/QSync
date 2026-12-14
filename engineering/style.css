@@ -200,6 +200,10 @@ button,input,select,textarea{font:inherit;color:inherit}
 .b-ok{background:var(--ok-bg);color:var(--ok);border-color:var(--ok-line)}
 .b-warn{background:var(--warn-bg);color:var(--warn);border-color:var(--warn-line)}
 .b-danger{background:var(--danger-bg);color:var(--danger);border-color:var(--danger-line)}
+/* 132: "Details missing" flashes until the details are filled in; no flashing for people who ask for less motion */
+.blink{animation:blink 1.4s ease-in-out infinite}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.35}}
+@media (prefers-reduced-motion: reduce){.blink{animation:none}}
 .tbl tr.row-fail td:first-child{box-shadow:inset 3px 0 0 var(--danger)}
 .tbl tr.row-today td:first-child{box-shadow:inset 3px 0 0 var(--brand, #ED6B1F)}
 .b-info{background:var(--info-bg);color:var(--info);border-color:var(--info-line)}

@@ -158,7 +158,7 @@ async function api(path, opts){
   }
   let json = {};
   try { json = await res.json(); } catch (e) { /* empty body */ }
-  if (!res.ok){ const err = new Error(json.error || 'Something went wrong.'); err.status = res.status; throw err; }
+  if (!res.ok){ const err = new Error(json.error || 'Something went wrong.'); err.status = res.status; err.data = json; throw err; }
   if ((opts.method || 'GET') !== 'GET' && window.oklFormKeep) oklFormKeep.sent(opts.body);   // saved: formkeep.js
   return json;
 }
@@ -241,6 +241,7 @@ const ROUTES = [];
 function route(pattern, handler){ ROUTES.push({ pattern, handler }); }
 function currentPath(){ return (location.hash || '#/').slice(1) || '/'; }
 function go(path){ location.hash = '#' + path; }
+function goDone(path){ location.replace('#' + path); }   // after a save: the form leaves the browser history (Back goes to the page before it)
 function matchRoute(path){
   for (const r of ROUTES){
     const pp = r.pattern.split('/').filter(Boolean);
@@ -273,9 +274,9 @@ function navModel(){
     { title:'Mine', items:[ { path:'/requests/approvals', label:'My approvals', icon:'check', count: () => oklWaiting.count('engineering') } ] },
     { title:'Maintenance', items:[
       { path:'/overview', label:'Overview', icon:'layers' },
-      { path:'/jobs', label:'Calls and jobs', icon:'wrench' },
-      { path:'/pm', label:'Preventive maintenance', icon:'checkCircle' },
-      { path:'/checks', label:'Periodic checks', icon:'check' },
+      { path:'/jobs', label:'Calls and jobs', icon:'wrench', count: () => todo('calls') + todo('fill'), countTitle: 'calls waiting + jobs to fill' },   // 133
+      { path:'/pm', label:'Preventive maintenance', icon:'checkCircle', count: () => todo('pm_sign') + todo('pm_returned') + todo('pm_overdue'), countTitle: 'PMs for you to sign, returned to you, or overdue' },
+      { path:'/checks', label:'Periodic checks', icon:'check', count: () => todo('checks'), countTitle: 'checks due this week, not marked yet' },
       ...(RCA_MOVED ? [] : [{ path:'/rca', label:'RCA', icon:'edit' }]),
     ] },
     { title:'Requests', items:[
@@ -286,10 +287,10 @@ function navModel(){
       { path:'/ahu', label:'AHU Temperature Log', icon:'thermo' },
     ] },
     { title:'Store', items:[
-      { path:'/spares', label:'Spares', icon:'box' },
+      { path:'/spares', label:'Spares', icon:'box', count: () => canSpEdit() ? todo('handovers') : 0, countTitle: 'parts hand-overs to confirm' },
     ] },
     { title:'Setup', items:[
-      { path:'/equipment', label:'Equipment and parts', icon:'layers' },
+      { path:'/equipment', label:'Equipment and parts', icon:'layers', count: () => canEq() ? todo('missing') : 0, countTitle: 'equipment with details missing' },
       { path:'/settings', label:'Settings', icon:'sliders', count: () => rpWaitingCount() },
     ].concat(mgr ? [{ path:'/floor', label:'Floor messages', icon:'externalLink' }] : []) },
     { title:'Help', items:[ { path:'/help', label:'How to use', icon:'info' } ] },
@@ -310,7 +311,7 @@ function renderShell(inner, meta){
     ${g.items.map(it => {
       const n = it.count ? it.count() : 0;
       return `<a class="nav-item ${it === lit ? 'active' : ''}" href="#${it.path}">
-        <span class="ic">${I[it.icon]}</span><span>${esc(it.label)}</span>${n ? `<span class="nav-count" title="${n} waiting">${n}</span>` : ''}</a>`;
+        <span class="ic">${I[it.icon]}</span><span>${esc(it.label)}</span>${n ? `<span class="nav-count" title="${esc(n + ' ' + (it.countTitle || 'waiting'))}">${n}</span>` : ''}</a>`;
     }).join('')}`).join('');
 
   return `
@@ -848,20 +849,32 @@ route('/', () => { location.replace('#' + homePath()); return { title:'Engineeri
    A production machine on the shop floor app uses the floor's machine code as its code. Codes never change.
    Rows whose notes start with "Check:" are guesses from the old lists for Engineering to confirm.
    ============================================================ */
-const ASSET_TYPES = ['Machine', 'Line', 'Room', 'AHU', 'Outdoor unit', 'Utility', 'Instrument', 'Building', 'Vehicle', 'Other'];
-let EQ = { list: null, loading: false, error: '', q: '', type: '', area: '', status: 'Active', check: false };
+const ASSET_TYPES = ['Machine', 'Line', 'Room', 'AHU', 'Indoor unit', 'Outdoor unit', 'Pre-cooling unit', 'Utility', 'Instrument', 'Building', 'Vehicle', 'Other'];
+// 132: AHUs, their indoor / outdoor units, pre-coolers and utilities are shown together as "Utilities"
+const UTIL_TYPES = ['AHU', 'Indoor unit', 'Outdoor unit', 'Pre-cooling unit', 'Utility'];
+const MISSING_TEXT = { checklist: 'PM checklist', interval: 'PM interval', parts: 'parts', form: 'PM form number' };
+const missingText = a => (a.missing || []).map(m => MISSING_TEXT[m] || m).join(', ');
+let EQ = { list: null, temp_checks: [], loading: false, error: '', q: '', type: '', area: '', status: 'Active', check: false, missing: false };
 async function eqLoad(force){
   if (EQ.loading || (EQ.list && !force)) return;
   EQ.loading = true; EQ.error = '';
-  try { const r = await api('/webhook/engineering/api/equipment'); EQ.list = r.assets || []; }
+  try { const r = await api('/webhook/engineering/api/equipment'); EQ.list = r.assets || []; EQ.temp_checks = r.temp_checks || []; }
   catch (err) { EQ.error = err.message; }
   finally { EQ.loading = false; render(); }
+}
+// 133: the PM form number most of a type's equipment has, and how many others of that type there are
+function eqTypeForm(type, skip){
+  const same = (EQ.list || []).filter(a => a.type === type && a.code !== skip), by = {};
+  same.forEach(a => { if (a.pm_form_no) by[a.pm_form_no] = (by[a.pm_form_no] || 0) + 1; });
+  const form = Object.keys(by).sort((x, y) => by[y] - by[x])[0] || '';
+  return { form, n: same.length };
 }
 function eqByCode(code){ return (EQ.list || []).find(a => a.code === code); }
 function eqFiltered(){
   const q = EQ.q.trim().toLowerCase();
-  return (EQ.list || []).filter(a => (!EQ.type || a.type === EQ.type) && (!EQ.area || (a.area || '') === EQ.area) && (!EQ.status || a.status === EQ.status)
-    && (!EQ.check || a.review) && (!q || [a.code, a.name, a.eq_no, a.floor_code, a.parent_name, a.area].concat(a.nicknames || []).join(' ').toLowerCase().includes(q)));
+  return (EQ.list || []).filter(a => (!EQ.type || (EQ.type === 'Utilities' ? UTIL_TYPES.includes(a.type) : a.type === EQ.type)) && (!EQ.area || (a.area || '') === EQ.area) && (!EQ.status || a.status === EQ.status)
+    && (!EQ.check || a.review) && (!EQ.missing || (a.missing || []).length)
+    && (!q || [a.code, a.name, a.eq_no, a.floor_code, a.parent_name, a.area, a.make, a.location, a.serves_name].concat(a.nicknames || [], a.rooms || []).join(' ').toLowerCase().includes(q)));
 }
 function viewEquipment(){
   if (!EQ.list && !EQ.error) eqLoad();
@@ -873,21 +886,25 @@ function viewEquipment(){
   const all = EQ.list, rows = sortedList(eqFiltered(), 'eng-equipment', [a => a.code, a => a.name, a => a.type, a => a.area, a => a.parent ? a.parent_name || a.parent : '', a => a.eq_no, a => a.floor_code || 'no']), shown = rows.slice(0, 400);
   const areas = Array.from(new Set(all.map(a => a.area).filter(Boolean))).sort();
   const byType = ASSET_TYPES.map(t => [t, all.filter(a => a.type === t && a.status === 'Active').length]).filter(x => x[1]);
-  const toCheck = all.filter(a => a.review).length;
+  const toCheck = all.filter(a => a.review).length, nUtil = all.filter(a => UTIL_TYPES.includes(a.type) && a.status === 'Active').length;
+  const nMissing = all.filter(a => (a.missing || []).length).length;
   const opt = (v, cur, label) => `<option value="${esc(v)}" ${cur === v ? 'selected' : ''}>${esc(label || v)}</option>`;
   return {
     title:'Equipment', crumb:'Setup', keepScroll: true,
     html: head + `
     <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:12px">
+      ${nUtil ? `<button class="chip ${EQ.type === 'Utilities' ? 'on' : ''}" onclick="eqSet('type', 'Utilities')" title="AHUs, their indoor and outdoor units, pre-coolers and other utilities">Utilities <b>${nUtil}</b></button>` : ''}
       ${byType.map(([t, n]) => `<button class="chip ${EQ.type === t ? 'on' : ''}" onclick="eqSet('type', '${esc(t)}')">${esc(t)} <b>${n}</b></button>`).join('')}
+      ${nMissing ? `<button class="chip ${EQ.missing ? 'on' : ''}" onclick="eqSet('missing', ${!EQ.missing})" title="Equipment on PM with no checklist, PM interval, parts or PM form number">${I.alert} Details missing <b>${nMissing}</b></button>` : ''}
       ${toCheck ? `<button class="chip ${EQ.check ? 'on' : ''}" onclick="eqSet('check', ${!EQ.check})" title="Guesses from the old lists: open each and confirm or correct it">${I.alert} To check <b>${toCheck}</b></button>` : ''}
     </div>
+    ${nMissing && !EQ.missing ? `<div class="notice warn" style="margin-bottom:12px">${I.alert}<div style="flex:1"><b>${nMissing} piece${nMissing === 1 ? '' : 's'} of equipment on PM ${nMissing === 1 ? 'has' : 'have'} details missing</b> (PM checklist, PM interval, parts or PM form number). Without them the PM cannot be planned or checked properly. <a href="javascript:void 0" onclick="eqSet('missing', true)">Show them</a></div></div>` : ''}
     <div class="card">
       <div class="card-b filter-bar" style="border-bottom:1px solid var(--line-2);padding:14px 18px">
         <div class="row" style="gap:10px;flex-wrap:wrap">
           <div class="search filter-search"><span class="ic">${I.search}</span>
             <input class="inp" id="eqQ" style="padding-left:34px;border-radius:20px" placeholder="Search code, name, other name, EQ/PD number" value="${esc(EQ.q)}"></div>
-          <select class="inp" id="eqType" style="width:auto">${opt('', EQ.type, 'All types')}${ASSET_TYPES.map(t => opt(t, EQ.type)).join('')}</select>
+          <select class="inp" id="eqType" style="width:auto">${opt('', EQ.type, 'All types')}${opt('Utilities', EQ.type, 'Utilities (all)')}${ASSET_TYPES.map(t => opt(t, EQ.type)).join('')}</select>
           <select class="inp" id="eqArea" style="width:auto">${opt('', EQ.area, 'All areas')}${areas.map(a => opt(a, EQ.area)).join('')}</select>
           <select class="inp" id="eqStatus" style="width:auto">${opt('Active', EQ.status)}${opt('Inactive', EQ.status)}${opt('', EQ.status, 'Active and inactive')}</select>
         </div>
@@ -897,11 +914,11 @@ function viewEquipment(){
         <tbody>${shown.length ? shown.map(a => `<tr class="clickable" onclick="go('/equipment/${esc(a.code)}')">
           <td class="mono small" data-label="Code">${esc(a.code)}</td>
           <td data-label="Name"><div class="strong">${esc(a.name)}</div>${(a.nicknames || []).length ? `<div class="tiny muted">also ${esc(a.nicknames.slice(0, 4).join(' · '))}${a.nicknames.length > 4 ? ' …' : ''}</div>` : ''}${a.children ? `<div class="tiny muted">${a.children} part${a.children === 1 ? '' : 's'}</div>` : ''}</td>
-          <td data-label="Type">${esc(a.type)}</td><td data-label="Area">${esc(a.area || '--')}</td>
-          <td data-label="Part of" class="small">${a.parent ? esc(a.parent_name || a.parent) : '--'}</td>
+          <td data-label="Type">${esc(a.type)}${a.make ? `<div class="tiny muted">${esc(a.make)}</div>` : ''}</td><td data-label="Area">${esc(a.area || '--')}${a.location ? `<div class="tiny muted">${esc(a.location)}</div>` : ''}</td>
+          <td data-label="Part of" class="small">${a.parent ? esc(a.parent_name || a.parent) : a.serves ? '<span class="muted">serves</span> ' + esc(a.serves_name || a.serves) : '--'}</td>
           <td data-label="EQ/PD no" class="mono small">${esc(a.eq_no || '--')}</td>
           <td data-label="On the shop floor">${a.floor_code ? `<span class="badge b-ok">${esc(a.floor_code)}</span>` : '<span class="muted small">no</span>'}</td>
-          <td style="text-align:right">${a.review ? `<span class="badge b-warn" title="${esc(a.notes)}">To check</span>` : ''}${a.status === 'Inactive' ? ' <span class="badge b-slate">Inactive</span>' : ''}</td>
+          <td style="text-align:right">${(a.missing || []).length && a.status === 'Active' ? `<span class="badge b-danger blink" title="Missing: ${esc(missingText(a))}">Details missing</span> ` : ''}${a.review ? `<span class="badge b-warn" title="${esc(a.notes)}">To check</span>` : ''}${a.status === 'Inactive' ? ' <span class="badge b-slate">Inactive</span>' : ''}</td>
         </tr>`).join('') : `<tr><td colspan="8" class="muted" style="padding:16px">Nothing matches.</td></tr>`}</tbody>
       </table></div>
       <div class="small muted" style="padding:12px 18px">${rows.length} of ${all.length} shown${rows.length > shown.length ? ' (first ' + shown.length + ')' : ''}.</div>
@@ -914,10 +931,11 @@ function viewEquipment(){
   };
 }
 route('/equipment', viewEquipment);
-function eqSet(k, v){ EQ[k] = (k === 'type' && EQ.type === v) ? '' : v; render(); }
+function eqSet(k, v){ EQ[k] = (k === 'type' && EQ.type === v) ? '' : v; if (k === 'missing' && v) EQ.status = 'Active'; render(); }
 function eqDownload(){
-  downloadXlsx('Equipment', [{ name: 'Equipment', head: ['Code', 'Name', 'Type', 'Area', 'Part of', 'EQ/PD no', 'Floor code', 'PM interval (days)', 'Status', 'OEE stage', 'OEE group', 'Other names', 'Notes'],
-    rows: eqFiltered().map(a => [a.code, a.name, a.type, a.area, a.parent_name || a.parent, a.eq_no, a.floor_code, a.pm_interval_days, a.status, a.oee_stage, a.oee_group, (a.nicknames || []).join(', '), a.notes]) }]);
+  downloadXlsx('Equipment', [{ name: 'Equipment', head: ['Code', 'Name', 'Type', 'Make', 'Area', 'Location', 'Part of', 'Serves', 'EQ/PD no', 'PM form no', 'Floor code', 'PM interval (days)', 'Status', 'Details missing', 'Temperature-check AHU', 'Rooms', 'OEE stage', 'OEE group', 'Other names', 'Notes'],
+    rows: eqFiltered().map(a => [a.code, a.name, a.type, a.make, a.area, a.location, a.parent_name || a.parent, a.serves_name || a.serves, a.eq_no, a.pm_form_no || a.pm_form_default, a.floor_code, a.pm_interval_days, a.status,
+      missingText(a), a.temp_check_ahu, (a.rooms || []).join(', '), a.oee_stage, a.oee_group, (a.nicknames || []).join(', '), a.notes]) }]);
 }
 
 /* ---- one piece of equipment: its PM, KPIs (last 90 days), history (jobs and floor stops, failures flagged), actions, parts and readings.
@@ -945,8 +963,8 @@ function viewAsset(params){
   const hist = d.history || [], shown = APF === 'fail' ? hist.filter(h => h.failure) : hist;
   const tabs = [['history', 'History', hist.length]]
     .concat([['parts', 'Parts used', (d.parts || []).length]])
-    .concat(a.type === 'Outdoor unit' ? [['readings', 'Monthly readings', (d.outdoor || []).length]] : [])
-    .concat([['checklist', 'PM checklist', (d.checklist || []).length], ['pmparts', 'PM parts', (d.pm_parts || []).length]]);
+    .concat(['Outdoor unit', 'Pre-cooling unit'].includes(a.type) ? [['readings', 'Monthly readings', (d.outdoor || []).length]] : [])
+    .concat([['checklist', 'PM checklist', (d.checklist || []).length], ['pmparts', 'Parts', (d.pm_parts || []).length]]);
   const cur = tabs.some(t => t[0] === tab) ? tab : 'history';
   const planEdit = levelOf('engineering.pm') === 'edit';
   const empty = (n, msg) => `<tr><td colspan="${n}" class="muted" style="padding:16px">${msg}</td></tr>`;
@@ -969,17 +987,19 @@ function viewAsset(params){
         <td data-label="Month">${esc(String(r.month).slice(0, 7))}</td><td data-label="Amps" style="text-align:right">${num(r.amps)}</td><td data-label="psi" style="text-align:right">${num(r.low_psi)} / ${num(r.high_psi)}</td>
         <td data-label="Superheat" style="text-align:right">${num(r.superheat)}</td><td data-label="Subcooling" style="text-align:right">${num(r.subcooling)}</td><td data-label="Status">${esc(r.status || '')}</td></tr>`).join('') || empty(6, 'No readings yet.')}</tbody>`,
     checklist: () => `<thead data-nosort><tr><th>Section</th><th>Item</th><th>Standard</th></tr></thead><tbody>${(d.checklist || []).map(c => `<tr>
-        <td data-label="Section" class="small">${esc(c.section)}</td><td data-label="Item" class="strong">${esc(c.item)}</td><td data-label="Standard" class="small">${esc(c.standard || '')}</td></tr>`).join('')
+        <td data-label="Section" class="small">${esc(c.group || c.section)}</td><td data-label="Item" class="strong">${esc(c.item)}</td><td data-label="Standard" class="small">${esc(c.standard || '')}</td></tr>`).join('')
         || empty(3, 'No PM checklist yet.' + (planEdit ? ` <a href="#/equipment/checklists?asset=${esc(code)}">Make one</a>.` : ''))}</tbody>
         ${(d.checklist || []).length && planEdit ? `<tfoot><tr><td colspan="3" style="padding:12px 18px"><a href="#/equipment/checklists?asset=${esc(code)}">Change the checklist</a></td></tr></tfoot>` : ''}`,
-    pmparts: () => `<thead><tr><th>Part</th><th style="text-align:right">Qty</th><th>How often</th><th>Last changed</th><th>Next change</th><th style="text-align:right">In stock</th></tr></thead><tbody>${(d.pm_parts || []).map(p => `<tr ${planEdit ? `class="clickable" onclick="ppOpen(${p.id})"` : ''}>
-        <td data-label="Part">${p.sku ? `<span class="mono strong">${esc(p.sku)}</span> ` : ''}${esc(p.name)}</td><td data-label="Qty" style="text-align:right">${num(p.qty)} ${esc(p.unit || '')}</td>
-        <td data-label="How often">${esc(everyText(p))}</td><td data-label="Last changed" class="small">${esc(p.last_change || 'not known')}</td><td data-label="Next change" class="small">${esc(p.next_change || 'at the next PM')}</td>
+    pmparts: () => `<thead><tr><th>Part</th><th>From</th><th style="text-align:right">Qty</th><th>How often</th><th>Last changed or used</th><th>Next change</th><th style="text-align:right">In stock</th></tr></thead><tbody>${(d.pm_parts || []).map(p => `<tr ${planEdit && p.id ? `class="clickable" onclick="ppOpen(${p.id})"` : ''}>
+        <td data-label="Part">${p.sku ? `<span class="mono strong">${esc(p.sku)}</span> ` : ''}${esc(p.name)}</td><td data-label="From" class="small">${ppFrom(p)}</td><td data-label="Qty" style="text-align:right">${num(p.qty)} ${esc(p.unit || '')}</td>
+        <td data-label="How often">${esc(everyText(p))}</td><td data-label="Last changed or used" class="small">${esc(p.last_change || p.last_used || 'not known')}</td><td data-label="Next change" class="small">${esc(p.next_change || (p.every_n ? 'at the next PM' : '--'))}</td>
         <td data-label="In stock" style="text-align:right">${p.sku ? num(p.stock) : '<span class="tiny muted">not a store item</span>'}</td></tr>`).join('')
-        || empty(6, 'No parts on the PM plan.')}</tbody>
-        ${planEdit ? `<tfoot><tr><td colspan="6" style="padding:12px 18px"><a href="javascript:void 0" onclick="ppOpen(null, '${esc(code)}')">${I.plus} Add a part to the plan</a></td></tr></tfoot>` : ''}`,
+        || empty(7, 'No parts yet. Parts handed over for this machine show here by themselves; you can also add them by hand.')}</tbody>
+        ${planEdit ? `<tfoot><tr><td colspan="7" style="padding:12px 18px"><a href="javascript:void 0" onclick="ppOpen(null, '${esc(code)}')">${I.plus} Add a part</a> <span class="tiny muted">Parts handed over in the last year are listed by themselves; add one by hand to give it a quantity or how often it is changed.</span></td></tr></tfoot>` : ''}`,
   }[cur]();
-  const facts = [['Code', a.code], ['Type', a.type], ['Area', a.area], ['Part of', a.parent_name || a.parent], ['EQ/PD no', a.eq_no], ['Shop floor code', a.floor_code], ['Status', a.status],
+  const facts = [['Code', a.code], ['Type', a.type], ['Make', a.make], ['Area', a.area], ['Location', a.location], ['Part of', a.parent_name || a.parent], ['Serves', a.serves_name || a.serves],
+    ['EQ/PD no', a.eq_no], ['PM form', a.pm_form_no || (a.pm_form_default ? a.pm_form_default + ' (default)' : '')], ['Shop floor code', a.floor_code], ['Status', a.status],
+    ['Temperature checks', a.temp_check_ahu ? a.temp_check_ahu + ((a.rooms || []).length ? ': ' + a.rooms.join(', ') : '') : ''],
     ['OEE', a.oee_stage ? a.oee_stage + ' · ' + a.oee_group : ''], ['Also written as', (a.nicknames || []).join(' · ')],
     ['By product', (a.by_product || []).map(r => r.name + ' + ' + r.product).join(' · ')]].filter(x => x[1]);
   return { title: a.name, crumb:'Equipment', keepScroll: true,
@@ -989,6 +1009,7 @@ function viewAsset(params){
     <div class="card" style="margin-bottom:14px"><div class="card-b"><h2 style="font-size:20px;margin:0 0 6px">${esc(a.name)}</h2>
       <div class="row small" style="gap:6px 16px;flex-wrap:wrap">${facts.map(([l, v]) => `<span><span class="muted">${esc(l)}:</span> <b>${esc(v)}</b></span>`).join('')}</div>
       ${a.notes ? `<div class="small muted" style="margin-top:6px">${esc(a.notes)}</div>` : ''}</div></div>
+    ${apMissingHtml(a)}
     <div class="grid g4" style="margin-bottom:14px">
       <div class="stat"><div class="lbl">Preventive maintenance ${spInfo('Whether this machine\'s preventive maintenance (PM) is on time.\nNext PM = the last finished PM + the interval. "Due this week" = within 7 days; "Overdue" = the date has passed.\nA job on a Saturday or Sunday that is not a breakdown also counts as a PM.', 'What the PM state means')}</div><div class="val" style="font-size:16px">${pm ? PM_STATE[pm.state] || '' : '<span class="small muted">not tracked</span>'}</div>
         <div class="meta">${pm ? `every ${pm.interval_days} d · last ${esc(pm.last_pm || 'never')}${pm.due_date ? ' · next ' + esc(pm.due_date) : ''}` : ''}</div></div>
@@ -1003,6 +1024,23 @@ function viewAsset(params){
 route('/equipment/parts', () => viewPmParts());
 route('/equipment/checklists', () => viewChecklists());
 route('/equipment/:code', viewAsset);
+// 132: what is missing for this machine's PM, each with where to fill it in
+function apMissingHtml(a){
+  const m = a.status === 'Active' ? (a.missing || []) : [];
+  if (!m.length) return '';
+  const edit = canEditHere(), plan = levelOf('engineering.pm') === 'edit', c = esc(a.code);
+  const how = { checklist: plan ? `<a href="#/equipment/checklists?asset=${c}">make the PM checklist</a> (or copy one from a similar machine)` : 'the PM checklist',
+    interval: edit ? `<a href="javascript:void 0" onclick="eqOpen('${c}')">set the PM interval</a>` : 'the PM interval',
+    parts: plan ? `<a href="javascript:void 0" onclick="ppOpen(null, '${c}')">add its parts</a>` : 'its parts',
+    form: edit ? `<a href="javascript:void 0" onclick="eqOpen('${c}')">give the PM form number</a>` : 'the PM form number' };
+  return `<div class="notice danger" style="margin-bottom:14px">${I.alert}<div style="flex:1"><b><span class="blink">Details missing</span> for its PM:</b> ${m.map(k => how[k] || esc(k)).join(', ')}.
+    <div class="tiny" style="margin-top:2px">${edit || plan ? 'This stays here, and on the Equipment list, until it is filled in.' : 'The Engineering Manager fills these in.'}</div></div></div>`;
+}
+// where a part on a machine's list comes from (132): added by hand, or handed over for it from the store
+function ppFrom(p){
+  if (p.from === 'used') return `<span class="badge b-slate" title="Handed over for this machine ${esc(p.times)} time${+p.times === 1 ? '' : 's'} in the last year">Used${+p.times > 1 ? ' x' + num(p.times) : ''}</span>`;
+  return `<span class="badge b-info" title="Added to this machine's parts by hand">Added</span>${p.last_used ? `<div class="tiny muted">used ${esc(p.last_used)}</div>` : ''}`;
+}
 function apDownload(code){
   const d = AP[code] || {}, a = eqByCode(code) || { name: code };
   downloadXlsx(a.name, [
@@ -1021,7 +1059,11 @@ const FAIL_FROM = { floor: 'failures from the floor app', report: 'failures from
 const OEE_STAGE_LIST = ['Granulation/Mixing', 'Compression', 'Primary Packaging', 'Secondary Packaging'];
 function eqOpen(code){
   const a = code ? eqByCode(code) : null, isNew = !a, canEdit = canEditHere(), dis = canEdit ? '' : 'disabled';
-  const v = a || { code: '', name: '', type: 'Machine', area: '', parent: '', eq_no: '', floor_code: '', pm_interval_days: '', status: 'Active', notes: '', nicknames: [], oee_stage: '', oee_group: '' };
+  const v = a || { code: '', name: '', type: 'Machine', area: '', parent: '', eq_no: '', floor_code: '', pm_interval_days: '', status: 'Active', notes: '', nicknames: [], oee_stage: '', oee_group: '',
+    make: '', location: '', pm_form_no: '', temp_check_ahu: '', serves: '' };
+  const makes = Array.from(new Set((EQ.list || []).map(x => x.make).filter(Boolean))).sort();
+  const tcs = (EQ.temp_checks || []).filter(t => !t.linked || t.linked === v.code);
+  const srv = (EQ.list || []).filter(x => x.status === 'Active' && x.code !== v.code && ['AHU', 'Room', 'Line', 'Building', 'Utility'].includes(x.type)).sort((p, q) => p.name.localeCompare(q.name));
   const groups = Array.from(new Set((EQ.list || []).map(x => x.oee_group).filter(Boolean))).sort();
   const parents = (EQ.list || []).filter(x => x.code !== v.code && x.status === 'Active').sort((p, q) => p.name.localeCompare(q.name));
   const kids = a ? (EQ.list || []).filter(x => x.parent === a.code) : [];
@@ -1035,21 +1077,29 @@ function eqOpen(code){
           <div class="hint">${I.info}<span>Capital letters, digits, dots, dashes, underscores. A shop floor machine uses its floor code.</span></div></div>
         <div class="field"><label for="eqName">Name</label><input class="inp" id="eqName" maxlength="80" value="${esc(v.name)}" ${dis}></div>
         <div class="field"><label for="eqTypeSel">Type</label><select class="inp" id="eqTypeSel" ${dis}>${ASSET_TYPES.map(t => `<option ${t === v.type ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+        <div class="field"><label for="eqMake">Make (optional)</label><input class="inp" id="eqMake" maxlength="60" list="eqMakes" value="${esc(v.make || '')}" ${dis} placeholder="Midea, Daikin..."><datalist id="eqMakes">${makes.map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>
         <div class="field"><label for="eqAreaIn">Area</label><input class="inp" id="eqAreaIn" maxlength="40" list="eqAreas" value="${esc(v.area || '')}" ${dis}><datalist id="eqAreas">${areas.map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>
-        <div class="field"><label for="eqParent">Part of</label><select class="inp" id="eqParent" ${dis}><option value="">(nothing)</option>${parents.map(x => `<option value="${esc(x.code)}" ${x.code === v.parent ? 'selected' : ''}>${esc(x.name)} (${esc(x.code)})</option>`).join('')}</select></div>
+        <div class="field"><label for="eqLoc">Location (optional)</label><input class="inp" id="eqLoc" maxlength="120" value="${esc(v.location || '')}" ${dis} placeholder="where it is, e.g. roof above the Dispensary"></div>
+        <div class="field" data-eq-for="ahu"><label for="eqTca">On the AHU temperature checks as</label><select class="inp" id="eqTca" ${dis}><option value="">(not on the temperature checks)</option>${tcs.map(t => `<option value="${esc(t.ahu)}" ${t.ahu === v.temp_check_ahu ? 'selected' : ''}>${esc(t.ahu)} (${(t.rooms || []).length} rooms)</option>`).join('')}</select>
+          <div class="hint">${I.info}<span>The rooms this AHU serves come from the temperature checks; they are not changed here.</span></div></div>
+        <div class="field" data-eq-for="pc"><label for="eqServes">Serves</label><select class="inp" id="eqServes" ${dis}><option value="">(not known)</option>${srv.map(x => `<option value="${esc(x.code)}" ${x.code === v.serves ? 'selected' : ''}>${esc(x.name)} (${esc(x.code)})</option>`).join('')}</select>
+          <div class="hint">${I.info}<span>The AHU or room the pre-cooler feeds. It is not a part of it: it has its own PM.</span></div></div>
+        <div class="field" data-eq-for="nopc"><label for="eqParent">Part of</label><select class="inp" id="eqParent" ${dis}><option value="">(nothing)</option>${parents.map(x => `<option value="${esc(x.code)}" ${x.code === v.parent ? 'selected' : ''}>${esc(x.name)} (${esc(x.code)})</option>`).join('')}</select></div>
         <div class="field"><label for="eqEq">EQ/PD number</label><input class="inp mono" id="eqEq" maxlength="30" value="${esc(v.eq_no || '')}" ${dis} placeholder="EQ/PD/021"></div>
-        <div class="field"><label for="eqFloor">Shop floor machine code</label><input class="inp mono" id="eqFloor" maxlength="40" value="${esc(v.floor_code || '')}" ${dis} placeholder="only for machines on the floor app">
+        <div class="field" data-eq-for="pm"><label for="eqForm1">PM form number</label><input class="inp mono" id="eqForm1" maxlength="40" value="${esc(v.pm_form_no || '')}" ${dis} placeholder="${esc(v.pm_form_default || 'e.g. OKL/ENG/002/F1:00')}">
+          <div class="hint">${I.info}<span data-eq-formhint>Printed on the PM report.</span></div></div>
+        <div class="field" data-eq-for="floor"><label for="eqFloor">Shop floor machine code</label><input class="inp mono" id="eqFloor" maxlength="40" value="${esc(v.floor_code || '')}" ${dis} placeholder="only for machines on the floor app">
           <div class="hint">${I.info}<span>Floor stops and maintenance calls for this code come to this equipment.</span></div></div>
-        <div class="field"><label for="eqPm">PM interval (days)</label><input class="inp" id="eqPm" type="number" min="1" max="730" value="${esc(v.pm_interval_days || '')}" ${dis} placeholder="default from Settings"></div>
+        <div class="field" data-eq-for="pm"><label for="eqPm">PM interval (days)</label><input class="inp" id="eqPm" type="number" min="1" max="730" value="${esc(v.pm_interval_days || '')}" ${dis} placeholder="default from Settings"></div>
         <div class="field"><label for="eqStatusSel">Status</label><select class="inp" id="eqStatusSel" ${dis}><option ${v.status === 'Active' ? 'selected' : ''}>Active</option><option ${v.status === 'Inactive' ? 'selected' : ''}>Inactive</option></select></div>
-        <div class="field"><label for="eqFail">PM failures come from</label><select class="inp" id="eqFail" ${dis}>
+        <div class="field" data-eq-for="pm"><label for="eqFail">PM failures come from</label><select class="inp" id="eqFail" ${dis}>
           <option value="" ${v.failure_source ? '' : 'selected'}>Automatic${a && !a.failure_source && a.failure_from ? ' (' + esc(FAIL_SRC[a.failure_from]) + ')' : ''}</option>
           ${Object.entries(FAIL_SRC).map(([k, l]) => `<option value="${k}" ${v.failure_source === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
           <div class="hint">${I.info}<span>Floor app: only for lines the floor app logs (Zaiki, Mintacid). Daily report: production machines. Breakdown jobs only: AHUs, utilities and the like.</span></div></div>
       </div>
       <div class="field"><label for="eqNick">Also written as</label><textarea class="inp" id="eqNick" rows="2" ${dis} placeholder="one per line, as the daily report, the Engineering report or the OEE file writes it">${esc((v.nicknames || []).join('\n'))}</textarea>
         <div class="hint">${I.info}<span>Every spelling here means this machine everywhere: Machine issues, the OEE dashboard, Process Improvement. A spelling belongs to one machine only.${(v.by_product || []).length ? ' By product: ' + esc(v.by_product.map(r => r.name + ' + ' + r.product).join(', ')) + '.' : ''}</span></div></div>
-      <div class="grid g2">
+      <div class="grid g2" data-eq-for="floor">
         <div class="field"><label for="eqOeeStage">OEE stage</label><select class="inp" id="eqOeeStage" ${dis}><option value="">(not in the OEE files)</option>${OEE_STAGE_LIST.map(t => `<option ${t === v.oee_stage ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
         <div class="field"><label for="eqOeeGroup">OEE group</label><input class="inp" id="eqOeeGroup" maxlength="40" list="eqOeeGroups" value="${esc(v.oee_group || '')}" ${dis} placeholder="Stripping, Cartoning, FBD..."><datalist id="eqOeeGroups">${groups.map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>
       </div>
@@ -1059,13 +1109,31 @@ function eqOpen(code){
     </form>`,
     footer: canEdit ? `<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" data-save>${I.check} ${isNew ? 'Add' : 'Save'}</button>` : `<button class="btn btn-ghost" data-close>Close</button>`,
     onMount: (w, close) => {
+      // 132: show only what applies to the type (pre-cooler: serves, no "part of"; AHU: temperature checks; units of an AHU: no PM of their own)
+      const PM_FORM = { AHU: 'OKL/ENG/010/F1-01', 'Pre-cooling unit': 'OKL/ENG/010/F2-01' };
+      const shape = () => { const t = $('#eqTypeSel', w).value, unit = ['Indoor unit', 'Outdoor unit'].includes(t), util = UTIL_TYPES.includes(t);
+        const on = { ahu: t === 'AHU', pc: t === 'Pre-cooling unit', nopc: t !== 'Pre-cooling unit', pm: !unit, floor: !util || !!(v.floor_code || v.oee_stage) };
+        $$('[data-eq-for]', w).forEach(el => { el.style.display = on[el.dataset.eqFor] ? '' : 'none'; });
+        // 133 (user 12 Dec 2026): one form number for every piece of equipment of the same type
+        const tf = eqTypeForm(t, v.code), f = $('#eqForm1', w);
+        if (f) { f.placeholder = tf.form || PM_FORM[t] || 'e.g. OKL/ENG/002/F1:00'; if (isNew && !f.value && tf.form) f.value = tf.form; }
+        const h = $('[data-eq-formhint]', w);
+        if (h) h.textContent = 'Printed on the PM report. The same for every ' + t + (tf.n ? ' (' + tf.n + ' more): changing it here changes all of them.' : '.'); };
+      $('#eqTypeSel', w).addEventListener('change', shape); shape();
       const sv = $('[data-save]', w); if (!sv) return;
       sv.onclick = async () => {
         clearErrors(w);
+        const ty = $('#eqTypeSel', w).value;
         const asset = { is_new: isNew, code: ($('#eqCode', w).value || '').trim().toUpperCase(), name: $('#eqName', w).value.trim(), type: $('#eqTypeSel', w).value,
           area: $('#eqAreaIn', w).value.trim(), parent: $('#eqParent', w).value, eq_no: $('#eqEq', w).value.trim(), floor_code: $('#eqFloor', w).value.trim().toUpperCase(),
           pm_interval_days: $('#eqPm', w).value.trim(), status: $('#eqStatusSel', w).value, notes: $('#eqNotes', w).value.trim(), failure_source: $('#eqFail', w).value,
-          nicknames: $('#eqNick', w).value.split(/\n|,/).map(x => x.trim()).filter(Boolean), oee_stage: $('#eqOeeStage', w).value, oee_group: $('#eqOeeGroup', w).value.trim() };
+          nicknames: $('#eqNick', w).value.split(/\n|,/).map(x => x.trim()).filter(Boolean), oee_stage: $('#eqOeeStage', w).value, oee_group: $('#eqOeeGroup', w).value.trim(),
+          make: $('#eqMake', w).value.trim(), location: $('#eqLoc', w).value.trim(), pm_form_no: $('#eqForm1', w).value.trim(),
+          temp_check_ahu: ty === 'AHU' ? $('#eqTca', w).value : '', serves: ty === 'Pre-cooling unit' ? $('#eqServes', w).value : '' };
+        if (ty === 'Pre-cooling unit') asset.parent = '';
+        const tf = eqTypeForm(ty, v.code);   // 133: the form of the whole type
+        if (asset.pm_form_no && tf.n && asset.pm_form_no !== (tf.form || '')
+            && !(await confirmDialog('Change the form for every ' + ty + '?', `The PM form number is the same for every ${esc(ty)}. Saving <b>${esc(asset.pm_form_no)}</b> changes it on ${tf.n} more.`, 'Change all'))) return;
         if (asset.oee_stage && !asset.oee_group) return setErr('eqName', 'Give the OEE group (for example Stripping, Cartoning, FBD).', w);
         if (asset.failure_source === 'floor' && !asset.floor_code) return setErr('eqName', 'Failures can only come from the floor app when it has a shop floor machine code.', w);
         if (isNew && !/^[A-Z0-9][A-Z0-9_.-]{1,39}$/.test(asset.code)) return setErr('eqName', 'The code must be 2 to 40 capital letters, digits, dots, dashes or underscores.', w);
@@ -1119,14 +1187,14 @@ const fltOn = F => !!(F.type || F.area || F.asset);
    ============================================================ */
 let PP = { data: null, f: { type: '', area: '', asset: '' }, q: '', ck: null };
 const EVERY_UNIT = { day: ['day', 'days'], week: ['week', 'weeks'], month: ['month', 'months'] };
-const everyText = p => 'every ' + p.every_n + ' ' + (EVERY_UNIT[p.every_unit] || ['', ''])[+p.every_n === 1 ? 0 : 1];
+const everyText = p => p.every_n ? 'every ' + p.every_n + ' ' + (EVERY_UNIT[p.every_unit] || ['', ''])[+p.every_n === 1 ? 0 : 1] : '--';   // 132: optional
 const ppCanEdit = () => levelOf('engineering.pm') === 'edit';
 async function ppLoad(){
   try { PP.data = await api('/webhook/engineering/api/pm/plan'); } catch (err) { PP.data = { error: err.message }; }
   render();
 }
 function eqTabs(cur){
-  return `<div class="tabs" style="margin-bottom:14px">${[['list', 'Equipment', '/equipment'], ['parts', 'PM parts plan', '/equipment/parts'], ['checklists', 'PM checklists', '/equipment/checklists']]
+  return `<div class="tabs" style="margin-bottom:14px">${[['list', 'Equipment' + (canEq() ? tabN(todo('missing')) : ''), '/equipment'], ['parts', 'Parts', '/equipment/parts'], ['checklists', 'PM checklists', '/equipment/checklists']]
     .filter(t => engTabOk(t[2])).map(([k, l, h]) => `<a class="tab ${k === cur ? 'on' : ''}" href="#${h}">${l}</a>`).join('')}</div>`;
 }
 function ppParts(){ return ((PP.data || {}).parts || []).filter(p => fltMatch(PP.f, p.asset)); }
@@ -1135,37 +1203,38 @@ function viewPmParts(){
   if (!SP.list && !SP.loading) spLoad();
   if (!PP.data) { PP.data = 'loading'; ppLoad(); }
   const d = PP.data, ready = d && d !== 'loading' && !d.error, edit = ppCanEdit();
-  const head = pageHead('Equipment and parts', `The parts each machine needs on preventive maintenance, and how often each one is changed. A part is changed at a PM when it falls due no more than ${num((ready && d.window_days) || 14)} days after it (Settings). The PM notices list them.`,
+  const head = pageHead('Equipment and parts', `The parts used on each machine: every store part handed over for it in the last year, and the parts added by hand. "How often" is optional; when it is given, a part falls due at a PM no more than ${num((ready && d.window_days) || 14)} days after it (Settings). The PM list checks the stock of all of a machine's parts.`,
     (ready ? dlButton('ppDownload()') : '') + (edit ? `<button class="btn btn-primary" onclick="ppOpen(null)">${I.plus} Add parts</button>` : '')) + eqTabs('parts');
-  if (!ready) return { title:'PM parts plan', crumb:'Setup', html: head + `<div class="card"><div class="card-b ${d && d.error ? '' : 'small muted'}">${d && d.error ? emptyState('alert', 'Could not load', esc(d.error)) : 'Loading...'}</div></div>` };
+  if (!ready) return { title:'Parts', crumb:'Setup', html: head + `<div class="card"><div class="card-b ${d && d.error ? '' : 'small muted'}">${d && d.error ? emptyState('alert', 'Could not load', esc(d.error)) : 'Loading...'}</div></div>` };
   const rows = ppParts(), today = todayIso();
-  return { title:'PM parts plan', crumb:'Setup', keepScroll: true,
+  return { title:'Parts', crumb:'Setup', keepScroll: true,
     html: head + `<div class="row filter-bar" style="gap:8px;margin-bottom:12px;flex-wrap:wrap">${fltHtml(PP.f, 'ppf')}</div>
-    <div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Equipment</th><th>Part</th><th style="text-align:right">Qty</th><th>How often</th><th>Last changed</th><th>Next change</th><th style="text-align:right">In stock</th></tr></thead>
-      <tbody>${rows.map(p => `<tr ${edit ? `class="clickable" onclick="ppOpen(${p.id})"` : ''}><td data-label="Equipment"><a class="strong" href="#/equipment/${esc(p.asset)}?tab=pmparts" onclick="event.stopPropagation()">${esc(p.asset_name)}</a><div class="tiny muted">${esc(p.area || '')}</div></td>
+    <div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Equipment</th><th>Part</th><th>From</th><th style="text-align:right">Qty</th><th>How often</th><th>Last changed</th><th>Next change</th><th style="text-align:right">In stock</th></tr></thead>
+      <tbody>${rows.map(p => `<tr ${edit && p.id ? `class="clickable" onclick="ppOpen(${p.id})"` : ''}><td data-label="Equipment"><a class="strong" href="#/equipment/${esc(p.asset)}?tab=pmparts" onclick="event.stopPropagation()">${esc(p.asset_name)}</a><div class="tiny muted">${esc(p.area || '')}</div></td>
         <td data-label="Part">${p.sku ? `<span class="mono strong">${esc(p.sku)}</span> ` : ''}${esc(p.name)}${p.note ? `<div class="tiny muted">${esc(p.note)}</div>` : ''}</td>
+        <td data-label="From" class="small">${ppFrom(p)}</td>
         <td data-label="Qty" style="text-align:right">${num(p.qty)} ${esc(p.unit || '')}</td><td data-label="How often">${esc(everyText(p))}</td>
-        <td data-label="Last changed" class="small">${esc(p.last_change || 'not known')}</td>
-        <td data-label="Next change" class="small">${p.next_change ? (p.next_change < today ? `<span class="badge b-danger">${esc(p.next_change)}</span>` : esc(p.next_change)) : '<span class="badge b-warn">at the next PM</span>'}</td>
+        <td data-label="Last changed or used" class="small">${esc(p.last_change || p.last_used || 'not known')}</td>
+        <td data-label="Next change" class="small">${p.next_change ? (p.next_change < today ? `<span class="badge b-danger">${esc(p.next_change)}</span>` : esc(p.next_change)) : p.every_n ? '<span class="badge b-warn">at the next PM</span>' : '<span class="muted">--</span>'}</td>
         <td data-label="In stock" style="text-align:right">${p.sku ? (+p.stock < +p.qty ? `<span class="badge b-danger">${num(p.stock)}</span>` : num(p.stock)) : '<span class="tiny muted">not a store item</span>'}</td></tr>`).join('')
-        || `<tr><td colspan="7" class="muted" style="padding:16px">${(d.parts || []).length ? 'Nothing matches.' : 'No parts on the plan yet.' + (edit ? ' Add the parts each machine needs on PM and how often they are changed.' : '')}</td></tr>`}</tbody></table></div>
-      <div class="small muted" style="padding:12px 18px">${rows.length} of ${(d.parts || []).length} lines. The last change is the date set here, or the last time the part was issued for that machine, whichever is later.</div></div>`,
+        || `<tr><td colspan="8" class="muted" style="padding:16px">${(d.parts || []).length ? 'Nothing matches.' : 'No parts yet.' + (edit ? ' Parts handed over for a machine show here by themselves; add others by hand.' : '')}</td></tr>`}</tbody></table></div>
+      <div class="small muted" style="padding:12px 18px">${rows.length} of ${(d.parts || []).length} lines. "Used" = handed over for that machine in the last year (open the store to change it); "Added" = added here by hand. The last change is the date set here, or the last time the part was issued for that machine, whichever is later.</div></div>`,
     bind(){ fltBind(PP.f, 'ppf', render); } };
 }
 function ppDownload(){
-  downloadXlsx('PM parts plan', [{ name: 'PM parts plan', head: ['Code', 'Equipment', 'Area', 'SKU', 'Part', 'Qty', 'Unit', 'How often', 'Last changed', 'Next change', 'In stock', 'Note'],
-    rows: ppParts().map(p => [p.asset, p.asset_name, p.area, p.sku, p.name, +p.qty, p.unit, everyText(p), p.last_change, p.next_change, p.sku ? +p.stock : '', p.note]) }]);
+  downloadXlsx('Parts', [{ name: 'Parts', head: ['Code', 'Equipment', 'Area', 'SKU', 'Part', 'From', 'Qty', 'Unit', 'How often', 'Last changed', 'Last used', 'Times used (1 year)', 'Next change', 'In stock', 'Note'],
+    rows: ppParts().map(p => [p.asset, p.asset_name, p.area, p.sku, p.name, p.from === 'used' ? 'Used' : 'Added', +p.qty, p.unit, p.every_n ? everyText(p) : '', p.last_change, p.last_used, p.times, p.next_change, p.sku ? +p.stock : '', p.note]) }]);
 }
 /* several parts for several machines at once (043): tick the machines, one line per part (store part or a material's
    name, quantity, how often). A part already on a machine's plan is updated. The server saves everything or nothing. */
-const ppLineNew = () => ({ text: '', qty: '', every_n: '3', every_unit: 'month' });
+const ppLineNew = () => ({ text: '', qty: '', every_n: '', every_unit: 'month' });   // 132: how often is optional
 function ppLinesHtml(L){
   return L.map((l, i) => { const it = spBySku(spSkuFrom(l.text));
     return `<div class="pl-row pp-line">
       <div class="pl-part"><input class="inp" data-pp-part="${i}" list="ppmSkus" value="${esc(l.text)}" placeholder="Store part (SKU or name), or a material's name" aria-label="Part ${i + 1}">
         <div class="tiny muted" data-pp-info="${i}">${it ? spDetail(it, l.text) : l.text.trim() ? 'Not a store item: kept by its name.' : ''}</div></div>
       <input class="inp pl-qty" type="number" min="0" step="any" data-pp-qty="${i}" value="${esc(l.qty)}" placeholder="Qty" aria-label="Quantity ${i + 1}">
-      <div class="pp-every"><span class="tiny muted">every</span><input class="inp" type="number" min="1" max="520" step="1" data-pp-n="${i}" value="${esc(l.every_n)}" aria-label="Every how many ${i + 1}">
+      <div class="pp-every"><span class="tiny muted">every</span><input class="inp" type="number" min="1" max="520" step="1" data-pp-n="${i}" value="${esc(l.every_n)}" placeholder="--" aria-label="Every how many ${i + 1} (optional)">
         <select class="inp" data-pp-unit="${i}" aria-label="Unit ${i + 1}">${Object.keys(EVERY_UNIT).map(k => `<option value="${k}" ${l.every_unit === k ? 'selected' : ''}>${EVERY_UNIT[k][1]}</option>`).join('')}</select></div>
       <button type="button" class="btn btn-ghost btn-sm" data-pp-rm="${i}" ${L.length === 1 ? 'disabled' : ''} aria-label="Remove line ${i + 1}">${I.x}</button></div>`; }).join('');
 }
@@ -1177,7 +1246,7 @@ function ppOpenMany(asset){
     const shown = eqs.filter(a => !t || (a.name + ' ' + a.code + ' ' + (a.area || '') + ' ' + a.type).toLowerCase().includes(t)).slice(0, 200);
     return shown.map(a => `<label class="check pp-eq"><input type="checkbox" data-pp-eq="${esc(a.code)}" ${picked.has(a.code) ? 'checked' : ''}><span>${esc(a.name)}<span class="hint">${esc([a.type, a.area].filter(Boolean).join(' · '))}</span></span></label>`).join('')
       || '<div class="small muted" style="padding:8px">Nothing matches.</div>'; };
-  openModal({ title:'Add parts to the PM plan', size:'wide', sub:'Pick the machines, then one line per part with its quantity and how often it is changed. Every machine picked gets every part.',
+  openModal({ title:'Add parts to machines', size:'wide', sub:'Pick the machines, then one line per part with its quantity. How often it is changed is optional. Every machine picked gets every part.',
     body: `<form novalidate>
       <div class="field"><span class="lbl">Machines <span class="muted" style="font-weight:500" id="ppmN">(${picked.size} picked)</span></span>
         <input class="inp" id="ppmQ" placeholder="Search: Kunlong, compressor, AHU..." style="margin-bottom:6px">
@@ -1223,15 +1292,16 @@ function ppOpenMany(asset){
           if (seen[key]) return setErr('ppm', n + 'this part is listed twice.', w);
           seen[key] = 1;
           if (!(+l.qty > 0)) return setErr('ppm', n + 'enter the quantity.', w);
-          if (!(+l.every_n >= 1 && +l.every_n <= 520 && +l.every_n === Math.floor(+l.every_n))) return setErr('ppm', n + 'say how often it is changed (every 1 to 520).', w);
-          lines.push(it ? { sku: it.sku, qty: String(l.qty).trim(), every_n: String(l.every_n), every_unit: l.every_unit }
-                        : { name: t, qty: String(l.qty).trim(), every_n: String(l.every_n), every_unit: l.every_unit });
+          const en = String(l.every_n).trim();
+          if (en && !(+en >= 1 && +en <= 520 && +en === Math.floor(+en))) return setErr('ppm', n + 'how often must be every 1 to 520, or empty.', w);
+          lines.push(it ? { sku: it.sku, qty: String(l.qty).trim(), every_n: en, every_unit: en ? l.every_unit : '' }
+                        : { name: t, qty: String(l.qty).trim(), every_n: en, every_unit: en ? l.every_unit : '' });
         }
         if (!lines.length) return setErr('ppm', 'Add at least one part.', w);
         sv.disabled = true;
         try {
           const r = await api('/webhook/engineering/api/pm/parts/save', { method:'POST', body:{ part:{ assets: Array.from(picked), lines, last_changed_on: $('#ppmLast', w).value, note: $('#ppmNote', w).value.trim() } } });
-          close(); toast('PM parts plan saved', (r.added ? r.added + ' added' : '') + (r.added && r.updated ? ', ' : '') + (r.updated ? r.updated + ' updated (already on the plan)' : ''), 'ok', 6000);
+          close(); toast('Parts saved', (r.added ? r.added + ' added' : '') + (r.added && r.updated ? ', ' : '') + (r.updated ? r.updated + ' updated (already on the plan)' : ''), 'ok', 6000);
           PP.data = null; AP = {}; PM.data = null; render();
         } catch (e) { setErr('ppm', e.message, w); sv.disabled = false; }
       };
@@ -1241,22 +1311,22 @@ function ppOpen(id, asset){
   if (!id) return ppOpenMany(asset);     // adding: several parts and machines at once (043); an existing line opens on its own
   const all = (PP.data && PP.data.parts) || [], fromPage = Object.values(AP).flatMap(x => (x && x.pm_parts) || []);
   const p = id ? (all.find(x => x.id === id) || fromPage.find(x => x.id === id)) : null;
-  const v = p || { asset: asset || '', sku: '', name: '', qty: '', every_n: 3, every_unit: 'month', last_changed_on: '', note: '' };
+  const v = p || { asset: asset || '', sku: '', name: '', qty: '', every_n: '', every_unit: 'month', last_changed_on: '', note: '' };
   const a = v.asset ? eqByCode(v.asset) : null, it = v.sku ? spBySku(v.sku) : null;
-  openModal({ title: p ? 'PM part: ' + (p.asset_name || p.asset) : 'Add a part to the PM plan', size:'wide', sub: 'What a machine needs on preventive maintenance, and how often it is changed.',
+  openModal({ title: p ? 'Part: ' + (p.asset_name || p.asset) : 'Add a part to a machine', size:'wide', sub: 'A part used on this machine. How often it is changed is optional.',
     body: `<form novalidate><div class="grid g2">
       <div class="field" style="grid-column:1/-1"><label for="ppAsset">Machine or equipment</label><input class="inp" id="ppAsset" list="ppAssets" value="${esc(a ? a.name + ' (' + a.code + ')' : v.asset)}" placeholder="Type to search"><datalist id="ppAssets">${spAssetOptions()}</datalist></div>
       <div class="field" style="grid-column:1/-1"><label for="ppPart">Part from the store</label><input class="inp" id="ppPart" list="ppSkus" value="${esc(it ? spLabel(it) : (v.sku || ''))}" placeholder="Type the SKU or the part name"><datalist id="ppSkus">${spSkuOptions()}</datalist>
         <div class="hint">${I.info}<span>Not a store item (grease, oil...)? Leave this empty and type its name below.</span></div></div>
       <div class="field" style="grid-column:1/-1"><label for="ppName">Or the material's name</label><input class="inp" id="ppName" maxlength="120" value="${esc(v.sku ? '' : (v.name || ''))}"></div>
       <div class="field"><label for="ppQty">Quantity each time</label><input class="inp" id="ppQty" type="number" min="0" step="any" value="${esc(num(v.qty))}"></div>
-      <div class="field"><span class="lbl">Changed every</span><div class="row" style="gap:6px;flex-wrap:nowrap"><input class="inp" id="ppN" type="number" min="1" max="520" step="1" value="${esc(v.every_n)}" style="width:90px" aria-label="Every how many">
-        <select class="inp" id="ppUnit" style="width:auto" aria-label="Unit">${Object.keys(EVERY_UNIT).map(k => `<option value="${k}" ${v.every_unit === k ? 'selected' : ''}>${EVERY_UNIT[k][1]}</option>`).join('')}</select></div></div>
+      <div class="field"><span class="lbl">Changed every (optional)</span><div class="row" style="gap:6px;flex-wrap:nowrap"><input class="inp" id="ppN" type="number" min="1" max="520" step="1" value="${esc(v.every_n || '')}" placeholder="--" style="width:90px" aria-label="Every how many (optional)">
+        <select class="inp" id="ppUnit" style="width:auto" aria-label="Unit">${Object.keys(EVERY_UNIT).map(k => `<option value="${k}" ${(v.every_unit || 'month') === k ? 'selected' : ''}>${EVERY_UNIT[k][1]}</option>`).join('')}</select></div></div>
       <div class="field"><label for="ppLast">Last changed on (if known)</label><input class="inp" id="ppLast" type="date" max="${todayIso()}" value="${esc(v.last_changed_on || '')}">
         <div class="hint">${I.info}<span>Issuing the part for this machine later moves it on by itself.</span></div></div>
       <div class="field"><label for="ppNote">Note (optional)</label><input class="inp" id="ppNote" maxlength="300" value="${esc(v.note || '')}"></div>
       </div><div class="err-msg hide" data-err="ppAsset"></div></form>`,
-    footer: `${p ? `<button class="btn btn-danger" data-rm style="margin-right:auto">Take off the plan</button>` : ''}<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" data-save>${I.check} Save</button>`,
+    footer: `${p ? `<button class="btn btn-danger" data-rm style="margin-right:auto">Take off the list</button>` : ''}<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" data-save>${I.check} Save</button>`,
     onMount: (w, close) => {
       const done = async r => { close(); toast('Saved', '', 'ok'); PP.data = null; AP = {}; PM.data = null; render(); return r; };
       const rm = $('[data-rm]', w);
@@ -1269,7 +1339,8 @@ function ppOpen(id, asset){
         if (part.sku && !spBySku(part.sku)) return setErr('ppAsset', 'Pick the part from the store list.', w);
         if (!part.sku && part.name.length < 2) return setErr('ppAsset', 'Pick the part from the store list, or type the material\'s name.', w);
         if (!(+part.qty > 0)) return setErr('ppAsset', 'Enter the quantity.', w);
-        if (!(+part.every_n >= 1)) return setErr('ppAsset', 'Say how often it is changed.', w);
+        if (part.every_n && !(+part.every_n >= 1 && +part.every_n <= 520)) return setErr('ppAsset', 'How often must be every 1 to 520, or empty.', w);
+        if (!part.every_n) part.every_unit = '';
         try { await api('/webhook/engineering/api/pm/parts/save', { method:'POST', body:{ part } }); done(); } catch (e) { setErr('ppAsset', e.message, w); }
       };
     } });
@@ -1277,6 +1348,9 @@ function ppOpen(id, asset){
 
 /* ---- PM checklists: each machine's items (seeded from "PM Checklist Maintenance 2025 Rev.2"). /equipment/checklists?asset= */
 const CK_SECTIONS = ['Mechanics', 'Electric & air', 'Auxiliary'];
+// 132: AHUs and pre-coolers use the PM form's sections (F1-01 / F2-01); an AHU's Outdoor items are once per outdoor unit
+const ckSectionsOf = type => ['AHU', 'Pre-cooling unit', 'Indoor unit', 'Outdoor unit'].includes(type) ? ['Indoor', 'Outdoor', 'Auxiliary'] : CK_SECTIONS;
+const ckUnitsOf = code => (EQ.list || []).filter(x => x.parent === code && x.type === 'Outdoor unit' && x.status === 'Active').sort((a, b) => a.code.localeCompare(b.code));
 function viewChecklists(){
   if (!EQ.list && !EQ.loading) eqLoad();
   if (!PP.data) { PP.data = 'loading'; ppLoad(); }
@@ -1300,15 +1374,17 @@ function viewChecklists(){
   const a = eqByCode(code), list = lists.find(c => c.asset === code);
   if (!a) return { title:'PM checklists', crumb:'Setup', html: head + `<div class="card"><div class="card-b">${emptyState('alert', 'No such equipment', '')}</div></div>` };
   if (!PP.ck || PP.ck.asset !== code) PP.ck = { asset: code, items: ((list && list.items) || []).map(x => Object.assign({}, x)) };
+  PP.ck.sections = ckSectionsOf(a.type); PP.ck.units = a.type === 'AHU' ? ckUnitsOf(code) : [];
   const back = `<a class="btn btn-ghost btn-sm" href="#/equipment/checklists">${I.chevL} All checklists</a>`;
   if (!edit) return { title: a.name, crumb:'Setup', html: back + pageHead('PM checklist: ' + a.name, '') + `<div class="card"><div class="tbl-wrap"><table class="tbl" data-nosort><thead><tr><th>Section</th><th>Item</th><th>Standard</th></tr></thead>
-    <tbody>${PP.ck.items.map(c => `<tr><td class="small">${esc(c.section)}</td><td class="strong">${esc(c.item)}</td><td class="small">${esc(c.standard || '')}</td></tr>`).join('') || '<tr><td colspan="3" class="muted" style="padding:16px">No checklist yet.</td></tr>'}</tbody></table></div></div>` };
+    <tbody>${PP.ck.items.map(c => `<tr><td class="small">${esc(c.group || c.section)}</td><td class="strong">${esc(c.item)}</td><td class="small">${esc(c.standard || '')}</td></tr>`).join('') || '<tr><td colspan="3" class="muted" style="padding:16px">No checklist yet.</td></tr>'}</tbody></table></div></div>` };
   const others = lists.filter(c => c.asset !== code);
   return { title: a.name, crumb:'Setup', keepScroll: true,
     html: `<div class="row between" style="margin-bottom:12px">${back}<a class="small" href="#/equipment/${esc(code)}">See ${esc(a.name)}</a></div>` + pageHead('PM checklist: ' + a.name, 'Items in the order a technician goes through them. Items taken off stay on the PMs already done.')
       + `<div class="card"><div class="card-b" id="ckRows">${ckRows()}</div>
       <div class="card-b row" style="gap:10px;flex-wrap:wrap;border-top:1px solid var(--line-2)">
         <button class="btn btn-ghost btn-sm" id="ckAdd">${I.plus} Add an item</button>
+        ${PP.ck.units.length > 1 ? `<button class="btn btn-ghost btn-sm" id="ckUnits" title="The Outdoor items of the first outdoor unit are added for every other outdoor unit that does not have them">Repeat the Outdoor items for every outdoor unit</button>` : ''}
         ${others.length ? `<select class="inp" id="ckCopy" style="width:auto"><option value="">Copy the items of another machine...</option>${others.map(c => `<option value="${esc(c.asset)}">${esc(c.name)} (${c.items.length})</option>`).join('')}</select>` : ''}
         <span style="flex:1"></span><span class="err-msg hide" data-err="ckSave"></span><button class="btn btn-primary" id="ckSave">${I.check} Save the checklist</button></div></div>`,
     bind(){
@@ -1316,21 +1392,26 @@ function viewChecklists(){
       const keep = () => $$('[data-ck]', box).forEach(el => { const [i, k] = el.dataset.ck.split(':'); PP.ck.items[+i][k] = el.value; });
       const redraw = () => { box.innerHTML = ckRows(); wire(); };
       const wire = () => {
-        $$('[data-ck]', box).forEach(el => el.oninput = el.onchange = keep);
+        $$('[data-ck]', box).forEach(el => { el.oninput = keep; el.onchange = () => { keep(); if (/:section$/.test(el.dataset.ck)) { const it = PP.ck.items[+el.dataset.ck.split(':')[0]]; if (it.section === 'Outdoor' && !it.unit && PP.ck.units.length) it.unit = PP.ck.units[0].code; redraw(); } }; });
         $$('[data-ck-mv]', box).forEach(b => b.onclick = () => { keep(); const [i, dir] = b.dataset.ckMv.split(':').map(Number), j = i + dir, L = PP.ck.items; if (j < 0 || j >= L.length) return; [L[i], L[j]] = [L[j], L[i]]; redraw(); });
         $$('[data-ck-rm]', box).forEach(b => b.onclick = () => { keep(); PP.ck.items.splice(+b.dataset.ckRm, 1); redraw(); });
       };
       wire();
-      $('#ckAdd').onclick = () => { keep(); const last = PP.ck.items[PP.ck.items.length - 1]; PP.ck.items.push({ section: last ? last.section : 'Mechanics', item: '', standard: '' }); redraw(); const ins = $$('[data-ck$=":item"]', box); if (ins.length) ins[ins.length - 1].focus(); };
+      const cu = $('#ckUnits'); if (cu) cu.onclick = () => { keep(); const U = PP.ck.units.map(u => u.code), L = PP.ck.items;
+        const base = L.filter(x => x.section === 'Outdoor' && (x.unit || '') === (L.find(y => y.section === 'Outdoor') || {}).unit);
+        let n = 0; U.forEach(u => base.forEach(b => { if (!L.some(x => x.section === 'Outdoor' && x.unit === u && String(x.item).trim().toLowerCase() === String(b.item).trim().toLowerCase())) { L.push({ section: 'Outdoor', unit: u, item: b.item, standard: b.standard }); n++; } }));
+        redraw(); toast('Outdoor items repeated', n + ' added. Save the checklist to keep them.', 'ok'); };
+      $('#ckAdd').onclick = () => { keep(); const last = PP.ck.items[PP.ck.items.length - 1]; PP.ck.items.push({ section: last ? last.section : PP.ck.sections[0], unit: last ? last.unit || '' : '', item: '', standard: '' }); redraw(); const ins = $$('[data-ck$=":item"]', box); if (ins.length) ins[ins.length - 1].focus(); };
       const cp = $('#ckCopy'); if (cp) cp.onchange = () => { const src = lists.find(c => c.asset === cp.value); if (!src) return; keep();
-        PP.ck.items = PP.ck.items.concat(src.items.map(x => ({ section: x.section, item: x.item, standard: x.standard }))); cp.value = ''; redraw(); toast('Copied', src.items.length + ' items from ' + src.name + '. Change what differs, then save.', 'ok'); };
+        const secs = PP.ck.sections, U = PP.ck.units;
+        PP.ck.items = PP.ck.items.concat(src.items.map(x => ({ section: secs.includes(x.section) ? x.section : secs[0], unit: x.section === 'Outdoor' && U.length ? (U.find(u => u.code === x.unit) ? x.unit : (U[0] || {}).code || '') : '', item: x.item, standard: x.standard }))); cp.value = ''; redraw(); toast('Copied', src.items.length + ' items from ' + src.name + '. Change what differs, then save.', 'ok'); };
       $('#ckSave').onclick = async () => {
         keep(); clearErrors(document);
         const items = PP.ck.items.filter(x => String(x.item || '').trim() || String(x.standard || '').trim());
         const bad = items.findIndex(x => String(x.item || '').trim().length < 2);
         if (bad >= 0) return setErr('ckSave', 'Line ' + (bad + 1) + ': name the item.');
         $('#ckSave').disabled = true;
-        try { const r = await api('/webhook/engineering/api/pm/checklist/save', { method:'POST', body:{ checklist:{ asset: code, items: items.map(x => ({ id: x.id || '', section: x.section, item: x.item.trim(), standard: String(x.standard || '').trim() })) } } });
+        try { const r = await api('/webhook/engineering/api/pm/checklist/save', { method:'POST', body:{ checklist:{ asset: code, items: items.map(x => ({ id: x.id || '', section: x.section, unit: x.section === 'Outdoor' ? x.unit || '' : '', item: x.item.trim(), standard: String(x.standard || '').trim() })) } } });
               toast('Checklist saved', r.items.length + ' items', 'ok'); PP.data = null; PP.ck = null; AP = {}; render(); }
         catch (e) { setErr('ckSave', e.message); $('#ckSave').disabled = false; }
       };
@@ -1340,7 +1421,8 @@ function ckRows(){
   const L = PP.ck.items;
   if (!L.length) return '<div class="small muted">No items yet. Add them, or copy another machine\'s list.</div>';
   return `<div class="ck-head tiny muted"><span>Section</span><span>Item</span><span>Standard (what good looks like)</span><span></span></div>` + L.map((x, i) => `<div class="ck-row">
-    <select class="inp" data-ck="${i}:section" aria-label="Section ${i + 1}">${CK_SECTIONS.map(s => `<option ${s === x.section ? 'selected' : ''}>${s}</option>`).join('')}</select>
+    <div class="row" style="gap:4px;flex-wrap:nowrap"><select class="inp" data-ck="${i}:section" aria-label="Section ${i + 1}">${(PP.ck.sections || CK_SECTIONS).map(s => `<option ${s === x.section ? 'selected' : ''}>${s}</option>`).join('')}</select>
+      ${x.section === 'Outdoor' && (PP.ck.units || []).length ? `<select class="inp" data-ck="${i}:unit" aria-label="Outdoor unit ${i + 1}" title="Which outdoor unit">${PP.ck.units.map((u, n) => `<option value="${esc(u.code)}" ${u.code === x.unit ? 'selected' : ''}>#${n + 1}</option>`).join('')}</select>` : ''}</div>
     <input class="inp" data-ck="${i}:item" maxlength="80" value="${esc(x.item || '')}" placeholder="e.g. Gear box" aria-label="Item ${i + 1}">
     <input class="inp" data-ck="${i}:standard" maxlength="200" value="${esc(x.standard || '')}" placeholder="e.g. No leak, oil level max" aria-label="Standard ${i + 1}">
     <div class="row" style="gap:2px;flex-wrap:nowrap"><button type="button" class="btn btn-ghost btn-sm" data-ck-mv="${i}:-1" ${i === 0 ? 'disabled' : ''} aria-label="Move up">&uarr;</button>
@@ -1370,7 +1452,13 @@ function chkHtml(items, S, dis){
         <input class="inp" data-chk-note="${x.id}" maxlength="300" value="${esc(s.note || '')}" ${dis} placeholder="${s.reason === 'other' ? 'Say why (needed)' : 'Note (optional): which material...'}"></div>` : ''}</div>`; };
   return `<div class="row between" style="margin-bottom:8px"><span class="small"><b>${done}</b> of ${items.length} answered</span>
       ${dis ? '' : `<button type="button" class="btn btn-ghost btn-sm" data-chk-all>Mark the rest done</button>`}</div>`
-    + CK_SECTIONS.map(sec => { const L = items.filter(x => x.section === sec); return L.length ? `<div class="chk-sec">${esc(sec)}</div>` + L.map(row).join('') : ''; }).join('');
+    + ckGroups(items).map(([g, L]) => `<div class="chk-sec">${esc(g)}</div>` + L.map(row).join('')).join('');
+}
+// 132: the headings in the order the server sends them: Mechanics / Electric & air / Auxiliary, or Indoor / Outdoor (one per outdoor unit) / Auxiliary
+function ckGroups(items){
+  const m = new Map();
+  (items || []).forEach(x => { const g = x.group || x.section; if (!m.has(g)) m.set(g, []); m.get(g).push(x); });
+  return Array.from(m.entries());
 }
 // wires the checklist inside box (re-draws itself on each tap); onChange(S) after every change
 function chkBind(box, items, S, dis, onChange){
@@ -1587,8 +1675,8 @@ const spUseCell = x => x.trusted ? `${esc(x.use_per_week)}${x.trend === 'up' ? '
   : +((x.basis || {}).issue_days) ? '<span class="small muted">not enough use</span>' : '<span class="small muted">--</span>';
 function spTabs(cur){
   const n = (SP.handovers || []).length, tabs = [['/spares', 'Inventory'], ['/spares/inbound', 'Inbound'], ['/spares/outbound', 'Outbound'],
-    ['/spares/handovers', 'Hand-overs' + (n ? ' (' + n + ')' : '')], ['/spares/counts', 'Weekly count']].filter(([h]) => engTabOk(h));   // 128
-  return `<div class="tabs" style="margin-bottom:14px">${tabs.map(([h, l]) => `<a class="tab ${h === cur ? 'on' : ''}" href="#${h}">${esc(l)}</a>`).join('')}</div>`;
+    ['/spares/handovers', 'Hand-overs', n || todo('handovers')], ['/spares/counts', 'Weekly count']].filter(([h]) => engTabOk(h));   // 128; 133: the number as a badge
+  return `<div class="tabs" style="margin-bottom:14px">${tabs.map(([h, l, c]) => `<a class="tab ${h === cur ? 'on' : ''}" href="#${h}">${esc(l)}${tabN(c)}</a>`).join('')}</div>`;
 }
 function spHead(sub, actions){ return pageHead('Spares', sub + (sub ? ' ' + spInfo(spRules().module, 'How the stock works') : ''), actions); }
 function spWait(cur){
@@ -2329,6 +2417,13 @@ function jbAutoRefresh(on){
   // only the board itself (/jobs, /jobs?tab=...): a job's own page has boxes to type in and the board's data does not change it (4 Nov 2026)
   if (on) JB.timer = setInterval(() => { if (currentPath().split('?')[0] === '/jobs' && !document.querySelector('#layers .overlay') && !JB.draft) jbLoad(true); else if (!/^\/jobs/.test(currentPath())) jbAutoRefresh(false); }, 30000);
 }
+// 133 (user 12 Dec 2026): "What failed?" takes one or more (Mechanical, Electrical, Utility); saved as "Mechanical, Electrical"
+const catSplit = v => String(v || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+function catChips(cats, value, dis){
+  const on = catSplit(value);
+  return cats.map(c => `<button type="button" class="chip big-chip ${on.includes(c.toLowerCase()) ? 'on' : ''}" data-cat="${esc(c)}" ${dis || ''}>${esc(c)}</button>`).join('');
+}
+function catPicked(){ return $$('[data-cat].on').map(b => b.dataset.cat).join(', '); }
 function jbTabs(cur){
   const b = JB.board || {}, nCalls = (b.calls || []).length, nFill = (b.reports || []).length, nOpen = (b.open || []).length;
   const tabs = [['calls', 'Calls', JB.board ? nCalls : null, jbCallsWaiting()], ['fill', 'To fill', JB.board ? nFill : null, nFill], ['open', 'Open', JB.board ? nOpen : null, 0], ['history', 'History']];
@@ -2418,7 +2513,7 @@ async function jbDo(id, action, extra, leave){
     JB.one[id] = r.job; RC.data = null;   // closing a job can start an RCA: load the list again
     if (['done', 'cancel', 'save'].includes(action)) { JB.cat = null; JB.techs = null; JB.pu = null; JB.oc = null; }
     const back = jbBackPath(r.job);
-    toast({ accept: 'On your jobs', arrive: 'Started', wait: 'Waiting for the part', resume: 'Back on it', done: r.job.status === 'done' ? 'Job closed' : 'Saved: still open', cancel: 'Job cancelled', save: 'Saved', reopen: 'Reopened' }[action] || 'Done',
+    toast({ accept: 'On your jobs', arrive: 'Started', wait: 'Waiting for the part', resume: 'Back on it', done: r.job.status === 'done' ? 'Job closed' : 'Saved: still open', cancel: 'Job cancelled', save: 'Saved', reopen: 'Reopened', not_machine: 'Closed: not a machine stop' }[action] || 'Done',
       r.job.job_id + (leave ? ' · back to ' + BACK_LABEL(back) : ''), 'ok');
     if (r.job.type === 'preventive') PM.data = null;
     if (leave) { JB.board = null; go(back); jbLoad(true); return r.job; }
@@ -2430,7 +2525,7 @@ async function jbDo(id, action, extra, leave){
 
 /* ---- one job */
 async function jbLoadOne(id){
-  try { const r = await api('/webhook/engineering/api/jobs/one?id=' + encodeURIComponent(id)); JB.one[id] = r.job || false; if (r.failure_categories) JB.cats = r.failure_categories; }
+  try { const r = await api('/webhook/engineering/api/jobs/one?id=' + encodeURIComponent(id)); JB.one[id] = r.job || false; if (r.failure_categories) JB.cats = r.failure_categories; if (r.reasons) JB.reasons = r.reasons; }
   catch (err) { JB.one[id] = { error: err.message }; }
   render();
 }
@@ -2449,7 +2544,9 @@ function viewJob(params, ctx){
   if (j.error) return { title:'Job', crumb:'Maintenance', html: back + `<div class="card" style="margin-top:12px"><div class="card-b">${emptyState('alert', 'Could not load the job', esc(j.error), `<button class="btn btn-primary" onclick="jbLoadOne('${esc(id)}')">Try again</button>`)}</div></div>` };
   const me = jbMe(), lvl = levelOf('engineering.jobs'), mgr = lvl === 'edit', can = ['submit', 'edit'].includes(lvl);
   const onIt = jbOnIt(j), closed = j.status === 'done' || j.status === 'cancelled', rep = j.status === 'to_report';
-  const canWrite = can && (onIt || mgr || (rep && me.staff)) && (!closed || (mgr && j.status === 'done'));
+  // 131: a finished PM (preventive, or a non-breakdown job at a weekend) is changed only with Edit PM (a reason, the audit trail)
+  const donePm = j.status === 'done' && (j.type === 'preventive' || (j.type !== 'breakdown' && [0, 6].includes(new Date(lagosDay(j.finished_at).slice(0, 10) + 'T12:00:00Z').getUTCDay())));
+  const canWrite = can && (onIt || mgr || (rep && me.staff)) && (!closed || (mgr && j.status === 'done')) && !donePm;
   const checks = j.checks || [];
   if (!JB.chk || JB.chk.id !== id || JB.chk.at !== j.updated_at) JB.chk = { id, at: j.updated_at, S: chkState(checks) };
   const partsUntil = j.parts_until ? new Date(j.parts_until) : null;
@@ -2477,18 +2574,20 @@ function viewJob(params, ctx){
   if (!JB.techs || JB.techs.id !== id || JB.techs.at !== j.updated_at || (!JB.techs.touched && !JB.techs.me && me.enroll_id))
     JB.techs = { id, at: j.updated_at, me: !!me.enroll_id, list: (j.technicians || []).map(t => t.enroll_id).concat(rep && me.staff && !onIt ? [me.enroll_id] : []) };
   const techs = JB.techs.list;
-  const pmParts = (j.pm_parts || []).filter(p => p.sku && !(j.parts || []).some(m => m.sku === p.sku && m.status !== 'cancelled'));
+  const pmParts = (j.pm_parts || []).filter(p => p.sku && ppDueAtPm(p) && !(j.parts || []).some(m => m.sku === p.sku && m.status !== 'cancelled'));
   const parts = (j.parts || []).filter(p => p.status !== 'cancelled');
   const partStatus = p => p.reversed_by ? '<span class="badge b-slate">Reversed</span>' : p.status === 'waiting' ? '<span class="badge b-warn">Waiting hand-over</span>' : '<span class="badge b-ok">Handed over</span>';
   let actions = '';
   if (can && me.staff && j.status === 'called') actions = `<button class="btn btn-primary btn-lg" onclick="jbDo('${esc(id)}', 'accept')">I'm coming</button>`;
   else if (can && me.staff && j.status === 'accepted' && !onIt) actions = `<button class="btn btn-primary btn-lg" onclick="jbDo('${esc(id)}', 'arrive')">Join this job</button>`;
   else if (can && me.staff && j.status === 'accepted') actions = `<button class="btn btn-primary btn-lg" onclick="jbDo('${esc(id)}', 'arrive')">Start job (I'm at the machine)</button>`;
-  else if (canWrite && rep) actions = `<button class="btn btn-primary btn-lg" onclick="jbSave('${esc(id)}', 'done')">${I.check} Save</button>`;
+  else if (canWrite && rep) actions = (j.source === 'report' ? `<button class="btn btn-ghost btn-lg" onclick="jbNotMachine('${esc(id)}')" title="It was not a machine stop: say what it was (operational, idle, planned, not a stop)">Not a machine stop</button>` : '')   // 132
+    + `<button class="btn btn-primary btn-lg" onclick="jbSave('${esc(id)}', 'done')">${I.check} Save</button>`;
   else if (can && me.staff && !onIt && (j.status === 'working' || j.status === 'waiting_part')) actions = `<button class="btn btn-ghost btn-lg" onclick="jbDo('${esc(id)}', 'arrive')">Join this job</button>`;
   else if (canWrite && j.status === 'working') actions = `${isCall ? `<button class="btn btn-ghost btn-lg" onclick="jbWait('${esc(id)}')">Waiting for part</button>` : ''}<button class="btn btn-primary btn-lg" onclick="jbSave('${esc(id)}', 'done')">Job done</button>`;
   else if (canWrite && j.status === 'waiting_part') actions = `<button class="btn btn-ghost btn-lg" onclick="jbDo('${esc(id)}', 'resume')">Back on it</button><button class="btn btn-primary btn-lg" onclick="jbSave('${esc(id)}', 'done')">Job done</button>`;
-  else if (mgr && j.status === 'done') actions = `<button class="btn btn-ghost" onclick="jbDo('${esc(id)}', 'reopen')">Reopen</button><button class="btn btn-primary" onclick="jbSave('${esc(id)}', 'save')">${I.check} Save changes</button>`;
+  else if (donePm && pmCanEdit()) actions = `<button class="btn btn-primary" onclick="pmEditOpen('${esc(id)}')">${I.edit} Edit PM</button>`;   // 131
+  else if (mgr && j.status === 'done' && !donePm) actions = `<button class="btn btn-ghost" onclick="jbDo('${esc(id)}', 'reopen')">Reopen</button><button class="btn btn-primary" onclick="jbSave('${esc(id)}', 'save')">${I.check} Save changes</button>`;
   return {
     title: j.machine_name || 'Job', crumb:'Maintenance', keepScroll: true,
     html: `<div class="row between" style="margin-bottom:12px">${back}<span class="row" style="gap:8px">${j.type === 'preventive' && j.status === 'done' && checks.length && typeof pmReportOpen === 'function'
@@ -2500,7 +2599,9 @@ function viewJob(params, ctx){
       ${j.source === 'report' ? `<div class="notice ${rep ? 'warn' : ''}" style="margin-top:12px">${I.info}<div><b>A machine stop sent from Machine issues</b>${j.report_product ? ' (' + esc(j.report_product) + ')' : ''}, ${esc(lagosDay(j.started_at).slice(0, 10))}:
           ${esc(j.call_note || '')}. Machine down ${dur(j.downtime_minutes)}.${rep ? (j.work_done ? ' What your daily report said is filled in below: check it, then add what is missing.' : '') + ' Say what failed, the cause, what was done, the parts used and how it was left, then save.' : ''}</div></div>`
         : j.call_note ? `<div class="small" style="margin-top:8px"><b>${j.source === 'call' ? 'Operator\'s note' : 'Note'}:</b> ${esc(j.call_note)}</div>` : ''}
-      ${j.backfilled ? `<div class="small muted" style="margin-top:8px">Recorded from old records (no checklist).</div>` : ''}
+      ${j.backfilled ? `<div class="small muted" style="margin-top:8px">Recorded from old records (no checklist).</div>`
+        : donePm && pmLateDays(j) >= 1 ? `<div class="small muted" style="margin-top:8px">${esc(pmLateText(pmLateDays(j)))}: done on ${esc(lagosDate(j.finished_at))}, entered on ${esc(lagosDate(j.created_at))}.</div>` : ''}
+      ${pmApprovalHtml(j)}
     </div></div>
     ${rcJobBanner(j.job_id)}
     <div class="grid g2" style="margin-bottom:14px">
@@ -2513,7 +2614,7 @@ function viewJob(params, ctx){
     ${j.status === 'cancelled' ? `<div class="notice" style="margin-bottom:14px">${I.info}<div>Cancelled: ${esc(j.cancel_reason || '')}</div></div>` : ''}
     <form id="jbForm" novalidate>
       ${!j.asset || (mgr && closed) ? `<div class="field"><label for="jbAsset">Machine or equipment</label><input class="inp" id="jbAsset" list="jbAssets" value="${esc(j.asset ? (j.asset_name + ' (' + j.asset + ')') : '')}" ${dis} placeholder="Type to search the register"><datalist id="jbAssets">${spAssetOptions()}</datalist></div>` : ''}
-      ${j.type === 'breakdown' ? `<div class="field"><span class="lbl">What failed?</span><div class="row" style="gap:8px">${cats.map(c => `<button type="button" class="chip big-chip ${String((JB.cat && JB.cat.id === id && JB.cat.at === j.updated_at ? JB.cat.c : j.failure_category) || '').toLowerCase() === c.toLowerCase() ? 'on' : ''}" data-cat="${esc(c)}" ${dis}>${esc(c)}</button>`).join('')}</div></div>` : ''}
+      ${j.type === 'breakdown' ? `<div class="field"><span class="lbl">What failed? <span class="tiny muted">one or more</span></span><div class="row" style="gap:8px">${catChips(cats, JB.cat && JB.cat.id === id && JB.cat.at === j.updated_at ? JB.cat.c : j.failure_category, dis)}</div></div>` : ''}
       ${checks.length ? `<div class="card" style="margin-bottom:14px"><div class="card-h"><div><h3>PM checklist</h3><div class="sub">Tick each item, or mark it not done and say why (for example, the material is not available).</div></div></div>
         <div class="card-b" id="jbChk">${chkHtml(checks, JB.chk.S, dis)}</div></div>` : ''}
       <div class="field"><label for="jbDone">${checks.length ? 'Anything else done? (optional)' : 'What was done?'}</label><textarea class="inp" id="jbDone" rows="3" maxlength="2000" ${dis} placeholder="${checks.length ? 'e.g. Also changed the belt' : 'e.g. Replaced the seal kit and tested ten cycles'}">${esc(j.work_done === 'PM checklist completed.' ? '' : (j.work_done || ''))}</textarea></div>
@@ -2528,7 +2629,7 @@ function viewJob(params, ctx){
     <div class="card" style="margin-bottom:14px"><div class="card-h"><div><h3>Parts used <span class="muted" style="font-weight:500">(optional)</span></h3>
         <div class="sub">The storekeeper confirms the hand-over; stock moves then.${j.status === 'done' && partsUntil ? ' Parts can be added until ' + esc(dayHm(j.parts_until)) + (mgr ? ' (you can add later too).' : '.') : ''}</div></div>
         ${canParts ? `<button class="btn btn-ghost btn-sm" onclick="jbAddPart('${esc(id)}')">${I.plus} Add parts</button>` : ''}</div>
-      ${pmParts.length ? `<div class="card-b" style="border-bottom:1px solid var(--line-2)"><div class="notice info">${I.info}<div style="flex:1">Due for change at this PM (PM parts plan): ${pmParts.map(p => esc(p.sku + ' ' + p.name + ' x ' + num(p.qty))).join(', ')}.</div>
+      ${pmParts.length ? `<div class="card-b" style="border-bottom:1px solid var(--line-2)"><div class="notice info">${I.info}<div style="flex:1">Due for change at this PM (the machine's Parts): ${pmParts.map(p => esc(p.sku + ' ' + p.name + ' x ' + num(p.qty))).join(', ')}.</div>
         ${canParts ? `<button class="btn btn-ghost btn-sm" onclick="jbAddPart('${esc(id)}', true)">Add these</button>` : ''}</div></div>` : ''}
       <div class="card-b">${parts.length ? parts.map(p => `<div class="row between" style="padding:6px 0;border-bottom:1px solid var(--line-2)">
           <div><span class="mono strong">${esc(p.sku)}</span> · ${esc(p.description || '')}<div class="tiny muted">${esc(p.collected_by_name || '')} · ${esc(p.entry)}</div></div>
@@ -2541,7 +2642,7 @@ function viewJob(params, ctx){
     </div>`,
     bind(){
       // the pick is kept until the job is saved (a redraw must not drop it)
-      $$('[data-cat]').forEach(b => b.onclick = () => { if (b.disabled) return; JB.cat = { id, at: j.updated_at, c: b.dataset.cat }; $$('[data-cat]').forEach(x => x.classList.remove('on')); b.classList.add('on'); });
+      $$('[data-cat]').forEach(b => b.onclick = () => { if (b.disabled) return; b.classList.toggle('on'); JB.cat = { id, at: j.updated_at, c: catPicked() }; });   // 133: one or more
       ['pu', 'oc'].forEach(k => $$('[data-' + k + ']').forEach(b => b.onclick = () => { if (b.disabled) return; JB[k] = { id, at: j.updated_at, v: b.dataset[k] };
         $$('[data-' + k + ']').forEach(x => x.classList.toggle('on', x === b)); }));
       $$('.jb-people [data-tech]').forEach(b => b.onclick = () => { const k = b.dataset.tech, L = JB.techs.list; JB.techs.touched = true;
@@ -2557,8 +2658,8 @@ route('/pm/jobs/:id', params => viewJob(params, { back: '/pm/effectiveness', lab
 // 114: a pick on the job page (parts used, how it was left), kept until saved
 function jbPick(k, j){ const x = JB[k]; return x && x.id === j.job_id && x.at === j.updated_at ? x.v : (k === 'pu' ? j.parts_used : j.outcome) || ''; }
 function jbFormValues(){
-  const cat = $('[data-cat].on'), a = $('#jbAsset'), pu = $('[data-pu].on'), oc = $('[data-oc].on');
-  return { failure_category: cat ? cat.dataset.cat : '', cause: ($('#jbCause') || {}).value || '', work_done: ($('#jbDone') || {}).value || '',
+  const a = $('#jbAsset'), pu = $('[data-pu].on'), oc = $('[data-oc].on');
+  return { failure_category: catPicked(), cause: ($('#jbCause') || {}).value || '', work_done: ($('#jbDone') || {}).value || '',
            parts_used: pu ? pu.dataset.pu : undefined, outcome: oc ? oc.dataset.oc : undefined,
            asset: a ? spAssetFrom(a.value) : undefined, technicians: $('.jb-people') && JB.techs ? JB.techs.list.slice() : undefined };
 }
@@ -2644,6 +2745,117 @@ async function jbRemovePart(id, moveId){
   catch (e) { toast('Could not remove it', e.message, 'err', 7000); }
 }
 
+/* ---- 131 (user 11 Dec 2026): correct or delete a finished PM (Preventive maintenance > History, or the PM itself).
+     Anyone with edit rights on Preventive maintenance. A reason is required: it goes into the audit trail with the old and
+     new values. Another machine: the checklist answers move to its items of the same name, the rest are answered again.
+     Delete: parts handed over on it are reversed (stock goes back) after the person has seen them.
+     POST /webhook/engineering/api/pm/edit {pm}, /pm/delete {pm}. */
+const pmCanEdit = () => levelOf('engineering.pm') === 'edit';
+const pmLateDays = j => { if (!j || !j.created_at || !j.finished_at) return 0; const a = lagosDay(j.created_at).slice(0, 10), b = lagosDay(j.finished_at).slice(0, 10);
+  return Math.max(0, Math.round((new Date(a + 'T00:00:00Z') - new Date(b + 'T00:00:00Z')) / 86400000)); };
+const pmLateText = n => n >= 1 ? 'Entered ' + n + ' day' + (n === 1 ? '' : 's') + ' late' : '';
+// the asset's checklist with the answers carried over: the same machine keeps its answers; another machine gets the answers of the items with the same name
+function pmEditItems(j, code){
+  const own = j.checks || [];
+  if (code === j.asset) return { items: own.map(x => ({ id: x.id, section: x.section, item: x.item, standard: x.standard })), S: chkState(own) };
+  const items = jnChecklist(code), S = {}, norm = t => String(t || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  items.forEach(x => { const m = own.find(o => o.result && norm(o.item) === norm(x.item) && o.section === x.section) || own.find(o => o.result && norm(o.item) === norm(x.item));
+    S[x.id] = m ? { result: m.result, reason: m.reason || '', note: m.note || '' } : { result: '', reason: '', note: '' }; });
+  return { items, S };
+}
+async function pmEditOpen(id){
+  if (!pmCanEdit()) return toast('Not allowed', 'Only people with edit rights on Preventive maintenance can change a PM.', 'err');
+  if (!SP.list && !SP.loading) spLoad();
+  if (!EQ.list && !EQ.loading) eqLoad();
+  if (!PP.data || PP.data === 'loading') { try { PP.data = await api('/webhook/engineering/api/pm/plan'); } catch (e) { return toast('Could not load the checklists', e.message, 'err', 7000); } }
+  let j;
+  try { const r = await api('/webhook/engineering/api/jobs/one?id=' + encodeURIComponent(id)); j = r.job; } catch (e) { return toast('Could not load the PM', e.message, 'err', 7000); }
+  if (!j) return toast('No such PM', 'It may have been deleted. Reload the page.', 'err');
+  JB.one[id] = j;
+  const st = { code: j.asset, techs: (j.technicians || []).map(t => t.enroll_id), chk: pmEditItems(j, j.asset) };
+  const people = () => { const L = (SP.people || []).slice(); (j.technicians || []).forEach(t => { if (!L.some(p => p.enroll_id === t.enroll_id)) L.push({ enroll_id: t.enroll_id, name: t.name }); });
+    return L.sort((a, b) => a.name.localeCompare(b.name)); };
+  const late = pmLateText(pmLateDays(j));
+  const close = openModal({
+    title: 'Edit PM ' + j.job_id, size: 'wide',
+    sub: (j.asset_name || j.machine_name || '') + ' · ' + lagosDate(j.finished_at) + (late ? ' · ' + late : ''),
+    body: `<div class="notice info" style="margin-bottom:12px">${I.info}<div>Change what was recorded wrongly, then say why. The old and new values and your reason go into the audit trail.</div></div>
+      <div class="field"><label for="peAsset">Machine or equipment</label><input class="inp" id="peAsset" list="peAssets" value="${esc((j.asset_name || '') + ' (' + j.asset + ')')}"><datalist id="peAssets">${spAssetOptions()}</datalist>
+        <div class="hint">${I.info}<span>Another machine: the checklist answers move to its items with the same name; answer the rest.</span></div></div>
+      <div class="grid g3"><div class="field"><label for="peDate">Date</label><input class="inp" type="date" id="peDate" value="${esc(lagosDate(j.finished_at))}" max="${todayIso()}"></div>
+        <div class="field"><label for="peT0">Started</label><input class="inp" type="time" id="peT0" value="${esc(j.started_at ? lagosTime(j.started_at) : '')}"></div>
+        <div class="field"><label for="peT1">Finished</label><input class="inp" type="time" id="peT1" value="${esc(lagosTime(j.finished_at))}"><div class="hint">${I.info}<span>Earlier than the start? Then it is the next day.</span></div></div></div>
+      <div class="field"><span class="lbl">Who did it?</span><div class="row" id="pePeople" style="gap:6px;flex-wrap:wrap"></div></div>
+      <div id="peChkWrap"></div>
+      <div class="field"><label for="peDone">What was done${(j.checks || []).length ? ' (besides the checklist)' : ''}</label><textarea class="inp" id="peDone" rows="3" maxlength="2000">${esc(j.work_done === 'PM checklist completed.' ? '' : (j.work_done || ''))}</textarea></div>
+      <div class="field"><label for="peWhy">Why is it being changed? (needed)</label><input class="inp" id="peWhy" maxlength="300" placeholder="e.g. Wrong machine picked: it was the FBD 200"></div>
+      <div class="err-msg hide" data-err="peWhy"></div>`,
+    footer: `<button class="btn btn-danger" data-del style="margin-right:auto">Delete PM</button><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" data-save>${I.check} Save changes</button>`,
+    onMount(w){
+      const drawPeople = () => { $('#pePeople', w).innerHTML = people().map(p => `<button type="button" class="chip ${st.techs.includes(p.enroll_id) ? 'on' : ''}" data-pe-tech="${esc(p.enroll_id)}">${esc(p.name)}</button>`).join('');
+        $$('[data-pe-tech]', w).forEach(b => b.onclick = () => { const k = b.dataset.peTech; st.techs = st.techs.includes(k) ? st.techs.filter(x => x !== k) : st.techs.concat(k); b.classList.toggle('on'); }); };
+      const drawChk = () => { const c = st.chk, box = $('#peChkWrap', w);
+        box.innerHTML = c.items.length ? `<div class="card" style="margin-bottom:14px"><div class="card-h"><div><h3>PM checklist</h3><div class="sub">Change an answer, or answer the items the new machine adds.</div></div></div><div class="card-b" id="peChk"></div></div>`
+          : `<div class="small muted" style="margin-bottom:12px">${st.code === j.asset ? 'This PM has no checklist answers.' : 'This machine has no PM checklist: say what was done below.'}</div>`;
+        if (c.items.length) { $('#peChk', w).innerHTML = chkHtml(c.items, c.S, ''); chkBind($('#peChk', w), c.items, c.S, ''); } };
+      drawPeople(); drawChk();
+      if (!SP.people || !SP.people.length) setTimeout(drawPeople, 1500);   // the people arrive with the spares list
+      $('#peAsset', w).onchange = () => { const code = spAssetFrom($('#peAsset', w).value);
+        if (!(EQ.list || []).some(x => x.code === code && x.status === 'Active')) return;
+        st.code = code; st.chk = pmEditItems(j, code); drawChk(); };
+      $('[data-save]', w).onclick = async () => {
+        clearErrors(w);
+        const code = spAssetFrom($('#peAsset', w).value), date = $('#peDate', w).value, t0 = $('#peT0', w).value, t1 = $('#peT1', w).value, why = $('#peWhy', w).value.trim();
+        if (!(EQ.list || []).some(x => x.code === code && x.status === 'Active')) return setErr('peWhy', 'Choose the machine or equipment from the list.', w);
+        if (code !== st.code) { st.code = code; st.chk = pmEditItems(j, code); drawChk(); return setErr('peWhy', 'The checklist changed with the machine: check the answers, then save.', w); }
+        if (!date || !t1) return setErr('peWhy', 'Enter the date and the finish time.', w);
+        if (!st.techs.length) return setErr('peWhy', 'Pick who did the PM.', w);
+        if (why.length < 10) return setErr('peWhy', 'Say why the PM is being changed (at least 10 characters).', w);
+        const pm = { id: j.job_id, reason: why, asset: code, technicians: st.techs, work_done: $('#peDone', w).value.trim(),
+                     started_at: t0 ? jnIso(date, t0) : jnIso(date, t1), finished_at: t0 ? jnFinishIso(date, t0, t1) : jnIso(date, t1) };
+        if (new Date(pm.finished_at) > new Date(Date.now() + 5 * 60000)) return setErr('peWhy', 'The finish time is in the future.', w);
+        if (st.chk.items.length) { const c = chkCheck(st.chk.items, st.chk.S, true); if (c.error) return setErr('peWhy', c.error, w); pm.checks = c.checks; }
+        else if (pm.work_done.length < 5) return setErr('peWhy', 'Say what was done.', w);
+        const b = $('[data-save]', w); b.disabled = true;
+        try { const r = await api('/webhook/engineering/api/pm/edit', { method: 'POST', body: { pm } });
+              close(); JB.one[j.job_id] = r.job; PM.data = null; JB.chk = null;
+              toast(r.unchanged ? 'Nothing changed' : 'PM changed', r.unchanged ? '' : (r.changed || []).join('; '), r.unchanged ? '' : 'ok', 7000); render(); }
+        catch (e) { setErr('peWhy', e.message, w); b.disabled = false; }
+      };
+      $('[data-del]', w).onclick = () => { close(); pmDeleteOpen(j); };
+    }
+  });
+}
+async function pmDeleteOpen(j, partsSeen, why0){
+  const parts = partsSeen || [];
+  const close = openModal({
+    title: 'Delete PM ' + j.job_id, size: 'narrow',
+    body: `<div>Delete <b>${esc(j.job_id)}</b> (${esc(j.asset_name || j.machine_name || '')}, ${esc(lagosDate(j.finished_at))})? It leaves PM history and PM effectiveness, and the next PM date goes back to the PM before it.
+        The record is kept in the audit trail with your reason.</div>
+      ${parts.length ? `<div class="notice warn" style="margin-top:12px">${I.alert}<div><b>These parts will be reversed</b> (handed over: the stock goes back; waiting for the storekeeper: cancelled):
+        <ul style="margin:6px 0 0;padding-left:18px">${parts.map(p => `<li>${esc(p.sku + ' ' + (p.name || ''))} x ${num(p.qty)} ${esc(p.unit || '')} <span class="muted">(${esc(p.entry)}, ${p.status === 'issued' ? 'handed over' : 'waiting'})</span></li>`).join('')}</ul></div></div>` : ''}
+      <div class="field" style="margin-top:12px"><label for="pdWhy">Why is it being deleted? (needed)</label><input class="inp" id="pdWhy" maxlength="300" placeholder="e.g. Entered twice by mistake" value="${esc(why0 || '')}"></div>
+      <div class="err-msg hide" data-err="pdWhy"></div>`,
+    footer: `<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-danger" data-ok>${parts.length ? 'Delete and reverse the parts' : 'Delete PM'}</button>`,
+    onMount(w){
+      $('[data-ok]', w).onclick = async () => {
+        clearErrors(w);
+        const why = $('#pdWhy', w).value.trim();
+        if (why.length < 10) return setErr('pdWhy', 'Say why the PM is being deleted (at least 10 characters).', w);
+        const b = $('[data-ok]', w); b.disabled = true;
+        try { const r = await api('/webhook/engineering/api/pm/delete', { method: 'POST', body: { pm: { id: j.job_id, reason: why, parts_ok: parts.length > 0 } } });
+              close(); delete JB.one[j.job_id]; PM.data = null; JB.board = null; SP.list = null;
+              toast('PM deleted', j.job_id + (r.reversed ? ' · ' + r.reversed + ' part(s) reversed' : '') + (r.cancelled ? ' · ' + r.cancelled + ' hand-over(s) cancelled' : ''), 'ok', 7000);
+              if (/^\/(pm\/)?jobs\//.test(currentPath())) go('/pm/history'); else render(); }
+        catch (e) {
+          if (e.data && e.data.needs_parts_ok && !parts.length) { close(); return pmDeleteOpen(j, e.data.parts || [], why); }   // show the parts first
+          setErr('pdWhy', e.message, w); b.disabled = false;
+        }
+      };
+    }
+  });
+}
+
 /* ---- a job without a call: one page, "New job" (7 Nov 2026, user: the job types are a fix or a preventive maintenance).
      First what it is: a Fix (something broke: what failed, what was done) or Preventive (the checklist and the parts).
      Then when: Starting now (filled in on the job when you finish) or Already finished (everything here, in one go).
@@ -2660,7 +2872,12 @@ function jnFinishIso(date, t0, t1){
   return jnIso(date, t1);
 }
 function jnChecklist(code){ const c = ((PP.data && PP.data.checklists) || []).find(x => x.asset === code); return c ? c.items : []; }
-function jnPlanParts(code){ const x = ((PM.data && PM.data.due) || []).find(r => r.asset === code); return ((x && x.parts) || []).filter(p => p.sku && spBySku(p.sku)); }
+// 132: a machine's Parts list also holds every part handed over for it; a PM is filled in with the parts added by hand that are due
+// (no "how often", or the next change within the window of Settings). The stock check still looks at all of them.
+function ppDueAtPm(p, win){ if (p.from === 'used') return false; if (!p.every_n || !p.next_change) return true;
+  const lim = new Date(todayIso() + 'T12:00:00Z'); lim.setUTCDate(lim.getUTCDate() + (+win || 14)); return p.next_change <= lim.toISOString().slice(0, 10); }
+function jnPlanParts(code){ const x = ((PM.data && PM.data.due) || []).find(r => r.asset === code);
+  return ((x && x.parts) || []).filter(p => p.sku && spBySku(p.sku) && ppDueAtPm(p, PM.data && PM.data.window_days)); }
 function viewJobNew(ctx){
   ctx = ctx || {};
   const qs = new URLSearchParams(currentPath().split('?')[1] || '');
@@ -2706,7 +2923,7 @@ function viewJobNew(ctx){
       ${ctx.pm ? '' : `<div class="small muted" style="margin-bottom:10px">A fix (something broke). A preventive maintenance is started or recorded in Preventive maintenance.</div>`}
       <div class="field"><span class="lbl">When?</span>${seg('when', [['start', 'Starting now'], ['record', 'Already finished']])}<div class="tiny muted" style="margin-top:6px">${esc(what)}</div></div>
       <div class="field"><label for="jnAsset">Which machine or equipment?</label><input class="inp" id="jnAsset" list="jnAssets" value="${esc(d.assetText != null ? d.assetText : (d.asset && eqByCode(d.asset) ? eqByCode(d.asset).name + ' (' + d.asset + ')' : ''))}" placeholder="Type to search: compressor, Kunlong, AHU 1.4..."><datalist id="jnAssets">${spAssetOptions()}</datalist></div>
-      ${!isPm && mode === 'record' ? `<div class="field"><span class="lbl">What failed?</span><div class="row" style="gap:8px">${cats.map(c => `<button type="button" class="chip big-chip ${d.cat === c ? 'on' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}</div></div>` : ''}
+      ${!isPm && mode === 'record' ? `<div class="field"><span class="lbl">What failed? <span class="tiny muted">one or more</span></span><div class="row" style="gap:8px">${catChips(cats, d.cat, '')}</div></div>` : ''}
       ${mode === 'start' && !isPm ? `<div class="field"><label for="jnNote">What is wrong? (optional)</label><input class="inp" id="jnNote" maxlength="500" value="${esc(d.note || '')}" placeholder="e.g. Belt slipping on the conveyor"></div>` : ''}
       ${pmLoading ? '<div class="small muted" style="margin-bottom:12px">Loading the checklist...</div>' : ''}
       ${isPm && mode === 'record' && !pmLoading && eqByCode(assetCode) && !items.length ? `<div class="small muted" style="margin-bottom:12px">This equipment has no PM checklist yet: say what was done below.</div>` : ''}
@@ -2715,7 +2932,7 @@ function viewJobNew(ctx){
       ${mode === 'record' ? `<div class="field"><label for="jnDone">${items.length ? 'Anything else done? (optional)' : 'What was done?'}</label><textarea class="inp" id="jnDone" rows="3" maxlength="2000" placeholder="${isPm ? 'e.g. Greased the bearings, changed the belts' : 'e.g. Re-tensioned the belt and topped up the oil'}">${esc(d.work || '')}</textarea></div>` : ''}
       ${people.length ? `<div class="field"><span class="lbl">Who else ${mode === 'start' ? 'is working on it' : 'worked on it'}? (optional: leave it if it is only you)</span><div class="row" style="gap:6px">${people.map(p => `<button type="button" class="chip ${d.techs.includes(p.enroll_id) ? 'on' : ''}" data-tech="${esc(p.enroll_id)}">${esc(p.name)}</button>`).join('')}</div></div>` : ''}
       ${mode === 'record' ? `<div class="field"><span class="lbl">Parts used <span class="muted" style="font-weight:500">(optional; the storekeeper confirms the hand-over)</span></span>${plHtml(d.parts, popt)}
-        ${isPm && d.partsFor === assetCode && d.parts.some(l => l.sku) ? `<div class="tiny muted" style="margin-top:4px">Filled in from the PM parts plan: change what was not used.</div>` : ''}</div>` : ''}
+        ${isPm && d.partsFor === assetCode && d.parts.some(l => l.sku) ? `<div class="tiny muted" style="margin-top:4px">Filled in from the machine's Parts: change what was not used.</div>` : ''}</div>` : ''}
       ${timeBoxes}
       <div class="err-msg hide" data-err="jnDone"></div>
     </form>
@@ -2723,7 +2940,7 @@ function viewJobNew(ctx){
     bind(){
       $$('[data-kind]').forEach(b => b.onclick = () => { keep(); if (d.kind === b.dataset.kind) return; d.kind = b.dataset.kind; if (d.kind === 'pm') d.when = 'record'; d.chk = null; d.partsFor = ''; render(); });
       $$('[data-when]').forEach(b => b.onclick = () => { keep(); d.when = b.dataset.when; render(); });
-      $$('[data-cat]').forEach(b => b.onclick = () => { d.cat = b.dataset.cat; $$('[data-cat]').forEach(x => x.classList.toggle('on', x === b)); });
+      $$('[data-cat]').forEach(b => b.onclick = () => { b.classList.toggle('on'); d.cat = catPicked(); });   // 133: one or more
       $$('[data-tech]').forEach(b => b.onclick = () => { const k = b.dataset.tech; d.techs = d.techs.includes(k) ? d.techs.filter(x => x !== k) : d.techs.concat(k); b.classList.toggle('on'); });
       function keep(){ const a = $('#jnAsset'); if (a) d.assetText = a.value; [['#jnNote', 'note'], ['#jnDone', 'work'], ['#jnCause', 'cause'], ['#jnDate', 'date'], ['#jnT0', 't0'], ['#jnT1', 't1']].forEach(([id, k]) => { const el = $(id); if (el) d[k] = el.value; }); }
       ['#jnNote', '#jnDone', '#jnCause', '#jnDate', '#jnT0', '#jnT1'].forEach(id => { const el = $(id); if (el) el.addEventListener('input', keep); });
@@ -2754,11 +2971,19 @@ function viewJobNew(ctx){
           Object.assign(job, { failure_category: isPm ? '' : d.cat, cause: isPm ? '' : String(d.cause || '').trim(), work_done: String(d.work || '').trim(), parts: chk.lines.map(p => ({ sku: p.sku, qty: p.qty })) });
         }
         $('#jnGo').disabled = true;
-        try { const r = await api('/webhook/engineering/api/jobs/start', { method:'POST', body:{ job } }); JB.draft = null; JB.one[r.job.job_id] = r.job; AP = {};
+        try { let r;
+              try { r = await api('/webhook/engineering/api/jobs/start', { method:'POST', body:{ job } }); }
+              catch (e) {   // 133: the same job saved a moment ago (Back, then Save): ask before saving it again
+                if (!/^Already saved/.test(e.message)) throw e;
+                if (!(await confirmDialog('Saved already?', esc(e.message), 'Save again'))) { $('#jnGo').disabled = false; return; }
+                r = await api('/webhook/engineering/api/jobs/start', { method:'POST', body:{ job: Object.assign({}, job, { again: true }) } });
+              }
+              JB.draft = null; JB.one[r.job.job_id] = r.job; AP = {};
               if (isPm) PM.data = null;
               toast(mode === 'record' ? (isPm ? 'PM recorded' : 'Fix recorded') : (isPm ? 'PM started' : 'Fix started'), r.job.job_id + (mode === 'record' ? ' · back to ' + where.label : ''), 'ok');
               JB.board = null; jbLoad(true);
-              if (mode === 'record') go(where.back); else { JB.backTo = fromPm ? '/pm' : '/jobs?tab=open'; go((fromPm ? '/pm/jobs/' : '/jobs/') + r.job.job_id); } }
+              // 133: the filled form is replaced in the browser history, so Back does not open it again
+              if (mode === 'record') goDone(where.back); else { JB.backTo = fromPm ? '/pm' : '/jobs?tab=open'; goDone((fromPm ? '/pm/jobs/' : '/jobs/') + r.job.job_id); } }
         catch (e) { setErr('jnDone', e.message); $('#jnGo').disabled = false; }
       };
     },
@@ -2824,6 +3049,23 @@ route('/pm/backfill', () => { location.replace('#/pm/record'); return { title: '
    e-mail listener and Home > Daily production read the files). The report e-mail adds its machine stops by itself; a stop
    whose machine name the register does not know waits here until the manager chooses the machine once (remembered on the machine).
    GET /webhook/engineering/api/jobs/report/waiting, POST /jobs/report/machine {name, code}. */
+/* 133 (user 12 Dec 2026): numbers on the menu and the tabs where something waits for someone to act.
+   One call (engineering/api/todo, okl_eng_todo); looked up again after a minute, or 15 s after moving to another page. */
+let TODO = { d: null, at: 0, busy: false };
+function todoLoad(){
+  if (TODO.busy) return; TODO.busy = true;
+  api('/webhook/engineering/api/todo').then(d => { const was = JSON.stringify(TODO.d); TODO.d = d || {}; TODO.at = Date.now(); if (JSON.stringify(TODO.d) !== was) render(); })
+    .catch(() => { TODO.at = Date.now(); }).finally(() => { TODO.busy = false; });
+}
+function todo(k, maxAge){
+  if (!TODO.at || Date.now() - TODO.at > (maxAge || 60000)) todoLoad();
+  return +((TODO.d || {})[k]) || 0;
+}
+window.addEventListener('hashchange', () => { if (TODO.at && Date.now() - TODO.at > 15000) todoLoad(); });
+// a number on a tab: orange when something waits for action
+const tabN = (n, warn) => n ? ` <span class="badge ${warn === false ? '' : 'b-warn'}" style="padding:1px 7px">${n}</span>` : '';
+const canEq = () => levelOf('engineering.equipment') === 'edit';
+const canSpEdit = () => levelOf('engineering.spares') === 'edit';
 let RP = { waiting: null, waitPick: {}, at: 0, busy: false };     // waiting: issues from the e-mailed report whose machine name is unknown (028)
 async function rpWaitingLoad(){ try { RP.waiting = (await api('/webhook/engineering/api/jobs/report/waiting')).waiting || []; } catch (e) { RP.waiting = []; } RP.at = Date.now(); render(); }
 // how many machine names from the daily report wait for the manager (the badge on Settings); looked up again every 10 minutes
@@ -3010,8 +3252,11 @@ function viewPm(tab){
       : 'How long each PM held before the equipment broke down again.',
     (ready ? dlButton(`pmDownload('${tab}')`) : '')   // 4 Dec 2026: no "Record past PMs": Record a PM takes any past date
     + (canStart ? `<button class="btn btn-primary" onclick="go('/pm/record')">${I.plus} Record a PM</button>` : ''))
-    + `<div class="tabs" style="margin-bottom:14px">${[['due', '/pm', 'PM due'], ['eff', '/pm/effectiveness', 'PM effectiveness'], ['hist', '/pm/history', 'History']].filter(t => engTabOk(t[1]))   // 128
+    + `<div class="tabs" style="margin-bottom:14px">${[['due', '/pm', 'PM due' + tabN(todo('pm_overdue'))], ['eff', '/pm/effectiveness', 'PM effectiveness'], ['hist', '/pm/history', 'History' + tabN(todo('pm_returned'))],
+          ['sign', '/pm/sign', 'To sign' + (todo('pm_sign') ? tabN(todo('pm_sign')) : tabN(todo('pm_sign_all'), false))]].filter(t => engTabOk(t[1]))   // 128; 132: To sign; 133: numbers to act on
         .map(([k, h, l]) => `<a class="tab ${tab === k ? 'on' : ''}" href="#${h}">${l}</a>`).join('')}</div>`;
+  if (!PS.data) { PS.data = 'loading'; psLoad(); }
+  if (tab === 'sign') return pmSignView(head);
   if (d === 'loading') return { title:'Preventive maintenance', crumb:'Maintenance', html: head + `<div class="card"><div class="card-b small muted">Loading...</div></div>` };
   if (d.error) return { title:'Preventive maintenance', crumb:'Maintenance', html: head + `<div class="card"><div class="card-b">${emptyState('alert', 'Could not load', esc(d.error))}</div></div>` };
   const due = d.due || [], eff = pmEffFiltered();
@@ -3028,7 +3273,7 @@ function viewPm(tab){
         <div class="stat"><div class="lbl">Failed early ${spInfo('PMs after which the machine failed before its next PM was due.\nOpen the line to see the failure that ended the run.')}</div><div class="val">${eff.filter(x => x.status === 'Failed early').length}</div></div>
         <div class="stat"><div class="lbl">Still running ${spInfo('PMs whose run is not over: no failure so far and the next PM date is still ahead.\nThey count in the average only when they finish.\n"Waiting for the daily report": a machine judged from the report, and the report is not read up to the end of the run yet.')}</div><div class="val">${eff.filter(x => x.status === 'Running').length}</div>${waiting ? `<div class="meta">${waiting} waiting for the daily report</div>` : ''}</div></div>
       ${fromReport ? `<div class="notice ${waiting ? 'warn' : 'info'}" style="margin-bottom:12px">${I.info}<div>Machines the floor app does not cover are judged from the daily packaging report and breakdown jobs.
-        ${repTo ? `The report has been read up to <b>${esc(repTo)}</b>.` : '<b>No daily report has been read yet.</b>'}
+        ${repTo ? `The daily report is processed on Machine issues up to <b>${esc(repTo)}</b>.` : '<b>No daily report has been processed yet.</b>'}
         ${waiting ? ` ${waiting} PM${waiting === 1 ? '' : 's'} wait${waiting === 1 ? 's' : ''} for it: without it, "no failure" cannot be trusted.` : ''}</div></div>` : ''}
       <div class="row filter-bar" style="gap:8px;margin-bottom:12px;flex-wrap:wrap"><label class="small">From <input class="inp" type="date" id="pmFrom" value="${esc(PM.from)}" style="width:auto"></label>
         <label class="small">to <input class="inp" type="date" id="pmTo" value="${esc(PM.to)}" style="width:auto"></label>${fltHtml(PM.f, 'pe')}<span class="small muted">Default: the last 6 months.</span></div>
@@ -3050,17 +3295,20 @@ function viewPm(tab){
           <div class="search filter-search"><span class="ic">${I.search}</span><input class="inp" id="pmHQ" style="padding-left:34px;border-radius:20px" placeholder="Search PM, equipment, technician or work" value="${esc(PM.hq || '')}"></div>
           <label class="small">From <input class="inp" type="date" id="pmFrom" value="${esc(PM.from)}" style="width:auto"></label>
           <label class="small">to <input class="inp" type="date" id="pmTo" value="${esc(PM.to)}" style="width:auto"></label>${fltHtml(PM.f, 'ph')}<span class="small muted">Default: the last 6 months.</span></div>
-        <div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>PM</th><th>Date</th><th>Equipment</th><th>Done by</th><th>What was done</th><th>Checklist</th><th>Parts used</th></tr></thead>
+        <div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>PM</th><th>Date</th><th>Equipment</th><th>Done by</th><th>What was done</th><th>Checklist</th><th>Parts used</th>${pmHistAct() ? '<th></th>' : ''}</tr></thead>
         <tbody>${hist.map(x => `<tr class="clickable" onclick="go('/pm/jobs/${esc(x.job_id)}')">
-          <td class="mono small" data-label="PM">${esc(x.job_id)}${x.type !== 'preventive' ? `<div class="tiny muted">weekend ${esc(x.type)}</div>` : ''}${x.backfilled ? '<div class="tiny muted">from old records</div>' : ''}</td>
+          <td class="mono small" data-label="PM">${esc(x.job_id)}${x.type !== 'preventive' ? `<div class="tiny muted">weekend ${esc(x.type)}</div>` : ''}${x.backfilled ? '<div class="tiny muted">from old records</div>' : ''}${!x.backfilled && +x.entered_late_days >= 1 ? `<div class="tiny muted" title="Done on ${esc(x.pm_date)}, entered in the system on ${esc(lagosDay(x.entered_at).slice(0, 10))}">${esc(pmLateText(+x.entered_late_days))}</div>` : ''}</td>
           <td class="small" data-label="Date">${esc(x.pm_date)}</td>
           <td data-label="Equipment"><span class="strong">${esc(x.asset_name)}</span><div class="tiny muted">${esc(x.area || '')}</div></td>
-          <td class="small" data-label="Done by">${esc(x.technicians || x.closed_by || '--')}</td>
+          <td class="small" data-label="Done by">${esc(x.technicians || x.closed_by || '--')}${pmApprovalBadge(x.approval)}</td>
           <td class="small" data-label="What was done" style="max-width:340px;white-space:pre-line">${esc(x.work_done || '--')}</td>
           <td class="small" data-label="Checklist">${checks(x)}</td>
-          <td class="small" data-label="Parts used">${(x.parts || []).map(p => `<div>${esc((p.sku ? p.sku + ' ' : '') + p.name)} x ${num(p.qty)}</div>`).join('') || '<span class="muted">--</span>'}</td></tr>`).join('')
-          || `<tr><td colspan="7" class="muted" style="padding:16px">No PM finished in this period.</td></tr>`}</tbody></table></div>
-        <div class="small muted" style="padding:12px 18px">${hist.length} of ${(d.history || []).length} PMs shown. A PM = a preventive job, or a job that is not a breakdown done on a Saturday or Sunday. Open one to see it in full.</div></div>`,
+          <td class="small" data-label="Parts used">${(x.parts || []).map(p => `<div>${esc((p.sku ? p.sku + ' ' : '') + p.name)} x ${num(p.qty)}</div>`).join('') || '<span class="muted">--</span>'}</td>
+          ${pmHistAct() ? `<td style="text-align:right">${pmSigned(x) && typeof pmReportOpen === 'function'   // 133 (user 12 Dec 2026): a signed PM prints; it is not edited from the list
+              ? `<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation(); pmReportOpen('${esc(x.job_id)}')" title="The signed PM report: print it or save it as PDF">${I.arrowDown} Print report</button>`
+              : pmCanEdit() ? `<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation(); pmEditOpen('${esc(x.job_id)}')" title="Correct or delete this PM (a reason is asked)">${I.edit} Edit</button>` : ''}</td>` : ''}</tr>`).join('')
+          || `<tr><td colspan="${pmHistAct() ? 8 : 7}" class="muted" style="padding:16px">No PM finished in this period.</td></tr>`}</tbody></table></div>
+        <div class="small muted" style="padding:12px 18px">${hist.length} of ${(d.history || []).length} PMs shown. A PM = a preventive job, or a job that is not a breakdown done on a Saturday or Sunday. Open one to see it in full.${pmCanEdit() ? ' Edit corrects or deletes a PM; it asks why, and the change goes into the audit trail.' : ''}</div></div>`,
       bind(){
         [['#pmFrom', 'from'], ['#pmTo', 'to']].forEach(([id, k]) => { const el = $(id); if (el) el.onchange = e => { PM[k] = e.target.value; PM.data = null; render(); }; });
         const q = $('#pmHQ'); if (q) q.addEventListener('input', debounce(e => { PM.hq = e.target.value; render(); const el = $('#pmHQ'); if (el){ el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 200));
@@ -3092,7 +3340,7 @@ function viewPm(tab){
         <td data-label="Parts" class="small">${(x.parts || []).map(p => `<div>${esc((p.sku ? p.sku + ' ' : '') + p.name)} x ${num(p.qty)}${p.sku && +p.stock < +p.qty ? ' <span class="badge b-danger">short</span>' : ''}</div>`).join('') || '<span class="muted">--</span>'}</td>
         <td style="text-align:right">${canStart ? `<button class="btn ${x.state === 'overdue' || x.state === 'due' ? 'btn-primary' : 'btn-ghost'} btn-sm pm-go" onclick="go('/pm/record?asset=${encodeURIComponent(x.asset)}')">Start or record PM</button>` : ''}</td></tr>`).join('')
         || `<tr><td colspan="9" class="muted" style="padding:16px">Nothing matches.</td></tr>`}</tbody></table></div>
-      <div class="small muted" style="padding:12px 18px">${rows.length} of ${due.length} shown. Default interval ${num(d.default_interval)} days (Settings). Parts come from the <a href="#/equipment/parts">PM parts plan</a>.</div></div>`,
+      <div class="small muted" style="padding:12px 18px">${rows.length} of ${due.length} shown. Default interval ${num(d.default_interval)} days (Settings). Parts come from each machine's <a href="#/equipment/parts">Parts</a> (added by hand, and handed over in the last year).</div></div>`,
     bind(){
       const q = $('#pmQ'); if (q) q.addEventListener('input', debounce(e => { PM.q = e.target.value; render(); const el = $('#pmQ'); if (el){ el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 200));
       [['#pmState', 'state']].forEach(([id, k]) => { const el = $(id); if (el) el.onchange = e => pmSet(k, e.target.value); });
@@ -3103,6 +3351,7 @@ function viewPm(tab){
 route('/pm', () => viewPm('due'));
 route('/pm/effectiveness', () => viewPm('eff'));
 route('/pm/history', () => viewPm('hist'));   // 130
+route('/pm/sign', () => viewPm('sign'));      // 132
 function pmSet(k, v){ PM[k] = (k === 'state' && PM.state === v) ? '' : v; render(); }
 function pmDownload(tab){
   const d = PM.data || {};
@@ -3115,6 +3364,113 @@ function pmDownload(tab){
   downloadXlsx('PM due', [{ name: 'PM due', head: ['Code', 'Equipment', 'Type', 'Area', 'Every (days)', 'Last PM', 'Next due', 'Status', 'Checklist items', 'Parts for the next PM'],
     rows: pmDueFiltered().map(x => [x.asset, x.name, x.type, x.area, x.interval_days, x.last_pm, x.due_date, PM_STATE_TEXT[x.state] || x.state, x.checklist_items,
       (x.parts || []).map(p => (p.sku ? p.sku + ' ' : '') + p.name + ' x ' + num(p.qty)).join('; ')]) }]);
+}
+
+/* ---- 132 (user 11 Dec 2026): PM sign-off. Every PM (machines, AHUs, pre-coolers): the person who finished it -> an Engineering
+   supervisor signs -> the Engineering Manager signs (a supervisor's own PM goes straight to the manager). Each step is a sign-off
+   with the person's own password (Users: sign-offs "Engineering supervisor" / "Engineering Manager"), or a return with the reason
+   (back to the people on it, open again). GET /pm/to-sign, POST /pm/signoff. */
+let PS = { data: null };
+async function psLoad(){
+  try { PS.data = await api('/webhook/engineering/api/pm/to-sign'); } catch (err) { PS.data = { error: err.message }; }
+  render();
+}
+const PM_STEP = { spv: 'Waiting for an Engineering supervisor', mgr: 'Waiting for the Engineering Manager', approved: 'Signed', returned: 'Returned' };
+const pmSigned = x => !!(x && x.approval && x.approval.state === 'approved');
+const pmHistAct = () => pmCanEdit() || typeof pmReportOpen === 'function';   // the last column: Edit, or Print report on a signed PM
+function pmApprovalBadge(a){
+  if (!a) return '';
+  const cls = { spv: 'b-warn', mgr: 'b-warn', approved: 'b-ok', returned: 'b-danger' }[a.state] || 'b-slate';
+  return `<div><span class="badge ${cls}" title="${esc(PM_STEP[a.state] || '')}">${esc({ spv: 'To sign: supervisor', mgr: 'To sign: manager', approved: 'Signed', returned: 'Returned' }[a.state] || a.state)}</span></div>`;
+}
+function pmMine(id){ return !!(((PS.data || {}).items || []).find(x => x.job_id === id && x.mine)); }
+function pmApprovalHtml(j){
+  const a = j.approval; if (!a) return '';
+  if (a.state === 'returned') return `<div class="notice warn" style="margin-top:12px">${I.alert}<div><b>Returned by ${esc(a.returned_by || 'the approver')}</b>${a.returned_at ? ' on ' + esc(dayHm(a.returned_at)) : ''}: ${esc(a.return_reason || '')}<br>Correct it, then press <b>Job done</b>: it goes to the sign-offs again.</div></div>`;
+  if (!PS.data) { PS.data = 'loading'; psLoad(); }
+  const line = (who, val, wait) => `<div class="row between small" style="padding:4px 0;border-bottom:1px solid var(--line-2)"><span>${esc(who)}</span><span class="${wait ? 'muted' : 'strong'}">${val}</span></div>`;
+  const spv = a.spv_by ? esc(a.spv_by) + (a.spv_filled ? ' (finished it)' : '') + (a.spv_at ? ' · ' + esc(dayHm(a.spv_at)) : '') : a.state === 'spv' ? 'waiting' : '--';
+  const mgr = a.mgr_by ? esc(a.mgr_by) + (a.mgr_at ? ' · ' + esc(dayHm(a.mgr_at)) : '') : ['spv', 'mgr'].includes(a.state) ? 'waiting' : '--';
+  const mine = pmMine(j.job_id);
+  return `<div style="margin-top:12px"><div class="row between" style="margin-bottom:4px"><span class="small strong">Sign-off ${a.form_no ? '<span class="muted">· form ' + esc(a.form_no) + '</span>' : ''}</span>${pmApprovalBadge(a)}</div>
+    ${line('Finished by', esc(a.filled_by || '--'))}${line('Engineering supervisor', spv, !a.spv_by)}${line('Engineering Manager', mgr, !a.mgr_by)}
+    ${mine ? `<div class="row" style="gap:8px;margin-top:10px;justify-content:flex-end"><button class="btn btn-ghost" onclick="pmSignOpen('${esc(j.job_id)}', 'return')">Return it</button><button class="btn btn-primary" onclick="pmSignOpen('${esc(j.job_id)}', 'approve')">${I.check} Sign</button></div>` : ''}</div>`;
+}
+function pmSignView(head){
+  const d = PS.data;
+  if (!d || d === 'loading') return { title:'Preventive maintenance', crumb:'Maintenance', html: head + `<div class="card"><div class="card-b small muted">Loading...</div></div>` };
+  if (d.error) return { title:'Preventive maintenance', crumb:'Maintenance', html: head + `<div class="card"><div class="card-b">${emptyState('alert', 'Could not load', esc(d.error))}</div></div>` };
+  const items = d.items || [], mine = items.filter(x => x.mine);
+  const ck = x => { const c = x.checks || []; return c.length ? c.filter(k => k.result === 'done').length + ' of ' + c.length + ' done' + (c.some(k => k.result === 'not_done') ? ' <span class="badge b-danger">' + c.filter(k => k.result === 'not_done').length + ' not done</span>' : '') : '<span class="muted">no checklist</span>'; };
+  return { title:'Preventive maintenance', crumb:'Maintenance', keepScroll: true,
+    html: head + `<div class="notice info" style="margin-bottom:12px">${I.info}<div>Every PM is signed twice: an <b>Engineering supervisor</b>, then the <b>Engineering Manager</b> (a supervisor's own PM goes straight to the manager). Open a PM to check it, then sign with your password, or return it with the reason. ${mine.length ? `<b>${mine.length}</b> wait${mine.length === 1 ? 's' : ''} for you.` : 'Nothing waits for you.'}</div></div>
+      <div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>PM</th><th>Equipment</th><th>Finished</th><th>Finished by</th><th>Checklist</th><th>Waiting for</th><th></th></tr></thead>
+      <tbody>${items.map(x => `<tr class="clickable" onclick="go('/pm/jobs/${esc(x.job_id)}')"><td class="mono small" data-label="PM">${esc(x.job_id)}</td>
+        <td data-label="Equipment" class="strong">${esc(x.machine_name || x.asset)}<div class="tiny muted">${esc(x.pm_form_no || '')}</div></td>
+        <td data-label="Finished" class="small">${esc(dayHm(x.finished_at))}</td><td data-label="Finished by" class="small">${esc((x.approval || {}).filled_by || '')}</td>
+        <td data-label="Checklist" class="small">${ck(x)}</td><td data-label="Waiting for" class="small">${esc(PM_STEP[(x.approval || {}).state] || '')}</td>
+        <td style="text-align:right;white-space:nowrap">${x.mine ? `<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation(); pmSignOpen('${esc(x.job_id)}', 'return')">Return</button> <button class="btn btn-primary btn-sm" onclick="event.stopPropagation(); pmSignOpen('${esc(x.job_id)}', 'approve')">Sign</button>` : ''}</td></tr>`).join('')
+        || `<tr><td colspan="7" class="muted" style="padding:16px">No PM waits for a sign-off.</td></tr>`}</tbody></table></div>
+      <div class="small muted" style="padding:12px 18px">PMs finished before 12 Dec 2026 need no sign-off. A changed PM (Edit PM) is signed again.</div></div>` };
+}
+function pmSignOpen(id, act){
+  const x = ((PS.data || {}).items || []).find(i => i.job_id === id) || JB.one[id] || { job_id: id };
+  const a = x.approval || {}, ret = act === 'return';
+  openModal({ title: ret ? 'Return the PM' : 'Sign the PM', size:'narrow', sub: id + ' · ' + (x.machine_name || x.asset || '') + (a.state === 'mgr' ? ' · as Engineering Manager' : ' · as Engineering supervisor'),
+    body: `<form novalidate>
+      ${ret ? '<div class="small" style="margin-bottom:8px">It goes back to the people on it, open again. They correct it and press Job done: it comes back for the sign-offs.</div>'
+            : '<div class="small" style="margin-bottom:8px">You confirm the PM was done as recorded. Your name and the time go on the PM report.</div>'}
+      <div class="field"><label for="psWhy">${ret ? 'What is to be corrected' : 'Note (optional)'}</label><textarea class="inp" id="psWhy" rows="3" maxlength="300"></textarea></div>
+      <div class="field"><label for="psPw">Your password</label><input class="inp" id="psPw" type="password" autocomplete="current-password"></div>
+      <div class="err-msg hide" data-err="psPw"></div></form>`,
+    footer: `<button class="btn btn-ghost" data-close>Cancel</button><button class="btn ${ret ? 'btn-danger' : 'btn-primary'}" data-save>${ret ? 'Return it' : I.check + ' Sign'}</button>`,
+    onMount: (w, close) => {
+      const sv = $('[data-save]', w); setTimeout(() => $(ret ? '#psWhy' : '#psPw', w).focus(), 50);
+      sv.onclick = async () => {
+        clearErrors(w);
+        const reason = $('#psWhy', w).value.trim(), password = $('#psPw', w).value;
+        if (ret && reason.length < 10) return setErr('psPw', 'Say what is to be corrected (at least 10 characters).', w);
+        if (!password) return setErr('psPw', 'Type your password.', w);
+        sv.disabled = true;
+        try {
+          const r = await api('/webhook/engineering/api/pm/signoff', { method:'POST', body:{ pm:{ id, action: ret ? 'return' : 'approve', reason, password } } });
+          close(); JB.one[id] = r.job; PS.data = null; PM.data = null;
+          toast(ret ? 'Returned' : 'Signed', id + (ret ? ': back to the people on it' : (r.job.approval || {}).state === 'approved' ? ': signed by the Engineering Manager' : ': now with the Engineering Manager'), 'ok');
+          render();
+        } catch (e) { setErr('psPw', e.message, w); sv.disabled = false; }
+      };
+    } });
+}
+
+/* ---- 132: a job to fill from Machine issues that was not a machine stop: what it was. The stop takes that decision on Machine
+   issues (it wins over the reason's usual kind) and the job is closed. A reason not in the list can be added here. */
+function jbNotMachine(id){
+  const reasons = JB.reasons || [], kinds = [['operational', 'Operational'], ['idle', 'Idle'], ['planned', 'Planned'], ['not_stop', 'Not a stop']];
+  openModal({ title:'Not a machine stop', size:'narrow', sub: id + ': say what it was. Machine issues takes your answer and this job is closed.',
+    body: `<form novalidate>
+      <div class="field"><span class="lbl">What was it?</span><div class="row" style="gap:6px;flex-wrap:wrap">${kinds.map(([k, l], i) => `<label class="chip big-chip"><input type="radio" name="nmKind" value="${k}" ${i === 0 ? 'checked' : ''}> ${l}</label>`).join('')}</div></div>
+      <div class="field"><label for="nmReason">Reason (Process Improvement &gt; Settings &gt; Downtime reasons)</label>
+        <input class="inp" id="nmReason" list="nmReasons" placeholder="Type to search, or type a new one"><datalist id="nmReasons">${reasons.map(r => `<option value="${esc(r.value)}">${esc(r.grp)}</option>`).join('')}</datalist>
+        <div class="tiny muted" id="nmNew" style="margin-top:4px"></div></div>
+      <div class="err-msg hide" data-err="nmReason"></div></form>`,
+    footer: `<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" data-save>${I.check} Save</button>`,
+    onMount: (w, close) => {
+      const known = v => reasons.find(r => r.value.toLowerCase() === v.trim().toLowerCase());
+      const kindOf = () => ($('input[name=nmKind]:checked', w) || {}).value;
+      const hint = () => { const v = $('#nmReason', w).value.trim(); $('#nmNew', w).textContent = v && !known(v) ? 'Not in the list yet: it is added as a ' + (kinds.find(k => k[0] === kindOf()) || ['', 'Operational'])[1].toLowerCase() + ' reason.' : ''; };
+      $('#nmReason', w).oninput = hint; $$('input[name=nmKind]', w).forEach(r => r.onchange = hint);
+      const sv = $('[data-save]', w);
+      sv.onclick = async () => {
+        clearErrors(w);
+        const kind = kindOf(), v = $('#nmReason', w).value.trim(), k = known(v);
+        if (kind === 'operational' && !v) return setErr('nmReason', 'Choose the operational reason.', w);
+        if (v && !k && v.length < 3) return setErr('nmReason', 'Give the new reason (3 characters or more).', w);
+        const nk = { operational: 'Operational', idle: 'Idle', planned: 'Planned', not_stop: 'Operational' }[kind];
+        sv.disabled = true;
+        try { await jbDo(id, 'not_machine', { kind, reason: k ? k.value : v, new_kind: v && !k ? nk : '' }, true); close(); }
+        catch (e) { setErr('nmReason', e.message, w); sv.disabled = false; }
+      };
+    } });
 }
 
 /* ============================================================
@@ -3290,7 +3646,7 @@ function viewOverview(tab){
   };
   if (d === 'loading') return { title:'Overview', crumb:'Maintenance', html: head + `<div class="card"><div class="card-b small muted">Loading...</div></div>`, bind };
   if (d.error) return { title:'Overview', crumb:'Maintenance', html: head + `<div class="card"><div class="card-b">${emptyState('alert', 'Could not load', esc(d.error))}</div></div>`, bind };
-  const warn = d.floor_messages_failed ? `<div class="notice warn" style="margin-bottom:14px">${I.alert}<div>${d.floor_messages_failed} message(s) to the floor system could not be delivered. <a href="#/floor">See the floor messages</a>.</div></div>` : '';
+  const warn = '';   // 133 (user 12 Dec 2026): the failed floor-messages notice is taken away; Floor messages keeps the list
   const html = { reliability: ovReliability, response: ovResponse, preventive: ovPreventive, followup: ovFollowup }[tab](d);
   return { title:'Overview', crumb:'Maintenance', keepScroll: true, html: head + warn + html, bind };
 }
@@ -3486,7 +3842,7 @@ function viewChecks(){
   if (t0 === 'watch') { location.replace('#/overview/watch'); return { title:'Weekend watch', crumb:'', html:'' }; }
   const head = pageHead('Periodic checks', 'The checks done on set days (like cleaning the AHU pre-filters every Wednesday and Saturday). The owner of a check gets a WhatsApp reminder at its time and marks it from the link in it.',
       mgr ? `<button class="btn btn-ghost" onclick="ckAssign()">${I.users} Give checks to someone</button> <button class="btn btn-primary" onclick="ckOpen(null)">${I.plus} New periodic check</button>` : '')
-    + `<div class="tabs" style="margin-bottom:14px">${[['week', '/checks', 'This week'], ['schedules', '/checks?tab=all', `All checks${d && d.routines ? ` <span class="badge" style="padding:1px 7px">${d.routines.filter(r => r.active).length}</span>` : ''}`], ['history', '/checks?tab=history', 'History']]
+    + `<div class="tabs" style="margin-bottom:14px">${[['week', '/checks', 'This week' + tabN(todo('checks'))], ['schedules', '/checks?tab=all', `All checks${d && d.routines ? ` <span class="badge" style="padding:1px 7px">${d.routines.filter(r => r.active).length}</span>` : ''}`], ['history', '/checks?tab=history', 'History']]
         .filter(t => engTabOk(t[1])).map(([k, h, l]) => `<a class="tab ${tab === k ? 'on' : ''}" href="#${h}">${l}</a>`).join('')}</div>`;   // 128: tab lines
   if (tab === 'history') return ckHistoryView(head, null);
   if (d === 'loading') return { title:'Periodic checks', crumb:'Maintenance', html: head + `<div class="card"><div class="card-b small muted">Loading...</div></div>` };
@@ -3747,6 +4103,12 @@ const HELP = [
     'It opens the PM report as the paper form OKL/ENG/002 in a new tab: the machine, its number and location, every checklist item with its standard and <b>OK</b> or <b>Not done</b>, the start, finish and total time.',
     'Simpler than the paper: one result column, and a remark only where an item was not done (with the reason) or a note was written. It is signed by the people on the job (<b>Who worked on it</b>), with the time the job was closed.',
     '<b>Print / Save as PDF</b> at the top. Choose "Save as PDF" as the printer to keep a file.']],
+  ['edit', 'Correcting or deleting a PM', [
+    'Preventive maintenance &gt; <b>History</b>: <b>Edit</b> on the PM (or open the PM, <b>Edit PM</b>). Only people with edit rights on Preventive maintenance see it.',
+    'Change the machine, the date and times, who did it, what was done or a checklist answer. Then say <b>why</b> (needed): the old and new values and your reason go into the audit trail.',
+    'Another machine (for example FBD 400 to FBD 200): the checklist answers move to the items with the same name; answer the items the new machine adds.',
+    '<b>Delete PM</b> (in the same window): say why. If parts were recorded on it you see them first: handed-over parts are reversed (the stock goes back) and waiting hand-overs are cancelled.',
+    'PM effectiveness and the next PM date follow at once. A PM typed in days after it was done shows <b>Entered N days late</b>; it is not "from old records".']],
   ['layers', 'Equipment: one name per machine', [
     'Setup > <b>Equipment and parts</b> is the one list of machines for the whole system: Machine issues, the OEE dashboard and Process Improvement use these names.',
     'Open a machine, <b>Edit</b>: <b>Also written as</b> = every spelling the daily report, the Engineering report or the OEE file uses for it, one per line ("kunglong 2", "duan kwei machine cc2"). A spelling belongs to one machine only; if another machine has it, you are asked before it moves.',
@@ -3761,11 +4123,12 @@ const HELP = [
     'The owner needs only <b>Console access</b> on in Users, no pages to tick: owning a check opens Periodic checks for them (only their own checks can be marked). It goes when the check is given to someone else.',
     'At that time the owner gets a WhatsApp with a link. Open it: <b>Done</b> (with a note if you want) or <b>I could not do it</b> (say why). If asked, sign in with your OKL e-mail and password.',
     'Or open Periodic checks in the console and mark it there (up to 7 days back). Only the owner marks it; others see how it stands.',
-    'At 16:00 the manager gets the checks of the day not marked.',
+    'At 16:00 the manager gets the checks of the day not marked (WhatsApp).',
     '<b>All checks</b>: tap a check for its schedule and its history (pick the month; <b>Excel</b>). <b>History</b>: every check of a month, with Excel. PMs are in Preventive maintenance; the Weekend watch is in the Overview.']],
   ['layers', 'Weekend watch', [
-    'Every Friday at 11:00 the Engineering Manager gets the machines with the most breakdown trouble that week, ranked, with what to look at over the weekend. The technicians are copied.',
-    'Any time: Periodic checks > Weekend watch.']],
+    'Every Friday at 11:00 one Engineering e-mail: the week in numbers, the jobs done, the PMs done, the PMs overdue or due by the end of next week (with the parts to change and the stock), the periodic checks (AHU log days, temperatures, readings over the limit, the other checks done), then the machines to look at over the weekend.',
+    'It goes to the Engineering Manager, the Engineering supervisors and the Plant Head, copied to the list in Engineering &gt; Settings. It is the only Engineering e-mail: the other reminders are on WhatsApp.',
+    'Any time: Overview &gt; Weekend watch.']],
   ['box', 'Spares: use per week and reorder level', [
     'Spares > <b>Inventory</b> shows each part\'s <b>use per week</b>, <b>weeks left</b>, <b>reorder level</b> and <b>order quantity</b>. Tap the small <b>i</b> beside a heading for the rule and why.',
     'Use per week = what was issued in the last 26 weeks / the weeks the part was in stock. Fewer than 3 issue days: "not enough use".',
@@ -3800,6 +4163,30 @@ const HELP = [
     'Take the readings between 2:00 and 4:00 pm, fill in every room (a note is needed above 25 °C), then <b>Submit</b>. The group is told.',
     'Missed a day? Pick it under <b>Day</b>: today and the last 3 working days can be recorded. A past day is marked <b>Backfilled</b> with your name. After 4:00 pm today is marked late.',
     'Made a mistake? Open the same day again, change the reading and submit again.']],
+  ['check', 'PM sign-off', [
+    'Every PM, once it is done, is signed off with your password: the <b>Engineering supervisor</b> first, then the <b>Engineering Manager</b>. A PM a supervisor filled goes straight to the Manager. A supervisor cannot sign a PM they filled or worked on.',
+    'Preventive maintenance &gt; <b>To sign</b> lists the PMs waiting for you (also under <b>My approvals</b>, and one e-mail at 8:00 on working days). Open one, check it, then <b>Sign</b> with your password, or <b>Return</b> it with a reason: it goes back to the person who filled it, by WhatsApp, to correct and finish again.',
+    'The PM report shows who did it and who approved it, with the form number. <b>Plain copy</b> prints empty signature lines for paper.',
+    'In <b>History</b>, a PM signed by the Engineering Manager shows <b>Print report</b> in place of Edit. An Engineering supervisor can also record a PM (<b>Record a PM</b>): it goes straight to the Engineering Manager.']],
+  ['layers', 'Parts of a machine', [
+    'Equipment and parts &gt; <b>Parts</b> (and the <b>Parts</b> tab on a machine): every store part handed over for the machine in the last year (<b>Used</b>), and parts added by hand (<b>Added</b>).',
+    'Add a part by hand to give it a quantity, and, if you know it, how often it is changed (optional). A PM is filled in with the added parts that are due; the PM list checks the stock of all of them.']],
+  ['wrench', 'AHU and pre-cooler checklists', [
+    'An AHU checklist follows form F1-01 and a pre-cooler&#39;s F2-01: <b>Indoor</b>, <b>Outdoor</b> and <b>Auxiliary</b>. On an AHU the Outdoor items are listed once for each outdoor unit (#1, #2...), each with its own results.',
+    'PM checklists: pick an Outdoor line&#39;s unit, or <b>Repeat the Outdoor items for every outdoor unit</b>. The rooms an AHU serves come from the AHU temperature checks.']],
+  ['alert', 'Equipment: details missing', [
+    'Equipment on PM flashes <b>Details missing</b> until it has a PM checklist, a PM interval, parts and a PM form number. Open it: the red box says what is missing, with a link to fill each one in.',
+    'No checklist? On PM checklists, <b>copy</b> one from a similar machine and change it.',
+    'The PM form number is the same for every piece of equipment of one type (every Machine, every AHU...). Change it on one and you are asked to change it on all of them.']],
+  ['alert', 'Numbers on the menu and tabs', [
+    'An orange number on the menu or on a tab is work waiting for someone: calls and jobs to fill, PMs for you to sign or returned to you, overdue PMs, periodic checks not marked this week, equipment with details missing, parts hand-overs.',
+    'Hover over a number on the menu to see what it counts. It updates by itself every minute.']],
+  ['wrench', 'What failed: one or more', [
+    'When you close a breakdown, <b>What failed?</b> takes one or more of <b>Mechanical</b>, <b>Electrical</b> and <b>Utility</b>: tap each that applies, tap again to take it off.',
+    'Old jobs keep what they had. The list is in Settings &gt; Jobs and calls.']],
+  ['edit', 'Not a machine stop', [
+    'A To fill job that was not a machine stop (no operator, a material wait...)? Open it, <b>Not a machine stop</b>: pick what kind of stop it was and the reason. A reason that is not on the list is added as new.',
+    'The job is closed and the stop moves to Process Improvement as that kind of stop.']],
   ['layers', 'Long lists', [
     'A list longer than 80 rows shows its first 50, with <b>Show 50 more</b> and <b>Show all</b> under it. It opens faster, mostly on phones.',
     'Search, the filters, sorting by a column heading and the Excel / CSV downloads still cover every row, not only the 50 on screen. Printing prints them all.']],
@@ -3811,7 +4198,7 @@ const HELP = [
 ];
 // How to use shows a card only to people who can open its page; `true` = everyone in this console. A card missing here is HIDDEN
 // (fail closed, 12 Nov 2026): workflow/tests/help_cards_test.js fails until every card says who sees it.
-const HELP_PAGE = { 'Overview: the breakdowns Engineering worked on': '/overview', 'A call from the floor (live)': '/jobs', 'PM report (print or PDF)': '/jobs', 'A fix without a call': '/jobs', 'To fill: machine stops sent to Engineering': '/jobs', 'Who worked on it': '/jobs', 'Cancelling a job': '/jobs', 'Periodic checks': '/checks', 'Weekend watch': '/jobs', 'Equipment: one name per machine': '/equipment', 'Spares: use per week and reorder level': '/spares', 'Parts: receive, issue, new names': '/spares', 'Requests (manager and storekeeper)': () => canRequest(), 'AHU temperature log': '/ahu', 'My approvals': true, 'Phone or laptop': true, 'Suggestions': true , 'Long lists': true};
+const HELP_PAGE = { 'Overview: the breakdowns Engineering worked on': '/overview', 'A call from the floor (live)': '/jobs', 'PM report (print or PDF)': '/jobs', 'A fix without a call': '/jobs', 'To fill: machine stops sent to Engineering': '/jobs', 'Who worked on it': '/jobs', 'Cancelling a job': '/jobs', 'Periodic checks': '/checks', 'Weekend watch': '/jobs', 'Correcting or deleting a PM': () => pmCanEdit(), 'PM sign-off': '/pm', 'Parts of a machine': '/equipment', 'AHU and pre-cooler checklists': '/equipment', 'Equipment: details missing': '/equipment', 'Numbers on the menu and tabs': true, 'What failed: one or more': '/jobs', 'Not a machine stop': '/jobs', 'Equipment: one name per machine': '/equipment', 'Spares: use per week and reorder level': '/spares', 'Parts: receive, issue, new names': '/spares', 'Requests (manager and storekeeper)': () => canRequest(), 'AHU temperature log': '/ahu', 'My approvals': true, 'Phone or laptop': true, 'Suggestions': true , 'Long lists': true};
 const HELP_MINE = () => HELP.filter(h => { const g = HELP_PAGE[h[1]]; return g === true || (!!g && (typeof g === 'function' ? g() : canOpen(g))); });
 function viewHelp(){
   return { title:'How to use', crumb:'Help', html: pageHead('How to use', 'The short version of each task. Ask the Engineering Manager if something is not clear.')
