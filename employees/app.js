@@ -1808,7 +1808,8 @@ async function loadAttHistory(){
 }
 
 /* ---- Upload ---- */
-const attUp = { name:'', grid:null, year:null, verified:false, days:[], punches:[], entered:new Set(), replace:new Set(), busy:false, result:null, error:'' };
+const attUp = { name:'', grid:null, year:null, verified:false, days:[], punches:[], entered:new Set(), replace:new Set(), busy:false, result:null, error:'',
+  marks:[], weekend:0, setKeys:new Map(), punchKeys:new Set(), marksResult:null, marksError:'' };     // 139: statuses typed in the file
 
 // rows = the sheet as an array of arrays. Pure function (no SheetJS needed) so it can be tested.
 function attParseGrid(rows){
@@ -1835,10 +1836,36 @@ function attParseGrid(rows){
     const row = rows[r] || [];
     let id = String(row[idCol] == null ? '' : row[idCol]).trim().replace(/\.0+$/, '');
     if (!id) continue;
-    const cells = {}; cols.forEach(c => { const t = toTimes(row[c.idx]); if (t.length) cells[c.idx] = t; });
-    people.push({ id, name: nameCol >= 0 ? String(row[nameCol] == null ? '' : row[nameCol]).trim() : '', cells });
+    const cells = {}, words = {};
+    cols.forEach(c => {
+      const t = toTimes(row[c.idx]); if (t.length) { cells[c.idx] = t; return; }
+      const w = typeof row[c.idx] === 'string' ? row[c.idx].replace(/\s+/g, ' ').trim() : '';   // a word HR typed in an empty day (139)
+      if (/[A-Za-z]/.test(w)) words[c.idx] = w.slice(0, 120);
+    });
+    people.push({ id, name: nameCol >= 0 ? String(row[nameCol] == null ? '' : row[nameCol]).trim() : '', cells, words });
   }
   return { cols, people };
+}
+/* 139: the word HR typed in an empty day cell -> absent-day status. Plain words need no note; anything else keeps the word. */
+function attWordStatus(w){
+  const t = String(w || '').toLowerCase().replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (/^(absent|abs|awol)$/.test(t)) return { s:'absent', n:'' };
+  if (/\babsent\b|\bawol\b/.test(t)) return { s:'absent', n:w };
+  if (/^sick$/.test(t)) return { s:'sick', n:'' };
+  if (/\bsick|\bill\b|illness|hospital/.test(t)) return { s:'sick', n:w };
+  if (/^leave$/.test(t)) return { s:'leave', n:'' };
+  if (/\bleave\b/.test(t)) return { s:'leave', n:w };
+  return { s:'other', n:w };
+}
+// the words on weekdays, one status per person and day (weekends are not attendance days, so they are counted, not sent)
+function attBuildMarks(grid, dates){
+  const marks = []; let weekend = 0;
+  grid.people.forEach(p => grid.cols.forEach((c, i) => {
+    const w = p.words && p.words[c.idx], d = dates[i]; if (!w || !d) return;
+    if (isoWeekday(d) === 0 || isoWeekday(d) === 6) { weekend++; return; }
+    const st = attWordStatus(w); marks.push({ i:p.id, d, s:st.s, n:st.n, w });
+  }));
+  return { marks, weekend };
 }
 const WD3 = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 // the file has day and month but no year: assign years (rolling over after December) from a starting year
@@ -1891,15 +1918,21 @@ async function attRefreshUpload(){
   const dates = attColDates(g.cols, attUp.year);
   attUp.verified = attWeekdaysMatch(g.cols, dates);
   const built = attBuildPunches(g, dates); attUp.punches = built.punches; attUp.days = built.days;
-  attUp.entered = new Set(); attUp.replace = new Set();
+  const mk = attBuildMarks(g, dates); attUp.marks = mk.marks; attUp.weekend = mk.weekend; attUp.marksResult = null; attUp.marksError = '';
+  attUp.entered = new Set(); attUp.replace = new Set(); attUp.setKeys = new Map(); attUp.punchKeys = new Set();
   if (built.days.length) {
-    try { const res = await attFetchRange(built.days[0].date, built.days[built.days.length - 1].date); (res.days || []).forEach(x => attUp.entered.add(String(x.date).slice(0, 10))); }
+    try {
+      const res = await attFetchRange(built.days[0].date, built.days[built.days.length - 1].date);
+      (res.days || []).forEach(x => attUp.entered.add(String(x.date).slice(0, 10)));
+      (res.marks || []).forEach(x => attUp.setKeys.set(x[0] + '|' + String(x[1]).slice(0, 10), { s:x[2], n:x[3] || '' }));
+      (res.rows || []).forEach(x => attUp.punchKeys.add(x[0] + '|' + String(x[1]).slice(0, 10)));
+    }
     catch (err) { attUp.error = err.message; }
   }
   paintAttUpload();
 }
 async function attChooseFile(file){
-  Object.assign(attUp, { name:file.name, grid:null, result:null, error:'', busy:true, days:[], punches:[] }); paintAttUpload();
+  Object.assign(attUp, { name:file.name, grid:null, result:null, error:'', busy:true, days:[], punches:[], marks:[], weekend:0, marksResult:null, marksError:'' }); paintAttUpload();
   try {
     const grid = attParseGrid(await attReadFile(file));
     if (!grid || !grid.cols.length) throw new Error('This does not look like the machine export: no Enroll ID / User ID column with date columns (like "09/21 Mon") was found.');
@@ -1918,7 +1951,7 @@ function paintAttUpload(){
   const years = []; const cy = +todayStr().slice(0, 4); for (let y = cy + 1; y >= cy - 10; y--) years.push(y);
   let html = `<div class="card"><div class="card-h"><h3>Upload attendance</h3></div><div class="card-b">
     <div class="field" style="margin:0"><label for="upFile">Machine export (.xls or .xlsx)</label><input class="inp" type="file" id="upFile" accept=".xls,.xlsx,.csv"></div>
-    <div class="hint" style="margin-top:8px">${I.info}<span>Every date column carries its own day and month, so you do not pick dates. Days that are already in the system are skipped, so overlapping exports are safe.</span></div></div></div>`;
+    <div class="hint" style="margin-top:8px">${I.info}<span>Every date column carries its own day and month, so you do not pick dates. Days that are already in the system are skipped, so overlapping exports are safe. Words typed in empty days (Absent, Sick, Maternity Leave...) become absent-day statuses.</span></div></div></div>`;
   if (u.busy) html += `<div class="small muted" style="padding:14px">Reading the file...</div>`;
   if (u.error) html += `<div class="card" style="margin-top:14px"><div class="card-b" style="color:var(--danger)">${esc(u.error)}</div></div>`;
   if (g && !u.busy && u.days.length) {
@@ -1934,6 +1967,7 @@ function paintAttUpload(){
       <div class="card-b row between" style="border-top:1px solid var(--line-2);flex-wrap:wrap;gap:10px"><div class="small muted">${todo.length ? todo.length + ' ' + (todo.length === 1 ? 'day' : 'days') + ' will be imported.' : 'Every day in this file is already entered.'}</div>
         <button class="btn btn-primary" id="upGo" ${todo.length ? '' : 'disabled'}>${I.check} Import ${todo.length || ''} ${todo.length === 1 ? 'day' : 'days'}</button></div></div>`;
   }
+  if (!u.busy && (u.marks.length || u.marksResult)) html += attMarksCard(known);
   if (u.result) {
     const r = u.result;
     html += `<div class="card" style="margin-top:14px"><div class="card-b">${r.nothing_new ? `<div class="strong">Nothing new to import</div><div class="small muted">All ${r.days_skipped} days in the file were already entered.</div>`
@@ -1946,6 +1980,59 @@ function paintAttUpload(){
   const y = $('#upYear'); if (y) y.onchange = e => { attUp.year = +e.target.value; attRefreshUpload(); };
   $$('[data-rep]').forEach(c => c.onchange = () => { c.checked ? attUp.replace.add(c.dataset.rep) : attUp.replace.delete(c.dataset.rep); paintAttUpload(); });
   const go1 = $('#upGo'); if (go1) go1.onclick = attImport;
+  const go2 = $('#upMarks'); if (go2) go2.onclick = attSetMarks;
+}
+/* 139: the words HR typed in empty day cells, shown as the statuses they become. Only new ones are sent; the server checks again. */
+function attMarksSplit(known){
+  const u = attUp, out = { fresh:[], change:0, same:0, punched:0, unknown:0 };     // the file is the record: a different status is replaced
+  u.marks.forEach(m => {
+    const k = m.i + '|' + m.d, cur = u.setKeys.get(k);
+    if (!known.has(m.i)) out.unknown++; else if (u.punchKeys.has(k)) out.punched++;
+    else if (cur && cur.s === m.s && cur.n === (m.n || '')) out.same++;
+    else { if (cur) out.change++; out.fresh.push(m); }
+  });
+  return out;
+}
+function attMarksCard(known){
+  const u = attUp, sp = attMarksSplit(known), byWord = new Map();
+  sp.fresh.forEach(m => { const k = m.w.toLowerCase(); let g = byWord.get(k); if (!g) byWord.set(k, g = { w:m.w, s:m.s, n:m.n, days:0, people:new Set() }); g.days++; g.people.add(m.i); });
+  const groups = [...byWord.values()].sort((a, b) => b.days - a.days);
+  const skip = [sp.same ? sp.same + ' already the same in the console' : '', sp.punched ? sp.punched + ' on days that have punches' : '',
+    sp.unknown ? sp.unknown + ' for IDs not in the employee list' : '', u.weekend ? u.weekend + ' on weekends' : ''].filter(Boolean);
+  let html = `<div class="card" style="margin-top:14px" data-att-marks><div class="card-h"><div><h3>Statuses typed in the file</h3>
+    <div class="sub">Words such as Absent, Sick or Maternity Leave in an empty day become that day's status. The file is the record: a different status set earlier in the console is replaced. Blank cells change nothing.</div></div></div>`;
+  if (groups.length) {
+    html += `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>In the file</th><th>Becomes</th><th>Days</th><th>People</th></tr></thead>
+      <tbody>${groups.map(g => `<tr><td data-label="In the file" class="strong">${esc(g.w)}</td>
+        <td data-label="Becomes"><span class="badge ${(ABS_STATUS.find(x => x[0] === g.s) || [])[2] || 'b-slate'}">${esc(absLabel(g.s))}</span>${g.n ? ` <span class="small muted">${esc(g.n)}</span>` : ''}</td>
+        <td data-label="Days" class="tnum">${g.days}</td><td data-label="People" class="tnum">${g.people.size}</td></tr>`).join('')}</tbody></table></div>`;
+  }
+  if (sp.change) html += `<div class="card-b small" style="border-top:1px solid var(--line-2);color:var(--warn)">${sp.change} ${sp.change === 1 ? 'day has' : 'days have'} a different status in the console now and will be changed to what the file says.</div>`;
+  if (skip.length) html += `<div class="card-b small muted" style="border-top:1px solid var(--line-2)">Not set: ${esc(skip.join(', '))}.</div>`;
+  if (u.marksError) html += `<div class="card-b" style="color:var(--danger)">${esc(u.marksError)}</div>`;
+  if (u.marksResult) {
+    const r = u.marksResult;
+    html += `<div class="card-b" style="border-top:1px solid var(--line-2)"><div class="strong" style="color:var(--ok)">${r.saved} ${r.saved === 1 ? 'status' : 'statuses'} set</div>
+      ${r.changed || r.kept || r.punched || r.unknown ? `<div class="small muted">${[r.changed ? r.changed + ' changed to what the file says' : '', r.kept ? r.kept + ' already the same' : '', r.punched ? r.punched + ' had punches' : '', r.unknown ? r.unknown + ' unknown IDs' : ''].filter(Boolean).join(', ')}.</div>` : ''}</div>`;
+  } else {
+    html += `<div class="card-b row between" style="border-top:1px solid var(--line-2);flex-wrap:wrap;gap:10px"><div class="small muted">${sp.fresh.length ? sp.fresh.length + ' ' + (sp.fresh.length === 1 ? 'day' : 'days') + ' will get a status.' : 'Nothing new to set.'}</div>
+      <button class="btn btn-primary" id="upMarks" ${sp.fresh.length ? '' : 'disabled'}>${I.check} Set ${sp.fresh.length || ''} ${sp.fresh.length === 1 ? 'status' : 'statuses'}</button></div>`;
+  }
+  return html + `</div>`;
+}
+async function attSetMarks(){
+  const u = attUp, known = new Set(S.employees.map(e => e.enroll_id)), fresh = attMarksSplit(known).fresh;
+  if (!fresh.length) return;
+  const ok = await confirmDialog('Set statuses', `Set the status of <strong>${fresh.length}</strong> ${fresh.length === 1 ? 'day' : 'days'} from the words in the file?` + (attMarksSplit(known).change ? ' Days with a different status in the console are changed to what the file says.' : ''), 'Set statuses');
+  if (!ok) return;
+  const btn = $('#upMarks'); if (btn) btn.disabled = true;
+  try {
+    const res = await api('/webhook/employees/api/attendance/marks', { method:'POST', body:{ file:u.name, marks:fresh.map(m => ({ i:m.i, d:m.d, s:m.s, n:m.n })) } });
+    u.marksResult = res; u.marksError = ''; att.data = null; att.key = '';
+    fresh.forEach(m => u.setKeys.set(m.i + '|' + m.d, { s:m.s, n:m.n || '' }));
+    toast('Statuses set', res.saved + ' ' + (res.saved === 1 ? 'day' : 'days') + ' saved.', 'ok');
+  } catch (err) { u.marksError = err.message; }
+  paintAttUpload();
 }
 async function attImport(){
   const u = attUp, take = new Set(u.days.filter(d => !u.entered.has(d.date) || u.replace.has(d.date)).map(d => d.date));
@@ -2734,6 +2821,10 @@ const HELP = [
     'Menu > Attendance > <b>Overtime</b>: the first tab, <b>Waiting to confirm</b>, carries a number until you confirm.',
     'Each card is one department\'s day. Check the people and hours, then <b>Confirm</b> (or <b>Confirm all</b>). The number goes down.',
     'At midday you are e-mailed the entries still waiting, with a link that opens this page after you sign in.']],
+  ['clock', 'Upload attendance and absent-day reasons', [
+    'Menu > Attendance > <b>Upload & settings</b>: choose the machine export (Daily Log .xls). New days are listed; <b>Import</b> saves their punches. Days already in the system are skipped.',
+    'Why someone was absent: type a word in their empty day cell in the file before uploading, such as <b>Absent</b>, <b>Sick</b>, <b>Hospitalised</b>, <b>Maternity Leave</b> or <b>Lost his mother</b>. The upload lists each word and the status it becomes (Absent, Sick, Leave, or Other with the word as the comment); <b>Set statuses</b> saves them.',
+    'This works on a file you uploaded before too: upload it again and only the statuses are new. The file is the record: if the console has a different status for that day, it is changed to what the file says. A blank cell changes nothing, and words on weekends or on days with punches are left out.']],
   ['box', 'Make a procurement request', [
     'Menu > Requests > <b>Make a procurement request</b>: for the HR department. You are the requester.',
     'Pick the date it is needed by, then each item: material, material type, brand and specification (optional), quantity and why. <b>Send for approval</b>: your manager, then the plant manager.',
@@ -2754,7 +2845,7 @@ const HELP = [
 ];
 // How to use shows a card only to people who can open its page; `true` = everyone in this console. A card missing here is HIDDEN
 // (fail closed, 12 Nov 2026): workflow/tests/help_cards_test.js fails until every card says who sees it.
-const HELP_PAGE = { 'Submit overtime': '/overtime/submit', 'Overtime waiting to be confirmed (HR Manager)': '/overtime/records', 'Make a procurement request': '/requests', 'My approvals': true, 'Phone or laptop': true, 'Suggestions': true , 'Long lists': true};
+const HELP_PAGE = { 'Submit overtime': '/overtime/submit', 'Overtime waiting to be confirmed (HR Manager)': '/overtime/records', 'Upload attendance and absent-day reasons': '/attendance/upload', 'Make a procurement request': '/requests', 'My approvals': true, 'Phone or laptop': true, 'Suggestions': true , 'Long lists': true};
 const HELP_MINE = () => HELP.filter(h => { const g = HELP_PAGE[h[1]]; return g === true || (!!g && (typeof g === 'function' ? g() : canOpen(g))); });
 function viewHelp(){
   return { title:'How to use', crumb:'Help', html: pageHead('How to use', 'The short version of each task.')
