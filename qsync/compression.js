@@ -126,10 +126,39 @@ function cpCollect(){
   return p;
 }
 
+// 144: batch order (the batch before, and its Granulation, raised or skipped first); the server checks again
+const cpBatch = () => { const pr = (((CP.d && CP.d.form) || {}).products || []).find(x => x.name === CP.v.product); return pr && /^[0-9]{1,8}$/.test(CP.v.digits) ? pr.prefix + CP.v.digits : ''; };
+const cpOrderCfg = () => ({ api: API_BASE, product: CP.v.product, batch: cpBatch(), stage: 'Compression',
+  onChangeBatch: () => { const b = $('#cpDigits'); if (b) { b.focus(); b.select(); } } });
+function cpOrderMount(){ if (window.oklBatchOrder) oklBatchOrder.mount($('#cpOrder'), cpOrderCfg()); }
+async function cpOrderCheck(){
+  const want = cpOrderCfg();
+  if (!want.product || !want.batch || !window.oklBatchOrder) { const b = $('#cpOrder'); if (b) b.innerHTML = ''; return null; }
+  const r = await oklBatchOrder.check(API_BASE, want.product, want.batch, 'Compression');
+  if (cpBatch() === want.batch && CP.v.product === want.product) { cpOrderMount(); cpBatchInfo(r); }
+  return r;
+}
+// 148: the month = when the batch was dispensed: filled from the batch's Granulation (still editable), a different month pointed out;
+// the size follows the Granulation's when it was in tablets
+function cpBatchInfo(r){
+  const v = CP.v, st = (r && r.batch_info && r.batch_info.stages) || [], first = st[0], el = $('#cpMfg'), note = $('#cpMfgNote');
+  if (!first) { v.mfgNote = ''; if (note) note.innerHTML = ''; return; }
+  if (first.mfg_date && !v.mfgTouched && el) { el.value = v.mfg = first.mfg_date; }
+  if (first.batch_size && first.batch_size_unit === 'tablets' && !v.size) { v.size = first.batch_size; const s = $('#cpSize'); if (s) s.value = v.size; }
+  v.mfgNote = v.mfg && v.mfg !== first.mfg_date
+    ? `<span style="color:var(--warn-ink, #8a5a00)"><b>${esc(first.stage)} (${esc(first.request_no)}) says ${esc(first.mfg_date)}.</b> The manufacturing month is when the batch was dispensed: all stages should have the same. Send a different month only if ${esc(first.stage)} was wrong.</span>`
+    : `Filled from ${esc(first.stage)} (${esc(first.request_no)}): when the batch was dispensed. Change it if that was wrong.`;
+  if (note) note.innerHTML = v.mfgNote;
+}
+let cpOrderTimer = null;
+const cpOrderSoon = () => { clearTimeout(cpOrderTimer); cpOrderTimer = setTimeout(cpOrderCheck, 450); };
+
 async function cpSubmit(){
   if (CP.busy) return;
   const p = cpCollect();
   if (typeof p === 'string') { toast('Not sent yet', p, 'warn', 6000); return; }
+  const ord = await cpOrderCheck();
+  if (ord && !ord.ok) { toast('Not sent yet', ord.message, 'warn', 8000); const b = $('#cpOrder'); if (b && b.scrollIntoView) b.scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
   CP.busy = true; render();
   try {
     const body = new URLSearchParams({ name: CP.d.name || '', pin: '', payload: JSON.stringify(p) }).toString();
@@ -137,6 +166,7 @@ async function cpSubmit(){
     const html = await res.text();
     if (res.status === 401) toast('Not signed', 'Only IPQA can sign this sheet (the IPQA role in Users). Everything you entered is kept.', 'err', 8000);
     else if (res.status === 400) {
+      cpOrderCheck();
       const m = /<div class="card">[\s\S]*?<p>([\s\S]*?)<\/p>/.exec(html);
       toast('Not saved', m ? m[1].replace(/<[^>]+>/g, '').trim() : 'Some entries are not valid. Check them and try again.', 'err', 9000);
     } else if (!res.ok) toast('Not saved', 'Something went wrong on the server. Your entries are kept: try again.', 'err', 8000);
@@ -171,9 +201,10 @@ function viewCompression(){
     + step(1, 'The batch', 'Which tablets this is.', `<div class="grid g2" style="gap:12px">
         <div class="field"><label>Product</label><select class="inp" id="cpProduct"><option value="">Choose the product</option>${prods.map(x => `<option ${x.name === v.product ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>
         <div class="field"><label>Batch No. ${cpInfo('The product letter is added for you: type only the digits after it (1 to 8).')}</label><div class="row" style="gap:6px;align-items:center"><span class="badge b-slate" style="font-size:13px">${esc(pr ? pr.prefix : '--')}</span><input class="inp" id="cpDigits" inputmode="numeric" maxlength="8" placeholder="e.g. 26063" value="${esc(v.digits)}"></div></div>
-        <div class="field"><label>Batch size</label><div class="row" style="gap:6px"><input class="inp" id="cpSize" inputmode="decimal" value="${esc(v.size)}"><select class="inp" id="cpUnit" style="max-width:120px">${['tablets', 'kg'].map(u => `<option ${u === v.unit ? 'selected' : ''}>${u}</option>`).join('')}</select></div></div>
-        <div class="field"><label>Manufacturing month ${cpInfo('The month the batch was made, not later than this month.\nThe expiry is worked out from the product\'s shelf life.')}</label><input class="inp" type="month" id="cpMfg" max="${esc(f.this_month || '')}" value="${esc(v.mfg)}"></div>
-        ${v.product === 'Cypron' ? `<div class="field"><label>Lot No.</label><input class="inp" id="cpLot" maxlength="50" value="${esc(v.lot)}"></div>` : ''}</div>`)
+        <div class="field"><label>Batch size</label><div class="row" style="gap:6px"><input class="inp" id="cpSize" inputmode="decimal" value="${esc(v.size)}"><select class="inp" id="cpUnit" style="max-width:120px" disabled><option selected>tablets</option></select></div></div>
+        <div class="field"><label>Manufacturing month ${cpInfo('The month the batch was made, not later than this month.\nThe expiry is worked out from the product\'s shelf life.')}</label><input class="inp" type="month" id="cpMfg" max="${esc(f.this_month || '')}" value="${esc(v.mfg)}"><div class="hint" id="cpMfgNote">${v.mfgNote || ''}</div></div>
+        ${v.product === 'Cypron' ? `<div class="field"><label>Lot No.</label><input class="inp" id="cpLot" maxlength="50" value="${esc(v.lot)}"></div>` : ''}</div>
+        <div id="cpOrder"></div>`)
     + step(2, 'The sample', 'What you take for the checks.', `<div class="row" style="gap:6px;max-width:360px"><input class="inp" id="cpSample" inputmode="decimal" placeholder="Quantity" value="${esc(v.sample)}"><select class="inp" id="cpSampleUnit" style="max-width:130px">${CP_UNITS.map(u => `<option ${u === v.sampleUnit ? 'selected' : ''}>${u}</option>`).join('')}</select></div>`)
     + step(3, 'In-process checks', v.product ? 'Type each reading as you measure it. Fewer readings than the boxes is fine: the average is of what you enter. Red = outside the limits.' : '',
         !v.product ? '<div class="small muted">Choose the product first: its in-process sheet appears here.</div>'
@@ -187,16 +218,18 @@ function viewCompression(){
 
 function cpBind(){
   const v = CP.v, val = id => ($(id) || {}).value || '';
-  const keep = () => { v.digits = val('#cpDigits').replace(/[^0-9]/g, ''); v.size = val('#cpSize').replace(/[^0-9.]/g, ''); v.unit = val('#cpUnit') || v.unit; v.mfg = val('#cpMfg');
+  const keep = () => { v.digits = val('#cpDigits').replace(/[^0-9]/g, ''); v.size = val('#cpSize').replace(/[^0-9.]/g, ''); v.unit = 'tablets'; v.mfg = val('#cpMfg');
     v.lot = val('#cpLot'); v.sample = val('#cpSample').replace(/[^0-9.]/g, ''); v.sampleUnit = val('#cpSampleUnit') || v.sampleUnit; };
-  ['#cpDigits', '#cpSize', '#cpSample'].forEach(s => { const el = $(s); if (el) el.oninput = () => { el.value = el.value.replace(s === '#cpDigits' ? /[^0-9]/g : /[^0-9.]/g, ''); keep(); }; });
-  ['#cpUnit', '#cpMfg', '#cpLot', '#cpSampleUnit'].forEach(s => { const el = $(s); if (el) el.oninput = el.onchange = keep; });
-  const p = $('#cpProduct'); if (p) p.onchange = () => { keep(); v.product = p.value; v.readings = {}; v.values = {}; render(); };
+  ['#cpDigits', '#cpSize', '#cpSample'].forEach(s => { const el = $(s); if (el) el.oninput = () => { el.value = el.value.replace(s === '#cpDigits' ? /[^0-9]/g : /[^0-9.]/g, ''); keep(); if (s === '#cpDigits') cpOrderSoon(); }; });
+  ['#cpUnit', '#cpLot', '#cpSampleUnit'].forEach(s => { const el = $(s); if (el) el.oninput = el.onchange = keep; });
+  const mf = $('#cpMfg'); if (mf) mf.oninput = mf.onchange = () => { keep(); v.mfgTouched = true; cpOrderSoon(); };
+  const p = $('#cpProduct'); if (p) p.onchange = () => { keep(); v.product = p.value; v.readings = {}; v.values = {}; render(); cpOrderSoon(); };
   $$('.cp-rd').forEach(inp => inp.oninput = () => { inp.value = inp.value.replace(/[^0-9.]/g, ''); const k = inp.dataset.cpKey; (v.readings[k] = v.readings[k] || [])[+inp.dataset.cpK] = inp.value; cpUpdate(); });
   $$('.cp-val').forEach(inp => inp.oninput = inp.onchange = () => { v.values[inp.dataset.cpKey] = inp.value; cpUpdate(); });
   const sg = $('#cpSign'); if (sg) sg.onchange = () => { v.signed = sg.checked; };
   const go2 = $('#cpSend'); if (go2) go2.onclick = () => { keep(); cpSubmit(); };
   cpUpdate();
+  cpOrderMount();
 }
 route('/compression', viewCompression);
 route('/ipqa-new', () => { go('/compression'); return { title: 'New Compression request', crumb: 'Workspace', html: '' }; });   // the old address

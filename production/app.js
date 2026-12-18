@@ -214,9 +214,8 @@ function matchRoute(path){
 function navModel(){
   return [
     { title:'Mine', items:[ { path:'/my-approvals', label:'My approvals', icon:'check', count: () => oklWaiting.count('production') } ] },
+    // 16 Dec 2026 (user): procurement requests and overtime are raised only in Overtime & Requests (the landing page)
     { title:'Requests', items:[
-      { path:'/requests', label:'Make a procurement request', icon:'box' },
-      { path:'/overtime', label:'Submit overtime', icon:'users' },
       { path:'/test', label:'Make a new test request', icon:'plus' },
     ] },
     { title:'Store', items:[ { path: typeof stFirstTab === 'function' ? stFirstTab() : '/store', label:'Store', icon:'box' } ] },
@@ -350,7 +349,7 @@ window.addEventListener('hashchange', render);
     if (!getToken()){ rememberHere(); toLanding(); return; }
     try { await bootstrap(); }
     catch (e) { if (!getToken()) return; if (e && e.status === 403) { noAccess(); return; } rememberHere(); toLandingKeepToken(); return; }
-    if (!location.hash) location.hash = '#/requests';
+    if (!location.hash) location.hash = '#' + prodHome();
     render();
   } catch (err) {
     console.error(err);
@@ -361,39 +360,22 @@ window.addEventListener('hashchange', render);
 
 /* ============================================================
    Production console (7 Nov 2026): for production supervisors. Only three things to do:
-     Make a procurement request, Submit overtime (the shared forms in ../requests.js, the same as every console),
-     and Make a new test request (the QSync request form; opens in QSync with the same sign-in).
+     Make a new test request (the QSync request form; opens in QSync with the same sign-in), the Store and its Settings. Procurement requests and overtime: Overtime & Requests (16 Dec 2026).
    ============================================================ */
-const PROD_DEPT = 'Production';
-async function rqLoad(){ try { S.rq = await api('/webhook/production/api/requests'); } catch (e) { S.rq = { error: e.message }; } render(); }
-function rqCfg(){
-  const d = S.rq && !S.rq.error ? S.rq : {};
-  return { api: API_BASE, department: PROD_DEPT, flow: 'dept', requester: (S.me && S.me.name) || d.me || '', icons: I,
-           people: d.people || [], toast, onSent: () => { S.rq = null; render(); },
-           store: typeof stStoreForRequests === 'function' ? stStoreForRequests() : [] };   // store.js: materials picked by code (066)
+// 16 Dec 2026 (user): "Make a procurement request" and "Submit overtime" moved to Overtime & Requests (../requests/), the one place
+// they are raised; an old link here opens it. "Request more" in the Store hands its material over (store.js).
+function prodHome(){ const first = allowedNav().find(g => g.title !== 'Mine'); return first ? first.items[0].path : '/my-approvals'; }
+function toRequests(kind){
+  location.replace('../requests/#/' + (kind === 'overtime' ? 'overtime' : 'requests'));
+  return { title:'Overtime & Requests', crumb:'Requests', html:`<div class="card"><div class="card-b small muted">Opening Overtime &amp; Requests...</div></div>` };
 }
-const RQ_STAGE = { manager: 'Production Manager', plant_head: 'Plant Manager', hr: 'HR' };
-function viewProdRequest(kind){
-  if (!window.oklRequests) return { title:'Requests', crumb:'Requests', html: `<div class="card"><div class="card-b">${emptyState('alert', 'The forms did not load', 'Reload the page.')}</div></div>` };
-  if (!S.rq) { S.rq = 'loading'; rqLoad(); }
-  const d = S.rq, ready = d && d !== 'loading' && !d.error;
-  const rows = !ready ? [] : kind === 'overtime'
-    ? (d.overtime || []).map(o => ({ date: o.work_date, day_type: o.day_type, name: o.name || o.enroll_id, start: o.start, end: o.end, hours: o.hours, duty: o.duty, submitted_by: o.submitted_by }))
-    : (d.requisitions || []).map(b => ({ batch_id: b.batch_id, created_at: b.created_at, requester: b.requester, requirement_date: b.requirement_date, decided: b.status === 'processed',
-        status: b.status === 'processed' ? 'Decided' : 'With the ' + (RQ_STAGE[b.stage] || b.stage || 'approver'),
-        items: (b.items || []).map(i => ({ material: i.material, detail: i.detail, qty: i.qty, status: i.progress || i.status })) }));
-  const pg = oklRequests.page(kind, Object.assign(rqCfg(), { lede: kind === 'overtime'
-    ? 'Overtime worked by Production staff, to the HR overtime log. The HR Manager is told of the day\'s submissions at midday.' : undefined }), rows);
-  const err = d && d.error ? `<div class="notice warn" style="margin-top:14px">${I.alert}<div>Could not load your department: ${esc(d.error)}</div></div>` : '';
-  return { title: pg.title, crumb:'Requests', keepScroll: true, html: pageHead(pg.title, pg.lede) + pg.html + err, bind: pg.bind };
-}
-route('/requests', () => viewProdRequest('item'));
-route('/overtime', () => viewProdRequest('overtime'));
-route('/', () => viewProdRequest('item'));
+route('/requests', () => toRequests('item'));
+route('/overtime', () => toRequests('overtime'));
+route('/', () => { location.replace('#' + prodHome()); return { title:'Production', crumb:'', html:'' }; });
 
 // Make a new test request: the same form as QSync (frontend/testrequest.js), served here. The server needs "submit" on Test requests (Users console).
 function viewProdTest(){
-  const pg = oklTestRequest.page({ api: API_BASE, icons: I, toast, pageHead, cancelHref: '#/requests', onDone: () => { location.replace('#/requests'); } });   // 133: Back does not reopen the sent form
+  const pg = oklTestRequest.page({ api: API_BASE, icons: I, toast, pageHead, cancelHref: '#/test', onDone: () => { location.replace('#/test'); } });   // 133: Back does not reopen the sent form
   return { title:'Make a new test request', crumb:'Requests', html: pg.html, bind: pg.bind };
 }
 route('/test', viewProdTest);
@@ -410,25 +392,28 @@ route('/report', viewProdReportMoved);
 route('/report/issues', viewProdReportMoved);
 
 const PROD_HELP = [
-  ['box', 'Make a procurement request', [
-    'Menu > <b>Make a procurement request</b>. You are the requester (your own name is filled in).',
-    'Pick the date it is needed by, then each item: material, material type, brand and specification (optional), quantity and why it is needed. <b>Add another item</b> for more.',
-    '<b>Needed by</b> must be at least 1 month from today. Each department can send at most <b>10 items a week</b> (Monday to Sunday); the form shows how many are left.',
-    '<b>Send for approval</b>: your manager, then the plant manager approve; you get the result by e-mail. What you sent shows below the form.']],
-  ['users', 'Submit overtime', [
-    'Menu > <b>Submit overtime</b>. Pick the day (within the last 31 days); tick public holiday if it was one. Worked through the night? Tick <b>Night shift</b>: pick the day it started, the date of the next morning shows, and an end such as 06:00 counts into the next morning.',
-    'Set the start and end time and tick everyone who worked those hours. Other hours or other work? <b>Add another group</b>.',
-    '<b>Submit overtime</b>: it goes into the HR overtime log; the HR Manager is told of the day\'s submissions at midday.',
-    'Made a mistake (wrong day, times or people)? Under the form, <b>Your submissions, last 7 days</b>: click <b>Correct</b>. It opens in the form the way you sent it: change the day or the groups, tick someone to add them, untick to remove, say what was wrong and <b>Save correction</b>. You can do this for 7 days after sending; after that, ask HR. If HR had already confirmed it, the changed lines go back to HR to confirm.']],
+  ['box', 'Procurement requests and overtime', [
+    'They are raised in <b>Overtime &amp; Requests</b> (the home page), no longer here. Only Production\'s <b>requesters</b> and its manager can (Users &gt; Approvers and requesters).',
+    '<b>Request more</b> on a material in the <b>Store</b> opens that form with the code and the order quantity filled in. Check and send.']],
   ['plus', 'Make a new test request', [
     'Menu > <b>Make a new test request</b> opens the test request form (the same form as QSync). It needs "submit" access to Test requests; ask an admin if it refuses.',
     'Fill in the product, batch and tests, then send. IPQA and QA take it from there.']],
+  ['box', 'Batch size, unit and manufacturing month', [
+    'The <b>unit</b> fits the stage: Granulation in <b>kg or tablets</b> (choose one), Compression in tablets, Mixing in litres, Finished Product in tablets (sachets for Zaiki and Mintacid). The QA screens offer the same choices.',
+    'The <b>batch size</b> is a number only: commas and spaces are taken out (47,142 is saved as 47142).',
+    'The <b>manufacturing month</b> is when the batch was dispensed, so every stage of a batch has the same month. Once the batch\'s Granulation (or Mixing) is raised, the later stages fill the month from it. Change it only if that month was wrong: the form then says what the earlier stage says.']],
+  ['alert', 'Batch order and skipped batches', [
+    'Batches come <b>in order</b>: within a stage, batch A26097 needs A26096 raised first (or skipped). And a batch\'s stage before comes first: tablets go Granulation, then Compression, then Finished Product (Zaiki: Granulation, then Finished Product); Mintacid goes Mixing, then Finished Product.',
+    'Type the batch as the year and a 3-digit number after the letter (A<b>26096</b>). The year must be this year or last year: a December batch may still be raised in January; the first batch of a new year is 001 (A27001).',
+    'A batch is raised <b>once per stage</b>: if A26096 already has a Granulation request, a second one is refused and the box names the first. Raised by mistake? QA voids it, then it can be raised again. Only a batch QC did not release may be raised again for the same stage (a re-test).',
+    'If one is missing, a yellow box says which. If it is a typo, use <b>Change batch number</b>. If the missing batch will not come through QSync (not made, tested on paper...), use <b>Skip</b>: choose why, tick that it is on purpose, type your password. Several missing batches are skipped in one go. No approval.',
+    'A skip cannot be changed or deleted. It is kept in the QSync Google Sheet (tab <b>Skipped batches</b>) and the audit trail. A skipped batch can still be raised later: the Sheet then says <b>Sent later</b>.']],
   ['box', 'Store: stock and what to order', [
     'Menu > <b>Store</b>. Every material with its stock, use per week, weeks left, reorder level and order quantity. The worst come first.',
     'The colours: <span class="sb sb-out">Out of stock</span> <span class="sb sb-reorder">Reorder now</span> (at or below the reorder level) <span class="sb sb-soon">Order soon</span> (within a week of it) <span class="sb sb-ok">OK</span> <span class="sb sb-idle">Not moving</span> (nothing issued lately) <span class="sb sb-count">Count needed</span> (stock not known). Tap a colour above the list to see only those.',
     'Every worked-out number has a small <b>i</b> beside it: tap it for the rule and why. Tap a material to see how its own numbers were worked out, step by step.',
     'Use per week = what was issued in the last 8 weeks / the weeks it was in stock. Reorder level = use per week x (lead time + safety weeks), never below the minimum set for the material. Order quantity = reorder level x 1.5. The numbers are in Settings.',
-    '<b>Request more</b> (on a material) opens the procurement request with the code and the order quantity filled in. Check and send.']],
+    '<b>Request more</b> (on a material) opens the procurement request in Overtime &amp; Requests with the code and the order quantity filled in. Check and send. Production\'s requesters see it.']],
   ['arrowDown', 'Store: receive and issue', [
     '<b>Receive</b>: the date, who received it, then one line per material that arrived and its quantity.',
     'Under each material, the open requests it could be for are shown (the same code is picked for you). Tap the right one, or <b>No, not on a request</b>; <b>Another request...</b> finds one by number or name. Less came and nothing more is coming? Tick <b>Nothing more is coming</b>.',
@@ -451,6 +436,7 @@ const PROD_HELP = [
     '<b>Material types</b>: the two letters that start every code (CF coding fluids, CT cartridges, RB ribbons, CC characters, GC general). Add a type for a new kind of material; its category groups it (Consumable ...).']],
   ['check', 'My approvals', [
     'Menu > <b>My approvals</b> (the first item) lists everything waiting for you in this console.',
+    '<b>Overtime</b> (Department Managers): when your department submits overtime it shows under <b>To approve</b>. <b>Review</b> opens it here with the pictures of the work: <b>Reject</b> anyone who did not work (with the reason), then <b>Approve all</b>. It goes to HR after you approve.',
     'Four groups: <b>To approve</b> (requests that need your decision), <b>Assigned to you</b> (work to do), <b>Returned to you</b> (things you raised that were returned or rejected) and <b>Overdue in your area</b>.',
     'The orange number on the menu is the number of items on this page. It falls as you act.',
     '<b>Open</b> takes you straight to the item. A link in an e-mail or WhatsApp message does the same: sign in once with your e-mail or staff number and your PIN and you land on that item.']],
@@ -465,7 +451,7 @@ const PROD_HELP = [
 ];
 // How to use shows a card only to people who can open its page; `true` = everyone in this console. A card missing here is HIDDEN
 // (fail closed, 12 Nov 2026): workflow/tests/help_cards_test.js fails until every card says who sees it.
-const PROD_HELP_PAGE = { 'Store: stock and what to order': '/store', 'Store: receive and issue': () => levelOf('production.store_received') === 'edit' || levelOf('production.store_issued') === 'edit', 'Store: weekly count': '/store/counts', 'Store: settings': '/settings', 'Make a procurement request': '/requests', 'Submit overtime': '/overtime', 'Make a new test request': '/test', 'My approvals': true, 'Phone or laptop': true, 'Suggestions': true , 'Long lists': true};
+const PROD_HELP_PAGE = { 'Batch size, unit and manufacturing month': '/test', 'Store: stock and what to order': '/store', 'Store: receive and issue': () => levelOf('production.store_received') === 'edit' || levelOf('production.store_issued') === 'edit', 'Store: weekly count': '/store/counts', 'Store: settings': '/settings', 'Procurement requests and overtime': true, 'Make a new test request': '/test', 'Batch order and skipped batches': '/test', 'My approvals': true, 'Phone or laptop': true, 'Suggestions': true , 'Long lists': true};
 const PROD_HELP_MINE = () => PROD_HELP.filter(h => { const g = PROD_HELP_PAGE[h[1]]; return g === true || (!!g && (typeof g === 'function' ? g() : canOpen(g))); });
 function viewProdHelp(){
   return { title:'How to use', crumb:'Help', html: pageHead('How to use', 'The short version of each task.')

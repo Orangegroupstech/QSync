@@ -23,6 +23,7 @@ const I = (() => {
     arrowDown: w('<path d="M12 5v14M5 12l7 7 7-7"/>'),
     arrowUp: w('<path d="M12 19V5M5 12l7-7 7 7"/>'),
     play: w('<path d="M5 3l14 9-14 9z"/>'),
+    layers: w('<path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5M2 12l10 5 10-5"/>'),
     users: w('<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'),
   };
 })();
@@ -65,7 +66,7 @@ function toLandingKeepToken(){ location.href = '../'; }
 // a link into this console (WhatsApp, e-mail) survives signing in: the landing page sends the person back here afterwards
 function rememberHere(){ try { if (currentPath() !== '/') sessionStorage.setItem('okl.return', location.pathname + location.hash); } catch(e) { /* ignore */ } }
 function noAccess(){
-  try { sessionStorage.setItem('okl.notice', 'You do not have access to Requests.'); } catch(e) { /* ignore */ }
+  try { sessionStorage.setItem('okl.notice', 'You do not have access to Overtime & Requests.'); } catch(e) { /* ignore */ }
   toLandingKeepToken();
 }
 function meFromAuth(auth, scope){
@@ -77,16 +78,18 @@ function meFromAuth(auth, scope){
 // Access per page (migration 016): 'edit' | 'submit' | 'view' | undefined. Admins may do everything.
 function levelOf(scope){ return !S || !S.me ? undefined : (S.me.is_admin ? 'edit' : S.me.access[scope]); }
 // 11 Nov 2026: My approvals (and How to use) need only the console: the list is the person's own (the server asks only for a sign-in).
-// Requests (072): two pages you grant in Users (nobody has them by default). Which department, the SERVER decides
-// (okl_req_mine / okl_req_authorize).
-const PAGES = [["/overtime", "requests.overtime"], ["/requests", "requests.items"], ["/item", "requests.items"], ["/help", "requests"], ["/", "requests.items"]];
+// Requests (072): who may raise for which department is set in Users > Approvers and requesters (142: its requesters and
+// its manager open these two pages by themselves); the SERVER decides (okl_req_mine / okl_req_authorize).
+// 140 (16 Dec 2026): My approvals (a Department Manager approves overtime here when their department has no console of its own)
+// is open to anyone signed in; the SERVER decides what it shows. Overtime week moved to HR > Overtime (142): the old link redirects.
+const PAGES = [["/my-approvals", "self"], ["/overtime-week", "self"], ["/overtime", "requests.overtime"], ["/requests", "requests.items"], ["/item", "requests.items"], ["/help", "requests"], ["/", "requests.items"]];
 function pageOf(path){
   const p = String(path == null ? currentPath() : path).split('?')[0];
   const hit = PAGES.find(([pre]) => pre === '/' ? p === '/' : (p === pre || p.startsWith(pre + '/')));
   return hit ? hit[1] : 'requests.items';
 }
 const canSubmit = scope => ['submit', 'edit'].includes(levelOf(scope));
-function canOpen(path){ const sc = pageOf(path); return sc === 'requests' ? (canSubmit('requests.items') || canSubmit('requests.overtime')) : canSubmit(sc); }
+function canOpen(path){ const sc = pageOf(path); if (sc === 'self') return true; return sc === 'requests' ? (canSubmit('requests.items') || canSubmit('requests.overtime')) : canSubmit(sc); }
 
 const API_BASE = 'https://orangegroupsai.online';
 async function api(path, opts){
@@ -211,7 +214,8 @@ function matchRoute(path){
 /* ---------------- Navigation model ---------------- */
 function navModel(){
   return [
-    { title:'Requests', items:[
+    { title:'Mine', items:[ { path:'/my-approvals', label:'My approvals', icon:'check', count: () => oklWaiting.count('requests') } ] },
+    { title:'Overtime & Requests', items:[
       { path:'/requests', label:'Make a procurement request', icon:'box' },
       { path:'/overtime', label:'Submit overtime', icon:'users' },
     ] },
@@ -221,7 +225,7 @@ function navModel(){
 
 /* ---------------- Shell ---------------- */
 function allowedNav(){
-  return navModel().map(g => Object.assign({}, g, { items: g.items.filter(it => canOpen(it.path)) })).filter(g => g.items.length);
+  return navModel().map(g => Object.assign({}, g, { items: g.items.filter(it => canOpen(it.path) && !(it.hide && it.hide())) })).filter(g => g.items.length);
 }
 function renderShell(inner, meta){
   const path = currentPath().split('?')[0];
@@ -244,7 +248,7 @@ function renderShell(inner, meta){
         <button class="btn-icon hide-lg" style="color:var(--nav-text-dim)" onclick="document.body.classList.remove('nav-open')" aria-label="Close menu">${I.x}</button>
       </div>
       <div style="padding:0 16px 10px">
-        <div style="font-size:13px;font-weight:700;color:#fff;letter-spacing:.02em">Requests</div>
+        <div style="font-size:13px;font-weight:700;color:#fff;letter-spacing:.02em">Overtime &amp; Requests</div>
       </div>
       <div class="sidebar-scroll">${navHtml}</div>
       <!-- Home, My profile, Phone/Laptop and Sign out: the bar at the top right (shared.js) -->
@@ -344,7 +348,11 @@ window.addEventListener('hashchange', render);
     if (!getToken()){ rememberHere(); toLanding(); return; }
     try { await bootstrap(); }
     catch (e) { if (!getToken()) return; if (e && e.status === 403) { noAccess(); return; } rememberHere(); toLandingKeepToken(); return; }
-    if (!location.hash) location.hash = canSubmit('requests.items') ? '#/requests' : '#/overtime';
+    // "Request more" in a store (Production, Engineering spares) opened this console with its items: that department's form, filled in
+    const handed = window.oklRequests && oklRequests.take ? oklRequests.take() : null;
+    if (handed) { S.dept = handed.department; location.hash = '#/requests';
+                  setTimeout(() => toast('Request filled in', handed.department + ': check the quantity and send it for approval.', 'ok', 6000), 300); }
+    if (!location.hash) location.hash = canSubmit('requests.items') ? '#/requests' : canSubmit('requests.overtime') ? '#/overtime' : '#/my-approvals';
     render();
   } catch (err) {
     console.error(err);
@@ -354,8 +362,10 @@ window.addEventListener('hashchange', render);
 })();
 
 /* ============================================================
-   Requests (072, 15 Nov 2026): for everyone with a sign-in, whatever their department (HSE, Warehouse, ... have no console).
-   Make a procurement request and Submit overtime: the shared forms in ../requests.js, the same as in every console.
+   Overtime & Requests (072, 15 Nov 2026; renamed 16 Dec 2026): THE one place where procurement requests and overtime are raised,
+   for every department (Engineering with its store parts list too). The other consoles no longer carry these forms (user, 16 Dec 2026:
+   "Other department modules then do things that are specific to that department"). Who raises for which department: Users >
+   Approvers and requesters. The forms are the shared ones in ../requests.js.
    The old public request and overtime forms are closed; this page replaces them.
    ============================================================ */
 async function rqLoad(){
@@ -366,54 +376,75 @@ async function rqLoad(){
 }
 const RQ_STAGE = { manager: 'manager', plant_head: 'Plant Manager', hr: 'HR', engineering: 'Engineering Manager', operations: 'Operations Manager' };
 function viewRequest(kind){
-  if (!window.oklRequests) return { title:'Requests', crumb:'Requests', html: `<div class="card"><div class="card-b">${emptyState('alert', 'The forms did not load', 'Reload the page.')}</div></div>` };
+  if (!window.oklRequests) return { title:'Requests', crumb:'Overtime & Requests', html: `<div class="card"><div class="card-b">${emptyState('alert', 'The forms did not load', 'Reload the page.')}</div></div>` };
   if (!S.rq) { S.rq = 'loading'; rqLoad(); }
   const d = S.rq, ready = d && d !== 'loading' && !d.error;
-  if (!ready) return { title: oklRequests.TITLES[kind], crumb:'Requests', html: pageHead(oklRequests.TITLES[kind], '')
+  if (!ready) return { title: oklRequests.TITLES[kind], crumb:'Overtime & Requests', html: pageHead(oklRequests.TITLES[kind], '')
     + (d && d.error ? `<div class="notice warn">${I.alert}<div>${esc(d.error)}</div></div>` : `<div class="card"><div class="card-b small muted">Loading your department...</div></div>`) };
   const deps = (d.departments || []).filter(x => kind === 'overtime' ? x.overtime : x.item).map(x => x.name);
-  if (!deps.length) return { title: oklRequests.TITLES[kind], crumb:'Requests', html: pageHead(oklRequests.TITLES[kind], '')
+  if (!deps.length) return { title: oklRequests.TITLES[kind], crumb:'Overtime & Requests', html: pageHead(oklRequests.TITLES[kind], '')
     + `<div class="card"><div class="card-b">${emptyState('lock', kind === 'overtime' ? 'You may not submit overtime' : 'You may not make procurement requests',
-        (kind === 'item' && (d.departments || []).some(x => x.name === 'Engineering')) ? 'Engineering requests are made in the <a href="../engineering/#/requests">Engineering console</a>.'
-        : 'You can raise for your own department once HR has you on the staff list with your department. Ask an admin.')}</div></div>` };
+        'Procurement requests and overtime are raised by each department\'s requesters and its manager. An admin adds requesters in Users &gt; Approvers and requesters.')}</div></div>` };
   // the data loaded is for one department; the form may need another one (only one allowed: that one)
   let cur = deps.includes(d.department) ? d.department : '';
-  if (!cur && deps.length === 1) { S.dept = deps[0]; S.rq = 'loading'; rqLoad(); return { title: oklRequests.TITLES[kind], crumb:'Requests', html: pageHead(oklRequests.TITLES[kind], '') + '<div class="card"><div class="card-b small muted">Loading...</div></div>' }; }
+  if (!cur && deps.length === 1) { S.dept = deps[0]; S.rq = 'loading'; rqLoad(); return { title: oklRequests.TITLES[kind], crumb:'Overtime & Requests', html: pageHead(oklRequests.TITLES[kind], '') + '<div class="card"><div class="card-b small muted">Loading...</div></div>' }; }
   const rows = !cur ? [] : kind === 'overtime'
     ? (d.overtime || []).map(o => ({ date: o.work_date, day_type: o.day_type, name: o.name || o.enroll_id, start: o.start, end: o.end, hours: o.hours, duty: o.duty, submitted_by: o.submitted_by }))
     : (d.requisitions || []).map(b => ({ batch_id: b.batch_id, created_at: b.created_at, requester: b.requester, requirement_date: b.requirement_date, decided: b.status === 'processed',
         status: b.status === 'processed' ? 'Decided' : 'With the ' + (RQ_STAGE[b.stage] || b.stage || 'approver'),
         items: (b.items || []).map(i => ({ material: i.material, detail: i.detail, qty: i.qty, status: i.progress || i.status })) }));
   const pg = oklRequests.page(kind, {
-    api: API_BASE, department: cur, departments: deps, flow: 'dept', requester: (S.me && S.me.name) || d.me || '', icons: I,
+    // 16 Dec 2026: every department raises here; Engineering's form uses its store parts list and its own approval flow
+    // (Engineering Manager, Operations Manager, Plant Manager); Production's picks its store materials by code
+    api: API_BASE, department: cur, departments: deps, flow: d.flow || (/^engineering$/i.test(cur) ? 'engineering' : 'dept'), requester: (S.me && S.me.name) || d.me || '', icons: I,
+    parts: cur ? (d.parts || []) : [], store: cur ? (d.store || []) : [],
     people: cur ? (d.people || []) : [], toast,
     onDept: v => { S.dept = v; S.rq = null; render(); },
     onSent: () => { S.rq = null; render(); },
     recentTitle: kind === 'overtime' ? (cur + ', overtime in the last 31 days') : (cur + ', sent in the last 90 days'),
     lede: kind === 'overtime'
-      ? 'Overtime worked by your department\'s staff, to the HR overtime log. The HR Manager is told of the day\'s submissions at midday.'
-      : 'It goes to your department\'s approvers; you get the result by e-mail and can follow each line below (ordered, received, closed).'
-        + (deps.length > 1 ? '' : '') + ' Engineering requests (store parts list) are made in the <a href="../engineering/#/requests">Engineering console</a>.',
+      ? oklRequests.LEDE.overtime
+      : /^engineering$/i.test(cur) ? 'Engineering: pick a part from the store list and its details fill in, or type a new item and describe it. It goes to the Engineering Manager, the Operations Manager and the Plant Manager; you get the result by e-mail.'
+      : 'It goes to your department\'s approvers; you get the result by e-mail and can follow each line below (ordered, received, closed).',
   }, rows);
-  return { title: pg.title, crumb:'Requests', keepScroll: true, html: pageHead(pg.title, pg.lede) + pg.html, bind: pg.bind };
+  return { title: pg.title, crumb:'Overtime & Requests', keepScroll: true, html: pageHead(pg.title, pg.lede) + pg.html, bind: pg.bind };
 }
 route('/requests', () => viewRequest('item'));
 route('/overtime', () => viewRequest('overtime'));
 route('/item', () => viewRequest('item'));
 route('/', () => viewRequest('item'));
 
+/* ---- 140: My approvals (../waiting.js; overtime opens in place, ../overtime.js) ---- */
+function viewMyApprovals(){
+  const pg = oklWaiting.page('requests');
+  return { title:'My approvals', crumb:'Mine', keepScroll: true, html: pageHead('My approvals', 'What waits for you: overtime to approve for your department, and overtime of yours that was rejected. The number on the menu is this list.') + pg.html };
+}
+route('/my-approvals', viewMyApprovals);
+// 142: Overtime week moved to HR > Overtime (user, 16 Dec 2026); an old link opens it there
+route('/overtime-week', () => { location.replace('../employees/#/overtime/week' + (currentPath().includes('?') ? '?' + currentPath().split('?')[1] : '')); return { title:'Overtime week', crumb:'Overtime & Requests', html:'' }; });
+
 const RQ_HELP = [
   ['box', 'Make a procurement request', [
-    'Menu > <b>Make a procurement request</b>. You are the requester (your own name is filled in). If you may raise for more than one department, pick it first.',
+    'Menu > <b>Make a procurement request</b>. You are the requester (your own name is filled in). You can raise for the departments where you are a <b>requester</b> (or the manager); an admin sets these in Users &gt; Approvers and requesters. If you have more than one, pick the department first.',
     'Pick the date it is needed by, then each item: material, material type, brand and specification (optional), quantity and why it is needed. <b>Add another item</b> for more.',
+    '<b>Engineering</b>: type the SKU or the part name and pick it from the store list: its type, specification and brand fill in. A part not in the list: type it and give its brand and specification. It goes to the Engineering Manager, the Operations Manager, then the Plant Manager.',
+    '<b>Request more</b> on a material in the Production store, or on a part in the Engineering spares, opens this form with it filled in.',
     '<b>Needed by</b> must be at least 1 month from today. Each department can send at most <b>10 items a week</b> (Monday to Sunday); the form shows how many are left.',
     '<b>Send for approval</b>: your manager, then the plant manager approve; you get the result by e-mail.',
     'What you sent shows below the form, with where each line is: waiting for order, ordered (and when it is expected), partly received, or closed.']],
   ['users', 'Submit overtime', [
+    'Who: Only the department\'s <b>requesters</b> and its manager can (Users &gt; Approvers and requesters, kept by the administrator).',
     'Menu > <b>Submit overtime</b>. Pick the day (within the last 31 days); tick public holiday if it was one. Worked through the night? Tick <b>Night shift</b>: pick the day it started, the date of the next morning shows, and an end such as 06:00 counts into the next morning.',
     'Set the start and end time and tick everyone who worked those hours. Other hours or other work? <b>Add another group</b>.',
-    '<b>Submit overtime</b>: it goes into the HR overtime log; the HR Manager is told of the day\'s submissions at midday.',
-    'Made a mistake (wrong day, times or people)? Under the form, <b>Your submissions, last 7 days</b>: click <b>Correct</b>. It opens in the form the way you sent it: change the day or the groups, tick someone to add them, untick to remove, say what was wrong and <b>Save correction</b>. You can do this for 7 days after sending; after that, ask HR. If HR had already confirmed it, the changed lines go back to HR to confirm.']],
+    'Type the <b>Work done</b> and add <b>at least one picture of the work</b> for every group (up to 3): <b>Take photo</b> opens the camera on a phone, <b>Choose picture</b> takes one from the gallery or the computer.',
+    '<b>Submit overtime</b>: your Department Manager is e-mailed at once and approves it; then HR approves it. Only approved overtime counts. Under the form you see where each submission is.',
+    'Someone rejected? You see it in <b>My approvals</b> under <b>Returned to you</b>, with the reason. Submit them again if it was a mistake.',
+    'Made a mistake (wrong day, times, people or picture)? Under the form, <b>Your submissions, last 7 days</b>: click <b>Correct</b>. It opens in the form the way you sent it: change it, say what was wrong and <b>Save correction</b>. You can do this for 7 days after sending; after that, ask HR. Changed lines go back to the manager to approve.']],
+  ['check', 'Approve overtime (Department Managers)', [
+    'When someone in your department submits overtime you get an e-mail. Open <b>My approvals</b> (the first menu item, in your console or here in Overtime &amp; Requests): the submission is under <b>To approve</b>.',
+    'Click <b>Review</b>: you see each line of work with its pictures (click a picture to see it big) and everyone on it.',
+    'Someone did not work? Click <b>Reject</b> beside the name and say why. Then click <b>Approve all</b> (or <b>Approve N, reject N</b>). Rejected people are taken off and the submitter is told.',
+    'After you approve, it goes to HR. HR never sees overtime you have not approved.']],
   ['info', 'Signing in', [
     'Sign in on the home page with your work e-mail <b>or your staff number</b>, and your PIN. The first PIN comes from the admin; you then choose your own.',
     'The old request and overtime forms (links without a sign-in) are closed: everything is sent from here, under your own name.']],
@@ -429,7 +460,7 @@ const RQ_HELP = [
     'The app opens the same console: you still sign in, and everything comes fresh from the server. Engineering staff who use maintenance-call alerts install it from the Engineering page.']],
 ];
 // How to use shows a card only to people who can open its page; `true` = everyone here (workflow/tests/help_cards_test.js)
-const RQ_HELP_PAGE = { 'Install as an app': true, 'Make a procurement request': '/requests', 'Submit overtime': '/overtime', 'Signing in': true, 'Phone or laptop': true, 'Suggestions': true };
+const RQ_HELP_PAGE = { 'Install as an app': true, 'Make a procurement request': '/requests', 'Submit overtime': '/overtime', 'Approve overtime (Department Managers)': true, 'Signing in': true, 'Phone or laptop': true, 'Suggestions': true };
 const RQ_HELP_MINE = () => RQ_HELP.filter(h => { const g = RQ_HELP_PAGE[h[1]]; return g === true || (!!g && canOpen(g)); });
 function viewRqHelp(){
   return { title:'How to use', crumb:'Help', html: pageHead('How to use', 'The short version of each task.')
@@ -438,5 +469,5 @@ function viewRqHelp(){
 }
 route('/help', viewRqHelp);
 
-// the orange number beside a menu item (the same look everywhere; nothing counts here yet)
+// the orange number beside a menu item (the same look everywhere)
 function waitBadge(n){ return n ? `<span class="nav-count" style="margin-left:auto;min-width:20px;padding:1px 7px;border-radius:10px;background:var(--brand);color:#fff;font-size:11px;font-weight:700;text-align:center">${n > 99 ? '99+' : n}</span>` : ''; }

@@ -2,7 +2,7 @@
   "id": "/",
   "name": "OKL Console",
   "short_name": "OKL",
-  "description": "Orange Kalbe Limited console: QSync, Engineering, HR, Procurement, Production and Requests.",
+  "description": "Orange Kalbe Limited console: QSync, Engineering, HR, Procurement, Production and Overtime & Requests.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

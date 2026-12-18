@@ -168,7 +168,7 @@ function meFromAuth(auth, scope){
 function hasSignoff(role){ return !!(S && S.me && (S.me.is_admin || (S.me.signoff || []).includes('signoff.' + role))); }
 // Access per page (migration 022): 'edit' | 'submit' | 'view' | undefined. Admins may do everything.
 function levelOf(scope){ return !S || !S.me ? undefined : (S.me.is_admin ? 'edit' : S.me.access[scope]); }
-const PAGES = [['/review', 'qsync.review'], ['/backups', 'qsync.backups'], ['/lab/oos', 'qsync.oos'], ['/lab/master', 'qsync.master'], ['/lab', 'qsync.lab'], ['/dept', 'qsync.dept'],
+const PAGES = [['/review', 'qsync.review'], ['/backups', 'qsync.backups'], ['/lab/oos', 'qsync.oos'], ['/lab/master', 'qsync.master'], ['/lab', 'qsync.lab'], ['/dept', 'qsync'],
   ['/reports', 'qsync.reports'], ['/apqr', 'qsync.apqr'], ['/products', 'qsync.master'],
   ['/new', 'qsync.requests'], ['/requests', 'qsync.requests'], ['/sheet', 'qsync.requests'], ['/audit', 'qsync.requests']];   // route prefix -> page, first match wins
 function pageOf(path){
@@ -370,10 +370,6 @@ function navModel(){
       { path:'/requests', label:'All Requests', icon:'layers' },
       { path:'/reports', label:'Reports and Trends', icon:'chart' },
       { path:'/apqr', label:'Annual product review', icon:'doc' },
-    ]},
-    { title:'Department requests', items:[
-      { path:'/dept/procurement', label:'Make a procurement request', icon:'box' },
-      { path:'/dept/overtime', label:'Submit overtime', icon:'clock' },
     ]},
     { title:'Administration', items:[
       { path:'/lab/master', label:'Lab master data', icon:'settings' },
@@ -790,6 +786,13 @@ function viewSheet(id){
   };
 }
 
+// 148: the unit is a choice of the units that fit the product and stage (testrequest.js oklUnitsFor; the server checks the same)
+function qfUnit(r){
+  const us = (window.oklUnitsFor ? window.oklUnitsFor(PRODUCTS_META[r.productName], r.stage) : []), cur = String(r.batchSizeUnit || '').toLowerCase();
+  const list = us.length ? us : [cur].filter(Boolean);
+  return `<div class="field"><label for="qf_batch_size_unit">Batch size unit</label><select class="inp" id="qf_batch_size_unit" data-qf="batch_size_unit">
+    ${list.length > 1 && !list.includes(cur) ? '<option value="">Choose</option>' : ''}${list.map(u => `<option ${u === cur || (list.length === 1) ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></div>`;
+}
 // 126: the QA Supervisor corrects a request QC returned: batch details only (never product or stage), then QC again; before receipt also Reject (to IPQA)
 function qaFixRequest(id){
   const r = reqById(id); if (!r) return;
@@ -801,13 +804,13 @@ function qaFixRequest(id){
     meaning: 'You sign as the QA Supervisor. Every change is kept in the history with the old value, the new value and your comment.',
     body: `<div class="notice warn" style="margin-bottom:12px">${I.info} <span><b>QC says:</b> <i>${esc(ret.comment || '')}</i></span></div>
       <div class="hint" style="margin-bottom:12px">${I.alert}<span><b>Cross-check every item</b> against the batch documents before you sign: batch number, batch size and unit, manufacturing and expiry dates, and the tests required. Product and stage cannot change here (a wrong product or stage is voided and raised again).</span></div>
-      <div class="grid g2">${f('batch_no', 'Batch number', r.batchNo)}${f('batch_size', 'Batch size', r.batchSize)}${f('batch_size_unit', 'Batch size unit', r.batchSizeUnit)}
+      <div class="grid g2">${f('batch_no', 'Batch number', r.batchNo)}${f('batch_size', 'Batch size (a number)', r.batchSize)}${qfUnit(r)}
         ${f('mfg_date', 'Mfg date (as on the batch record)', r.mfgMonth)}${f('exp_date', 'Exp date (as on the batch record)', r.expMonth)}${f('test_required', 'Tests required', r.testRequired)}</div>
       <div class="field"><label for="qfCom">What you checked or corrected (needed)</label><textarea class="inp" id="qfCom" rows="2"></textarea></div>`,
     submit: async ({ password, wrap, alternate }) => {
       const comment = $('#qfCom', wrap).value.trim();
       if (!comment) throw new Error(alternate ? 'Say why it goes back to IPQA.' : 'Write what you checked or corrected.');
-      const fields = {}; $$('[data-qf]', wrap).forEach(x => { fields[x.dataset.qf] = x.value.trim(); });
+      const fields = {}; $$('[data-qf]', wrap).forEach(x => { fields[x.dataset.qf] = x.dataset.qf === 'batch_size' ? x.value.replace(/[\s,]/g, '') : x.value.trim(); });
       await api('/webhook/qsync/lab/api/return/qa-fix', { method: 'POST', body: { request_id: id, password, action: alternate ? 'reject' : 'resend', fields, comment } });
       toast(alternate ? 'Rejected to IPQA' : 'Sent to QC again', r.requestNo, 'ok');
       if (typeof labClear === 'function') labClear();
@@ -1023,8 +1026,8 @@ function viewProducts(){
     title:'Products and specifications', crumb:'Administration',
     html: `
     ${pageHead('Products and specifications',
-      'Acceptance criteria used to build the live IPQA testing form. A new product or a change is started by a QC or QA Supervisor, reviewed by the QC Manager and approved by the QA Manager; it takes effect on the next IPQA form load once approved. An optional check may be left blank on the IPQA sheet (saved as Not tested).',
-      isStarter() ? `<button class="btn btn-primary" onclick="productDialog()">${I.plus} New product</button>` : '')}
+      'Acceptance criteria used to build the live IPQA testing form. A new product or a change is started by the QA Supervisor and approved by the QA Manager; it takes effect on the next IPQA form load once approved. An optional check may be left blank on the IPQA sheet (saved as Not tested).',
+      isProductStarter() ? `<button class="btn btn-primary" onclick="productDialog()">${I.plus} New product</button>` : '')}
     <div class="card">
       <div class="card-b filter-bar" style="border-bottom:1px solid var(--line-2);padding:14px 18px">
         <div class="row" style="gap:10px">
@@ -1071,7 +1074,7 @@ function viewProductDetail(id){
           </div>
           <div class="row" style="margin-top:16px;align-items:center;gap:12px;padding-top:14px;border-top:1px solid var(--line-2)">
             <div class="kv-item" style="flex:1"><div class="k">Shelf life</div><div class="v">${p.shelfLifeMonths} months</div></div>
-            ${isStarter() ? `<button class="btn btn-ghost btn-sm" onclick="editShelfLife(${p.id})">${I.edit} Request change</button>` : ''}
+            ${isProductStarter() ? `<button class="btn btn-ghost btn-sm" onclick="editShelfLife(${p.id})">${I.edit} Request change</button>` : ''}
           </div>
         </div>
       </div>
@@ -1086,7 +1089,7 @@ function viewProductDetail(id){
               <td class="small" data-label="Acceptance criteria">${esc(s.specText || (s.specMin!=null && s.specMax!=null ? `${s.specMin} - ${s.specMax}${s.unit?' '+s.unit:''}` : '--'))}</td>
               <td data-label="Type"><span class="chip">${s.specText ? 'Complies / Does not' : 'Numeric'}</span></td>
               <td data-label="On the IPQA sheet">${s.optional ? '<span class="badge b-warn">Optional</span>' : '<span class="small muted">Required</span>'}</td>
-              <td style="text-align:right">${isStarter() ? `<button class="btn btn-ghost btn-sm" onclick='editSpec(${s.id})'>${I.edit} Request change</button>` : '<span class="tiny muted">View only</span>'}</td>
+              <td style="text-align:right">${isProductStarter() ? `<button class="btn btn-ghost btn-sm" onclick='editSpec(${s.id})'>${I.edit} Request change</button>` : '<span class="tiny muted">View only</span>'}</td>
             </tr>`).join('') : `<tr><td colspan="5" class="muted" style="padding:16px">No parameters imported for this stage.</td></tr>`}</tbody>
           </table></div>
         </div>`;
@@ -1100,8 +1103,8 @@ function editSpec(specId){
   if (!found) return;
   const s = found.s, p = found.p, numeric = !s.specText;
   signDialog({
-    title:`Change ${s.parameterName}`, sub:`${p.name} - ${s.stage}. The QC Manager reviews it, then the QA Manager approves it.`, ok:'Sign and send',
-    meaning:`You start this change as ${starterTitle()}. Nothing changes until the QA Manager approves.`,
+    title:`Change ${s.parameterName}`, sub:`${p.name} - ${s.stage}. The QA Manager approves it.`, ok:'Sign and send',
+    meaning:`You start this change as ${starterTitle('product')}. Nothing changes until the QA Manager approves.`,
     body:`${numeric ? `<div class="grid g2">
         <div class="field"><label for="spMin">Lower limit</label><div class="inp-group"><input class="inp" id="spMin" value="${s.specMin ?? ''}" inputmode="decimal"><div class="addon">${esc(s.unit||'')}</div></div></div>
         <div class="field"><label for="spMax">Upper limit</label><div class="inp-group"><input class="inp" id="spMax" value="${s.specMax ?? ''}" inputmode="decimal"><div class="addon">${esc(s.unit||'')}</div></div></div></div>`
@@ -1119,7 +1122,7 @@ function editSpec(specId){
         ch.spec_min = min; ch.spec_max = max;
       }
       await labPost('/change/submit', { kind:'product', action:'edit', target_id:p.id, reason, password, payload:{ spec_changes:[ch] } });
-      toast('Sent to the QC Manager', esc(p.name)+' - '+esc(s.parameterName), 'ok');
+      toast('Sent to the QA Manager', esc(p.name)+' - '+esc(s.parameterName), 'ok');
     }
   });
 }
@@ -1127,15 +1130,15 @@ function editShelfLife(productId){
   const p = S.products.find(x => x.id === productId);
   if (!p) return;
   signDialog({
-    title:`Change shelf life - ${p.name}`, sub:'Used to calculate Exp Date on new test requests. The QC Manager reviews it, then the QA Manager approves it.', ok:'Sign and send',
-    meaning:`You start this change as ${starterTitle()}. The shelf life stays as it is until the QA Manager approves.`,
+    title:`Change shelf life - ${p.name}`, sub:'Used to calculate Exp Date on new test requests. The QA Manager approves it.', ok:'Sign and send',
+    meaning:`You start this change as ${starterTitle('product')}. The shelf life stays as it is until the QA Manager approves.`,
     body:`<div class="field"><label for="slMonths">Shelf life (months)</label><input class="inp" id="slMonths" value="${p.shelfLifeMonths}" inputmode="numeric"></div>`,
     reason:'Why is this needed?', reasonRequired:true,
     submit: async ({ password, reason, wrap }) => {
       const months = parseInt($('#slMonths',wrap).value, 10);
       if (!Number.isFinite(months) || months <= 0) throw new Error('Enter a whole number of months greater than zero.');
       await labPost('/change/submit', { kind:'product', action:'edit', target_id:productId, reason, password, payload:{ shelf_life_months:months } });
-      toast('Sent to the QC Manager', esc(p.name), 'ok');
+      toast('Sent to the QA Manager', esc(p.name), 'ok');
     }
   });
 }
@@ -1278,6 +1281,7 @@ route('/reports', () => viewReports());
 route('/products', () => { mdTab = 'products'; mdProduct = null; go('/lab/master'); return labWait('Lab master data', 'Administration'); });
 route('/products/:id', p => { mdTab = 'products'; mdProduct = Number(p.id); go('/lab/master'); return labWait('Lab master data', 'Administration'); });
 route('/audit', () => viewAudit());
+
 
 // the orange number beside a menu item (the same look everywhere)
 function waitBadge(n){ return n ? `<span class="nav-count" title="${n} waiting for you" style="margin-left:auto;min-width:20px;padding:1px 7px;border-radius:10px;background:var(--brand);color:#fff;font-size:11px;font-weight:700;text-align:center">${n > 99 ? '99+' : n}</span>` : ''; }

@@ -5,7 +5,7 @@
      oklWaiting.count(module)      the number for the menu (0 until loaded; asks for a refresh now and then)
      oklWaiting.page(module)       { html } the My approvals page body (loading / error / the four sections)
      oklWaiting.refresh(module)    load again now
-   A console passes its own name ('engineering', 'qsync', 'employees', 'procurement', 'production'). When the numbers change,
+   A console passes its own name ('engineering', 'qsync', 'employees', 'procurement', 'production', 'requests'). Overtime (140) opens in place. When the numbers change,
    the console's own render() is called (unless a dialog is open). */
 (function () {
   'use strict';
@@ -67,15 +67,36 @@
         ${list.map(i => `<div class="row between" style="gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line-2);flex-wrap:nowrap">
           <div style="min-width:0"><div><span class="badge b-slate" style="margin-right:6px">${esc(i.kind)}</span><span class="strong">${esc(i.title)}</span>${i.overdue && b[0] !== 'overdue' ? ' <span class="badge b-danger">Overdue</span>' : ''}</div>
             <div class="small muted" style="margin-top:3px">${esc(i.detail || '')}${i.who ? ' · ' + esc(i.who) : ''}${i.since ? ' · ' + esc(ago(i.since)) : ''}</div></div>
-          <a class="btn btn-primary btn-sm" style="flex:0 0 auto" href="${esc(href(i.link))}">Open</a></div>`).join('')}</div></div>`;
+          ${i.ot_batch && window.oklOt ? `<button type="button" class="btn ${i.bucket === 'approve' ? 'btn-primary' : 'btn-ghost'} btn-sm" style="flex:0 0 auto" data-otw-open="${esc(i.ot_batch)}" data-otw-stage="${esc(i.ot_stage || 'view')}">${OPEN.has(i.ot_batch) ? 'Close' : i.bucket === 'approve' ? 'Review' : 'View'}</button>`
+            : `<a class="btn btn-primary btn-sm" style="flex:0 0 auto" href="${esc(href(i.link))}">Open</a>`}</div>
+          ${i.ot_batch && OPEN.has(i.ot_batch) ? `<div data-otw-box="${esc(i.ot_batch)}" data-otw-stage="${esc(i.ot_stage || 'view')}" style="padding:4px 0 12px;border-bottom:1px solid var(--line-2)"></div>` : ''}`).join('')}</div></div>`;
     };
+    setTimeout(fillOpen, 0);   // the console puts the page in first
     return { html: chips + BUCKETS.map(sec).join('') };
   }
+
+  // 140: overtime opens here, in My approvals: the work lines, their pictures and the people; approve or reject (overtime.js)
+  const OPEN = new Set();
+  function fillOpen() {
+    document.querySelectorAll('[data-otw-box]').forEach(b => { if (!b.dataset.filled && window.oklOt) { b.dataset.filled = '1';
+      window.oklOt.review(b, b.dataset.otwBox, b.dataset.otwStage, j => { OPEN.delete(b.dataset.otwBox);
+        const t = document.getElementById('toasts');
+        if (t) { const e = document.createElement('div'); e.className = 'toast ok'; e.innerHTML = '<div><div class="tt">Overtime decided</div><div class="tm">' + esc((j.approved || 0) + ' approved' + (j.rejected ? ', ' + j.rejected + ' rejected' : '') + (j.also_hr ? ' (HR approval too)' : '')) + '</div></div>'; t.appendChild(e); setTimeout(() => e.remove(), 6000); }
+        Object.keys(C).forEach(m => load(m)); }); } });
+  }
+  document.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('[data-otw-open]'); if (!b) return;
+    const id = b.dataset.otwOpen; if (OPEN.has(id)) OPEN.delete(id); else OPEN.add(id);
+    if (typeof window.render === 'function') window.render();
+  });
 
   // how many items of one kind (e.g. 'Overtime') wait: for a tab or a menu item of that page
   function kindCount(module, kind) { count(module); const c = C[module]; return c && c.data ? (c.data.items || []).filter(i => i.kind === kind && i.bucket === 'approve').length : 0; }
 
-  window.oklWaiting = { count, kindCount, page, refresh: m => load(m), load };
+  // a yes/no the server sends with the list (140: 'ot_week' = may open Overtime week)
+  function flag(module, key) { count(module); const c = C[module]; return !!(c && c.data && c.data[key]); }
+
+  window.oklWaiting = { count, kindCount, flag, page, refresh: m => load(m), load };
   // keep the number fresh while a console is open
   setInterval(() => Object.keys(C).forEach(m => { if (!document.hidden) load(m); }), 90000);
 })();

@@ -188,6 +188,7 @@ function stLeftCell(x){
   return `<span class="wl-${c}">${esc(x.weeks_left)}</span>`;
 }
 function viewStore(){
+  if (window.oklRequests && oklRequests.mayRaise) oklRequests.mayRaise('Production', { redraw: () => {} });   // asked once: "Request more" on a material
   if (!ST.data) { stLoad(); return stWait('/store'); }
   const R = stRules(), all = stItems().filter(x => x.active), rows = stFiltered(), mark = window.oklRequestMark ? window.oklRequestMark() : null;
   const n = s => all.filter(x => x.status === s).length;
@@ -315,8 +316,8 @@ function stOpen(code){
       ${isNew ? '' : `<label class="row small" style="gap:6px"><input type="checkbox" id="stActive" ${v.active ? 'checked' : ''} ${dis}> In use (untick to switch the material off)</label>`}
       <div class="field"><label for="stNotes">Notes</label><textarea class="inp" id="stNotes" rows="2" maxlength="500" ${dis}>${esc(v.notes || '')}</textarea></div>
       <div class="err-msg hide" data-err="stName" style="margin-top:8px"></div></form>`,
-    footer: (!isNew && canEdit ? `<button class="btn btn-ghost" data-req>${I.box} Request more</button>${stCanReceive() ? `<button class="btn btn-ghost" data-rcv>${I.arrowDown} Receive</button>` : ''}${stCanIssue() ? `<button class="btn btn-ghost" data-iss>${I.arrowUp} Issue</button>` : ''}` : '')
-      + (!isNew && !canEdit && canOpen('/requests') ? `<button class="btn btn-ghost" data-req>${I.box} Request more</button>` : '')
+    footer: (!isNew && stCanAsk() ? `<button class="btn btn-ghost" data-req>${I.box} Request more</button>` : '')
+      + (!isNew && canEdit ? `${stCanReceive() ? `<button class="btn btn-ghost" data-rcv>${I.arrowDown} Receive</button>` : ''}${stCanIssue() ? `<button class="btn btn-ghost" data-iss>${I.arrowUp} Issue</button>` : ''}` : '')
       + (canEdit ? `<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" data-save>${I.check} ${isNew ? 'Add material' : 'Save'}</button>` : `<button class="btn btn-ghost" data-close>Close</button>`),
     onMount: (w, close) => {
       stUsedBind(w, 'stU', m => setErr('stName', m, w));
@@ -347,16 +348,16 @@ function stOpen(code){
   });
 }
 
-/* ---- Request more: the Production request form, filled in with the code and the order quantity */
+/* ---- Request more: the Production request form in Overtime & Requests (16 Dec 2026: the forms live only there), filled in with
+   the code and the order quantity. Shown to Production's requesters and its manager (Users > Approvers and requesters). */
+function stCanAsk(){ return !!(window.oklRequests && oklRequests.mayRaise && oklRequests.mayRaise('Production', { redraw: () => {} }) === true); }
 function stRequestMore(code){
   const x = stByCode(code); if (!x || !window.oklRequests) return;
   const U = oklRequests.UNIT_OF_STORE || {};
   const spec = [x.name, x.part_number ? 'P/N ' + x.part_number : ''].filter(Boolean).join(', ');   // 077: brand and specification are separate
-  oklRequests.prefill('Production', [{ part: stLabel(x), spec, auto_spec: spec, brand: x.brand || '', auto_brand: x.brand || '',
+  oklRequests.handOff('Production', [{ part: stLabel(x), spec, auto_spec: spec, brand: x.brand || '', auto_brand: x.brand || '',
     type: 'Consumable', auto_type: 'Consumable', unit: U[x.unit] || 'Pieces', qty: String(+x.order_qty || ''),
     purpose: 'Store: ' + (x.stock_known ? stNum(x.stock) + ' ' + x.unit + ' left' : 'stock not known') + (x.weeks_left != null ? ', about ' + x.weeks_left + ' weeks' : '') + ' (' + x.status + ')' }]);
-  go('/requests');
-  toast('Request filled in', x.code + ': check the quantity and send it for approval.', 'ok', 6000);
 }
 // the store list for the request form (app.js's rqCfg): materials picked by code there
 function stStoreForRequests(){

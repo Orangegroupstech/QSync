@@ -683,6 +683,7 @@ input.inp,select.inp,textarea.inp{border-color:#9FAEA4}
 
 /* QC laboratory (lab.js) */
 .lab-areas{display:flex;flex-wrap:wrap;gap:6px}
+.inp[data-auto]{background:var(--info-bg);border-color:var(--info-line)}   /* Phase D: sample weight filled from another API */
 .lab-areas .inp{width:118px;padding:7px 9px}
 .lab-units{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px}
 .lab-unit .inp{width:100%;padding:7px 9px;margin:3px 0}
@@ -715,15 +716,11 @@ th.th-sort{cursor:pointer;user-select:none;white-space:nowrap}
 th.th-sort .arr{opacity:.55;font-size:11px;margin-left:3px}
 
 /* 135: Certificate of Analysis and Batch Release Certificate (laid out like the paper forms; Times on paper) */
-.sheet.cert{font-family:'Times New Roman',Times,serif;max-width:820px;margin:0 auto}
-.cert-head{display:flex;align-items:center;gap:14px;border-bottom:2px solid #2e7d32;padding-bottom:8px}
-.cert-logo{width:64px;height:auto}
-.cert-co{flex:1}
-.cert-name{font-size:22px;font-weight:700;color:#111}
-.cert-addr{font-size:11.5px}
-.cert-docno{font-size:10.5px;font-family:var(--mono);color:#555;align-self:flex-start}
-.cert-title{font-size:15px;font-weight:700;text-align:center;letter-spacing:.04em;margin:12px 0 10px;text-decoration:underline}
-.sheet.cert table th,.sheet.cert table td{border:1px solid #333;font-size:12.5px;text-transform:none;letter-spacing:0;padding:5px 8px}
+/* certificates (135; 141: printed on the letterhead paper and signed by hand: no logo, address or tagline; space left at the top and bottom) */
+.sheet.cert{font-family:'Times New Roman',Times,serif;max-width:820px;margin:0 auto;color:#111}
+.cert-title{font-size:15px;font-weight:700;text-align:center;letter-spacing:.04em;margin:4px 0 14px;text-decoration:underline}
+.cert-title.brc{font-size:16px;text-decoration:none;border:1px solid #333;padding:4px 0}
+.sheet.cert table th,.sheet.cert table td{border:1px solid #333;font-size:12.5px;text-transform:none;letter-spacing:0;padding:5px 8px;color:#111}
 .sheet.cert table th{background:#fff;font-weight:700;font-size:12.5px;width:150px}
 .sheet.cert table.cert-res th{width:auto;text-align:left}
 .sheet.cert .cert-sr{width:44px;text-align:center}
@@ -731,15 +728,70 @@ th.th-sort .arr{opacity:.55;font-size:11px;margin-left:3px}
 .cert-text{font-size:13.5px;line-height:1.75;text-align:justify}
 .cert-remark{font-size:13px;margin:6px 0 16px}
 .cert-signs{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:22px}
+.cert-signs.brc{margin-top:34px;text-align:center}
 .cert-sign{font-size:12.5px}
 .cert-sign-l{font-weight:700}
-.cert-sign-r{font-weight:700;margin-bottom:10px}
-.cert-signed{font-size:12.5px;font-weight:700;border-bottom:1px solid #333;padding-bottom:4px;margin-bottom:4px}
-.cert-signed .tiny{font-weight:400;color:#444}
-.cert-unsigned{font-style:italic;color:#a33}
-.cert-line{margin-top:18px;white-space:nowrap}
-.cert-state{margin-top:22px;border-top:1px dashed #999;padding-top:8px;font-size:11px;color:#333}
-.cert-foot{margin-top:10px;font-size:10.5px;color:#555}
-.cert-foot.brc{border-top:1px solid #333;text-align:center;font-weight:700;font-size:12.5px;color:#111;margin-top:40px;padding-top:4px}
-.cert-tag{margin-top:26px;border-top:2px solid #2e7d32;padding-top:6px;text-align:center;font-style:italic;font-size:13px}
-@media print{ .cert-signs{grid-template-columns:repeat(3,1fr) !important} .sheet.cert{max-width:none} }
+.cert-sign-r{font-weight:700}
+.cert-line{margin-top:30px;white-space:nowrap;overflow:hidden}
+.cert-sd{font-weight:700}
+.cert-foot.brc{border-top:1px solid #333;text-align:center;font-weight:700;font-size:12.5px;color:#111;margin-top:60px;padding-top:4px}
+@page certlh{size:A4;margin:45mm 15mm 20mm 15mm}
+@media print{
+  .sheet.cert{max-width:none;page:certlh}
+  .cert-signs{grid-template-columns:repeat(3,1fr) !important}
+  .sheet.cert table th,.sheet.cert table td{border:1px solid #333 !important;color:#111 !important;padding:5px 8px !important;font-size:12.5px !important}
+  .sheet.cert table th{background:#fff !important;text-transform:none !important;letter-spacing:0 !important}
+}
+
+/* 145 (Phase E, 17 Dec 2026): documents on A4 pages with the SOP annexure heading (annexDoc / annexPaginate in lab.js).
+   A page is 186 x 272 mm of content: A4 less the 12 mm print margins (1 mm spare for rounding). */
+.annex-doc{overflow-x:auto;padding-bottom:4px}
+.annex-src{width:186mm}
+.annex-page{width:186mm;height:272mm;padding:12mm;margin:0 auto 18px;background:#fff;color:#111;box-shadow:0 1px 4px rgba(0,0,0,.18),0 0 0 1px #E3E7E5;
+  display:flex;flex-direction:column;box-sizing:content-box}
+.annex-page *,.annex-src *{color:#111}
+.annex-body{flex:1;overflow:hidden;min-height:0}
+.annex-page .annex-body,.annex-src{font-size:12px;line-height:1.45}
+table.annex-head{width:100%;border-collapse:collapse;margin:0 0 14px;font-family:'Times New Roman',Times,serif;table-layout:fixed}
+table.annex-head td{border:1px solid #111;padding:3px 7px;vertical-align:middle;font-size:12pt;text-transform:none;letter-spacing:0;background:#fff}
+table.annex-head .ah-logo{text-align:center;padding:2px}
+table.annex-head .ah-logo img{height:38px;width:auto;display:inline-block}
+table.annex-head .ah-co{font-weight:700;font-size:16pt;text-align:center}
+table.annex-head .ah-k{font-weight:700;font-size:10pt;white-space:nowrap}
+table.annex-head .ah-tk{font-size:12pt}
+table.annex-head .ah-v{font-size:10pt}
+table.annex-head .ah-title{font-weight:700;font-size:12pt;text-align:center}
+.annex-body table:not(.annex-head),.annex-src table:not(.annex-head){width:100%;border-collapse:collapse;font-size:11px;margin-bottom:10px}
+.annex-body table:not(.annex-head) th,.annex-body table:not(.annex-head) td,.annex-src table:not(.annex-head) th,.annex-src table:not(.annex-head) td{border:1px solid #9AA19D;padding:4px 7px;text-align:left;vertical-align:top}
+.annex-body table:not(.annex-head) th,.annex-src table:not(.annex-head) th{background:#F2F5F3;font-weight:700}
+.annex-body h2,.annex-src h2{font-size:16px;margin:0 0 2px;text-align:center}
+.annex-body h4,.annex-src h4{font-size:12px;text-transform:uppercase;letter-spacing:.05em;margin:12px 0 5px;border-bottom:1.5px solid #111;padding-bottom:2px}
+.annex-body p,.annex-src p{margin:0 0 6px}
+.annex-body .tiny,.annex-src .tiny{font-size:10px;color:#444}
+.annex-body .mono,.annex-src .mono{font-family:var(--mono);font-size:10px;word-break:break-all}
+.ann-result{border:2px solid #14532D;background:#ECF6F0;padding:7px 10px;margin:8px 0 4px;font-size:12.5px}
+.ann-result.bad{border-color:#B3261E;background:#FDECEA}
+.ann-signs{display:grid;grid-template-columns:1.3fr 1.3fr 1fr;gap:0;border:1px solid #111;margin-top:6px}
+.ann-signs > div{border-left:1px solid #111;padding:5px 8px;min-height:58px;font-size:11px;font-weight:700}
+.ann-signs > div:first-child{border-left:0}
+@page annex{size:A4;margin:12mm}
+@media print{
+  .annex-doc{overflow:visible;padding:0}
+  .annex-page{page:annex;padding:0;margin:0;box-shadow:none;break-after:page;page-break-after:always}
+  .annex-page:last-child{break-after:auto;page-break-after:auto}
+  .annex-body table:not(.annex-head) th{background:#F2F5F3 !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .ann-result{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+@media (max-width:860px){ .annex-page{margin-left:0} }
+
+/* Phase F (18 Dec 2026): the Analysis Report as Annexure-01 - the annexure heading in the repeating table head, page numbers at the foot */
+.sheet.sheet-annex table.report-frame > thead table.annex-head{margin-bottom:12px}
+.sheet.sheet-annex table.annex-head td{border:1px solid #111 !important;padding:3px 7px !important;vertical-align:middle;background:#fff !important;text-transform:none;letter-spacing:0;color:#111}
+.sheet.sheet-annex table.annex-head .ah-k{font-size:10pt !important;font-weight:700}
+.sheet.sheet-annex table.annex-head .ah-v{font-size:10pt !important}
+.sheet.sheet-annex table.annex-head .ah-co{font-size:16pt !important;font-weight:700;text-align:center}
+.sheet.sheet-annex table.annex-head .ah-title,.sheet.sheet-annex table.annex-head .ah-tk{font-size:12pt !important;font-weight:700}
+.sheet.sheet-annex table.annex-head .ah-title{text-align:center}
+.sheet.sheet-annex table.annex-head .ah-logo{text-align:center;padding:2px !important}
+@page a1report{size:A4;margin:12mm 12mm 14mm;@bottom-right{content:"Page " counter(page) " of " counter(pages);font:10px 'Times New Roman',Times,serif;color:#111}}
+@media print{ .sheet.sheet-annex{page:a1report} }

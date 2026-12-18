@@ -170,16 +170,16 @@ function viewTkOutput(){
       + notice + form
       + (can ? `<div class="row" style="gap:8px;margin:12px 0 22px"><button class="btn btn-primary" id="tkOutSave" ${TK.busy ? 'disabled' : ''}>Save ${esc(tkDay(d.day))}</button>
           <span class="small muted">${tkInfo('A brand left empty (no output, no downtime) is not sent and keeps what it has.\nSaving a brand replaces its output and downtime for the day.')}</span></div>` : '')
-      + `<div class="card" id="evidence"><div class="card-h"><div><h3>Release evidence (Mintacid) ${tkInfo('The Batch Release Certificate, PDF or picture, for one or more batches. QSync shows it on those batches.\nFinal once submitted; kept for 14 days.')}</h3>
+      + `<div class="card" id="evidence"><div class="card-h"><div><h3>Release evidence (Mintacid) ${tkInfo('The Batch Release Certificate, PDF or picture, for one or more batches. QSync shows it on those batches.\nFinal once submitted; kept (not deleted).')}</h3>
           <div class="sub">Separate from the output above: submit either on its own.</div></div></div><div class="card-b">
           ${can ? `<div class="grid g2" style="gap:12px">
             <div class="field"><label>File (PDF, JPG or PNG, up to 10 MB)</label><input class="inp" type="file" id="tkEvFile" accept="application/pdf,image/jpeg,image/png"></div>
             <div class="field"><label>Batch numbers</label><div id="tkEvChips" class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:6px">${TK.ev.batches.map((b, i) => `<span class="chip on">${esc(b)} <a href="javascript:void 0" data-tk-evdel="${i}" title="Remove">&times;</a></span>`).join('')}</div>
               <input class="inp" id="tkEvBatch" placeholder="Type a batch number, then Enter (e.g. I26049)" autocomplete="off"></div></div>
             <button class="btn btn-primary" id="tkEvGo" ${TK.busy ? 'disabled' : ''}>Upload the evidence</button>` : ''}
-          <div class="tbl-wrap" style="margin-top:14px"><table class="tbl"><thead><tr><th>Uploaded</th><th>File</th><th>Batches</th><th>Kept until</th></tr></thead><tbody>
-            ${ev.map(e => `<tr><td class="small">${esc(tkWhen(e.uploaded_at))}</td><td class="small">${esc(e.file_name)} <span class="muted">(${Math.max(1, Math.round((e.size_bytes || 0) / 1024))} KB)</span></td><td class="small">${(e.batches || []).map(esc).join(', ')}</td><td class="small">${esc(tkDay(e.expires_at))}</td></tr>`).join('')
-              || '<tr><td colspan="4" class="muted">No evidence kept at the moment.</td></tr>'}</tbody></table></div></div></div>`,
+          <div class="tbl-wrap" style="margin-top:14px"><table class="tbl"><thead><tr><th>Uploaded</th><th>File</th><th>Batches</th></tr></thead><tbody>
+            ${ev.map(e => `<tr><td class="small">${esc(tkWhen(e.uploaded_at))}</td><td class="small">${esc(e.file_name)} <span class="muted">(${Math.max(1, Math.round((e.size_bytes || 0) / 1024))} KB)</span></td><td class="small">${(e.batches || []).map(esc).join(', ')}</td></tr>`).join('')
+              || '<tr><td colspan="3" class="muted">No evidence kept at the moment.</td></tr>'}</tbody></table></div></div></div>`,
     bind(){
       tkEntryBind(id);
       const dy = $('#tkDay'); if (dy) dy.onchange = () => { if (dy.value) { TK.day = dy.value; render(); } };
@@ -222,7 +222,7 @@ function tkEvBind(){
     TK.busy = true; render();
     try {
       const r = await api(TK_API + 'evidence', { method: 'POST', body: { batches, file_name: f.name, data_base64: b64 } });
-      toast('Evidence uploaded', (r.file_name || f.name) + ' for ' + (r.batches || batches).join(', ') + '. Kept 14 days.', 'ok', 6000);
+      toast('Evidence uploaded', (r.file_name || f.name) + ' for ' + (r.batches || batches).join(', ') + '.', 'ok', 6000);
       TK.ev.batches = []; TK.at = {};
     } catch (e) { toast('Not uploaded', e.message, 'err', 8000); }
     TK.busy = false; render();
@@ -330,7 +330,7 @@ const TK_HELP = [
     'When the OKL file of a day comes in, that day shows in orange at the top (<b>From the OKL file, to check and save</b>) and opens with the file&#39;s figures in the form. Each brand has <b>Day shift</b> and <b>Night shift</b> cartons (night empty = one shift) and the day&#39;s output under them; each stop has <b>Day</b> or <b>Night</b>. Only primary and secondary packaging stops are brought in (no JCMCO or granulation). The dashboard shows day and night when you hover on a day. Check each brand, correct what is wrong, <b>Save</b>; the next day waiting opens.',
     'Any other day: pick the <b>Production date</b>, type the end-of-day output in cartons and <b>Add downtime</b> for each stop (minutes, reason, a comment if you want), <b>Save</b>. A brand left empty is not sent and keeps what it has; a brand you save replaces its output and downtime for that day.']],
   ['layers', 'Release evidence (Mintacid)', [
-    'On <b>Daily output</b>, at the bottom: choose the Batch Release Certificate (PDF, JPG or PNG, up to 10 MB), type each batch number and press Enter, then <b>Upload the evidence</b>. QSync shows it on those batches. Final once uploaded; kept 14 days. The same file twice is refused.']],
+    'On <b>Daily output</b>, at the bottom: choose the Batch Release Certificate (PDF, JPG or PNG, up to 10 MB), type each batch number and press Enter, then <b>Upload the evidence</b>. QSync shows it on those batches. Final once uploaded; the file is kept. The same file twice is refused.']],
   ['layers', 'Stock reports', [
     'The RM/PM stock reports from the e-mail wait on <b>Stock reports</b>. Check the <b>Entry date</b> (the day the e-mail came) and the figures, then <b>Approve</b>. Materials the report names differently from our list show as not matched and are not saved.']],
   ['chart', 'Targets', [

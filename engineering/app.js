@@ -83,8 +83,8 @@ function levelOf(scope){ return !S || !S.me ? undefined : (S.me.is_admin ? 'edit
 const PAGES = [["/spares", "engineering.spares"], ["/jobs", "engineering.jobs"], ["/floor", "engineering.jobs"],
   ["/rca", "engineering.actions"], ["/actions", "engineering.actions"], ["/pm", "engineering.pm"], ["/overview", "engineering.actions"], ["/outdoor", "engineering.outdoor"],
   ["/equipment", "engineering.equipment"], ["/settings", "engineering.settings"], ["/ahu", "engineering.ahu"], ["/checks", "engineering.checks"]];   // route prefix -> page, first match wins
-// Requests (043: spares and other items to Procurement, overtime to HR): the Engineering Manager and the storekeeper
-const canRequest = () => levelOf('engineering.spares') === 'edit' || levelOf('engineering.jobs') === 'edit';
+// Requests: raised in Overtime & Requests since 16 Dec 2026 (its Engineering requesters, Users > Approvers and requesters);
+// the old /requests links here open it. My approvals (/requests/approvals) stays in this console.
 function pageOf(path){
   const p = String(path == null ? currentPath() : path).split('?')[0];
   const hit = PAGES.find(([pre]) => p === pre || p.startsWith(pre + '/'));
@@ -99,7 +99,7 @@ function homePath(){
   const first = (allowedNav().find(g => g.title !== 'Mine') || allowedNav()[0]);
   return first ? first.items[0].path : '/ahu';
 }
-function canOpen(path){ const p = String(path == null ? currentPath() : path); return /^\/(help|requests\/approvals)(\?|$)/.test(p) ? true : /^\/requests(\/|\?|$)/.test(p) ? canRequest() : !!levelOf(pageOf(path)); }
+function canOpen(path){ const p = String(path == null ? currentPath() : path); return /^\/(help|requests(\/approvals|\/overtime)?)(\?|$)/.test(p) ? true : !!levelOf(pageOf(path)); }
 function canEditHere(){ const t = engTabScope(currentPath()); return levelOf(t || pageOf()) === 'edit'; }
 // 128 (4 Dec 2026): tabs with their own access line (Users > Access: under their page). A tab follows its page until it is set
 // on its own, so nothing changes until an admin sets one. Calls and jobs (work queues) and one machine's tabs have no lines.
@@ -279,10 +279,7 @@ function navModel(){
       { path:'/checks', label:'Periodic checks', icon:'check', count: () => todo('checks'), countTitle: 'checks due this week, not marked yet' },
       ...(RCA_MOVED ? [] : [{ path:'/rca', label:'RCA', icon:'edit' }]),
     ] },
-    { title:'Requests', items:[
-      { path:'/requests', label:'Make a procurement request', icon:'box' },
-      { path:'/requests/overtime', label:'Submit overtime', icon:'users' },
-    ] },
+    // 16 Dec 2026 (user): procurement requests and overtime are raised only in Overtime & Requests (the landing page)
     { title:'Logs', items:[
       { path:'/ahu', label:'AHU Temperature Log', icon:'thermo' },
     ] },
@@ -1701,6 +1698,7 @@ document.addEventListener('tablesort', e => { if (e.detail && /^eng-/.test(e.det
 function viewSpares(){
   if (!SP.list) { spLoad(); return spWait('/spares'); }
   if (!SP.handovers) spLoadHandovers();
+  if (window.oklRequests && oklRequests.mayRaise) oklRequests.mayRaise('Engineering', { redraw: () => {} });   // asked once: "Request more" on a part
   const mark = window.oklRequestMark ? window.oklRequestMark() : null;
   const worst = spFiltered().slice().sort((a, b) => (b.active - a.active) || (mark ? window.oklRequestFirst(mark, a.sku) - window.oklRequestFirst(mark, b.sku) : 0) || spRank(a.status) - spRank(b.status) || a.sku.localeCompare(b.sku));
   const all = SP.list.filter(x => x.active), rows = sortedList(worst, 'eng-spares', [x => spRank(x.status), x => x.sku, x => x.description, x => +x.stock,
@@ -1886,8 +1884,10 @@ function spOpen(sku){
       <div class="field"><label for="spNotes">Notes</label><textarea class="inp" id="spNotes" rows="2" maxlength="500" ${dis}>${esc(v.notes || '')}</textarea></div>
       ${isNew ? '' : `<div class="small muted">Last received ${esc(v.last_in || 'never')}, last issued ${esc(v.last_out || 'never')}, last counted ${esc(v.last_count_at ? v.last_count_at.slice(0, 10) : 'never')}.</div>`}
       <div class="err-msg hide" data-err="spDesc" style="margin-top:8px"></div></form>`,
-    footer: canEdit ? `<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" data-save>${I.check} ${isNew ? 'Add part' : 'Save'}</button>` : `<button class="btn btn-ghost" data-close>Close</button>`,
+    footer: (!isNew && spCanAsk() ? `<button class="btn btn-ghost" data-req style="margin-right:auto">${I.box} Request more</button>` : '')
+      + (canEdit ? `<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" data-save>${I.check} ${isNew ? 'Add part' : 'Save'}</button>` : `<button class="btn btn-ghost" data-close>Close</button>`),
     onMount: (w, close) => {
+      const rq = $('[data-req]', w); if (rq) rq.onclick = () => { close(); spRequestMore(v.sku); };
       const list = $('#spUsedList', w);
       list.addEventListener('click', e => { if (e.target.matches('[data-rm]')) e.target.closest('[data-used]').remove(); });
       const addBtn = $('#spUsedBtn', w);
@@ -1919,6 +1919,13 @@ function spOpen(sku){
       };
     },
   });
+}
+
+/* ---- Request more (16 Dec 2026): opens Overtime & Requests with the part and its order quantity filled in (Engineering's requesters) */
+function spCanAsk(){ return !!(window.oklRequests && oklRequests.mayRaise && oklRequests.mayRaise('Engineering', { redraw: () => {} }) === true); }
+function spRequestMore(sku){
+  const x = spBySku(sku); if (!x || !window.oklRequests) return;
+  oklRequests.handOff('Engineering', [oklRequests.engItem(x, 'Store: ' + num(x.stock) + ' ' + x.unit + ' left' + (x.weeks_left != null ? ', about ' + x.weeks_left + ' weeks' : '') + ' (' + x.status + ')')]);
 }
 
 /* ---- Receive / issue forms */
@@ -4038,16 +4045,11 @@ function ckAssign(){
     } });
 }
 
-/* ---- Requests (the Engineering Manager and the storekeeper): Make a request (to Procurement) and Overtime (to HR), with
-   what Engineering sent lately. The forms are the shared ones in ../requests.js (the same design in every console). */
-let RQ = { data: null };
-async function rqLoad(){ try { RQ.data = await api('/webhook/engineering/api/requests'); } catch (e) { RQ.data = { error: e.message }; } render(); }
-const RQ_STAGE = { engineering: 'Engineering Manager', operations: 'Operations Manager', plant_head: 'Plant Manager', manager: 'Manager' };
-function rqCfg(){
-  return { api: API_BASE, department: 'Engineering', flow: 'engineering', requester: (S.me && S.me.name) || '', icons: I,
-           parts: (SP.list || []).filter(x => x.active).map(x => ({ sku: x.sku, description: x.description, brand: x.brand, part_number: x.part_number })),
-           people: ((RQ.data && RQ.data.people) || SP.people || []).slice().sort((a, b) => a.name.localeCompare(b.name)),
-           toast, onSent: () => { RQ.data = null; render(); } };
+/* ---- Requests: since 16 Dec 2026 (user) the procurement request (store parts list, Engineering Manager > Operations Manager >
+   Plant Manager) and overtime are raised in Overtime & Requests (../requests/), for Engineering's requesters. An old link here opens it. */
+function toRequests(kind){
+  location.replace('../requests/#/' + (kind === 'overtime' ? 'overtime' : 'requests'));
+  return { title:'Overtime & Requests', crumb:'Requests', html:`<div class="card"><div class="card-b small muted">Opening Overtime &amp; Requests...</div></div>` };
 }
 // My approvals: the same page in every console (../waiting.js), from the one server list (okl_waiting): requests to approve (a requisition
 // at my approver seat), work assigned to me (jobs, calls, checks), things I raised that came back, overdue items in my area.
@@ -4057,24 +4059,8 @@ function viewApprovals(){
   return { title:'My approvals', crumb:'Mine', keepScroll: true, html: pageHead('My approvals', 'What waits for you: requests to approve, work assigned to you, things that came back and overdue items in your area. The number on the menu is this list.') + pg.html };
 }
 route('/requests/approvals', viewApprovals);
-function viewRequests(kind){
-  if (!canRequest()) return { title:'Requests', crumb:'Requests', html: `<div class="card"><div class="card-b">${emptyState('lock', 'Only the Engineering Manager and the storekeeper raise requests here', '')}</div></div>` };
-  if (!window.oklRequests) return { title:'Requests', crumb:'Requests', html: `<div class="card"><div class="card-b">${emptyState('alert', 'The request forms did not load', 'Reload the page.')}</div></div>` };
-  if (!RQ.data) { RQ.data = 'loading'; rqLoad(); }
-  if (!SP.list && !SP.loading) spLoad();
-  const d = RQ.data, ready = d && d !== 'loading' && !d.error;
-  // the same page as every console (../requests.js); the rows are mapped to its shape
-  const rows = !ready ? [] : kind === 'overtime'
-    ? (d.overtime || []).map(o => ({ date: o.work_date, day_type: o.day_type, name: o.name || o.enroll_id, start: o.start, end: o.end, hours: num(o.hours), duty: o.duty, submitted_by: o.submitted_by }))
-    : (d.requisitions || []).map(b => ({ batch_id: b.batch_id, created_at: b.created_at, requester: b.requester, requirement_date: b.requirement_date, decided: b.status === 'processed',
-        status: b.status === 'processed' ? 'Decided' : 'With the ' + (RQ_STAGE[b.stage] || b.stage || 'approver'),
-        items: (b.items || []).map(i => ({ material: i.material, detail: i.detail, qty: num(i.qty), status: i.progress || i.status })) }));
-  const pg = oklRequests.page(kind, Object.assign(rqCfg(), { lede: kind === 'overtime' ? 'Overtime worked by Engineering staff, to the HR overtime log. The HR Manager is told of the day\'s submissions at midday.' : undefined }), rows);
-  const err = d && d.error ? `<div class="notice warn" style="margin-top:14px">${I.alert}<div>Could not load what was sent: ${esc(d.error)}</div></div>` : '';
-  return { title: pg.title, crumb:'Requests', keepScroll: true, html: pageHead(pg.title, pg.lede) + pg.html + err, bind: pg.bind };
-}
-route('/requests', () => viewRequests('item'));
-route('/requests/overtime', () => viewRequests('overtime'));
+route('/requests', () => toRequests('item'));
+route('/requests/overtime', () => toRequests('overtime'));
 
 /* ---- How to use (7 Nov 2026, user: every new feature comes with a short manual for the people using it). Kept short:
    one card per task, the steps in the order they are done. Update it with every change people will notice. */
@@ -4146,14 +4132,14 @@ const HELP = [
     'Issue for equipment not in the list: tick <b>Other</b> and name it. It gets a code (OTH-004...): pick it from the list next time.',
     'A name like one already there (e.g. "bearings 6205" and "Bearing 6205") is stopped: use the one there, or tick that it is new.',
     'Changing a part\'s unit after it has moved asks you to confirm: the numbers stay, only the unit changes.']],
-  ['edit', 'Requests (manager and storekeeper)', [
-    '<b>Make a procurement request</b>: spares or any item, to Procurement. Pick a store part and its material type, specification and brand fill in; or type a new item and give its specification. The <b>brand</b> is needed for every Engineering item.',
-    '<b>Needed by</b> must be at least 1 month from today. Each department can send at most <b>10 items a week</b> (Monday to Sunday); the form shows how many are left.',
-    '<b>Submit overtime</b>: the date, the times, the work and who; it goes to the HR overtime log. Worked through the night? Tick <b>Night shift</b>: pick the day it started, the date of the next morning shows, and an end such as 06:00 counts into the next morning.',
-    'Overtime with a mistake? Under the form, <b>Your submissions, last 7 days</b>: <b>Correct</b> opens it in the form; change the day or groups, tick or untick people, say why and <b>Save correction</b>. 7 days after sending; after that, ask HR.',
-    '<b>My approvals</b> (see below) lists the requisitions waiting for your decision; <b>Open</b> goes to the approval page.']],
+  ['edit', 'Procurement requests and overtime', [
+    'They are raised in <b>Overtime &amp; Requests</b> (the home page), no longer here. Only Engineering\'s <b>requesters</b> and the Engineering Manager can (Users &gt; Approvers and requesters).',
+    'There, pick <b>Engineering</b>: the store parts list is the same, and the request goes to the Engineering Manager, the Operations Manager, then the Plant Manager, as before.',
+    '<b>Request more</b> on a part in <b>Spares</b> opens that form with the part and its order quantity filled in.',
+    '<b>My approvals</b> (here, the first menu item) still lists the requisitions and overtime waiting for your decision.']],
   ['check', 'My approvals', [
     'Menu > <b>My approvals</b> (the first item) lists everything waiting for you in this console.',
+    '<b>Overtime</b> (Department Managers): when your department submits overtime it shows under <b>To approve</b>. <b>Review</b> opens it here with the pictures of the work: <b>Reject</b> anyone who did not work (with the reason), then <b>Approve all</b>. It goes to HR after you approve.',
     'Four groups: <b>To approve</b> (requests that need your decision), <b>Assigned to you</b> (work to do), <b>Returned to you</b> (things you raised that were returned or rejected) and <b>Overdue in your area</b>.',
     'The orange number on the menu is the number of items on this page. It falls as you act.',
     '<b>Open</b> takes you straight to the item. A link in an e-mail or WhatsApp message does the same: sign in once with your e-mail or staff number and your PIN and you land on that item.']],
@@ -4198,7 +4184,7 @@ const HELP = [
 ];
 // How to use shows a card only to people who can open its page; `true` = everyone in this console. A card missing here is HIDDEN
 // (fail closed, 12 Nov 2026): workflow/tests/help_cards_test.js fails until every card says who sees it.
-const HELP_PAGE = { 'Overview: the breakdowns Engineering worked on': '/overview', 'A call from the floor (live)': '/jobs', 'PM report (print or PDF)': '/jobs', 'A fix without a call': '/jobs', 'To fill: machine stops sent to Engineering': '/jobs', 'Who worked on it': '/jobs', 'Cancelling a job': '/jobs', 'Periodic checks': '/checks', 'Weekend watch': '/jobs', 'Correcting or deleting a PM': () => pmCanEdit(), 'PM sign-off': '/pm', 'Parts of a machine': '/equipment', 'AHU and pre-cooler checklists': '/equipment', 'Equipment: details missing': '/equipment', 'Numbers on the menu and tabs': true, 'What failed: one or more': '/jobs', 'Not a machine stop': '/jobs', 'Equipment: one name per machine': '/equipment', 'Spares: use per week and reorder level': '/spares', 'Parts: receive, issue, new names': '/spares', 'Requests (manager and storekeeper)': () => canRequest(), 'AHU temperature log': '/ahu', 'My approvals': true, 'Phone or laptop': true, 'Suggestions': true , 'Long lists': true};
+const HELP_PAGE = { 'Overview: the breakdowns Engineering worked on': '/overview', 'A call from the floor (live)': '/jobs', 'PM report (print or PDF)': '/jobs', 'A fix without a call': '/jobs', 'To fill: machine stops sent to Engineering': '/jobs', 'Who worked on it': '/jobs', 'Cancelling a job': '/jobs', 'Periodic checks': '/checks', 'Weekend watch': '/jobs', 'Correcting or deleting a PM': () => pmCanEdit(), 'PM sign-off': '/pm', 'Parts of a machine': '/equipment', 'AHU and pre-cooler checklists': '/equipment', 'Equipment: details missing': '/equipment', 'Numbers on the menu and tabs': true, 'What failed: one or more': '/jobs', 'Not a machine stop': '/jobs', 'Equipment: one name per machine': '/equipment', 'Spares: use per week and reorder level': '/spares', 'Parts: receive, issue, new names': '/spares', 'Procurement requests and overtime': true, 'AHU temperature log': '/ahu', 'My approvals': true, 'Phone or laptop': true, 'Suggestions': true , 'Long lists': true};
 const HELP_MINE = () => HELP.filter(h => { const g = HELP_PAGE[h[1]]; return g === true || (!!g && (typeof g === 'function' ? g() : canOpen(g))); });
 function viewHelp(){
   return { title:'How to use', crumb:'Help', html: pageHead('How to use', 'The short version of each task. Ask the Engineering Manager if something is not clear.')

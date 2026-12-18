@@ -1,5 +1,5 @@
 /* QSync QA records (129, 4 Dec 2026): the periodic system review (SOP QCD 048 6.8.4-6.8.5), the paper record of a downtime on a
-   batch (6.7.7), and the backups and restore tests with the Annexure-03 log (6.10). Data: the QSync Lab "Inbox and Decisions" and
+   batch (6.7.7), and the backups and restore tests with the Annexure-02 log (6.10). Data: the QSync Lab "Inbox and Decisions" and
    "Chromatograms" workflows (okl_qcl_review_*, okl_qcl_paper_*, okl_sys_backup_log ...). */
 
 /* ============================================================ System review ============================================================ */
@@ -162,29 +162,29 @@ function viewReviewPrint(id){
 
 /* ============================================================ Backups and restore files ============================================================ */
 // 136 (12 Dec 2026, user): the Backups page is ONE page, the restore files: the QSync Google Sheet at the top, a How-to like the
-// restoration e-mail, then each weekly test with its three files (QSync restore file, Excel copy, offline restore page), the way
-// the e-mail shows them. The old tabs (Restore test, Form-02 log (now the Annexure-03 log), History) are gone; each test's Restore certificate stays.
+// restoration e-mail, then each weekly test with its files (QSync restore file, offline restore page), the way the e-mail shows them.
+// 146 (user, 17 Dec): the QSync Excel copy is made EVERY day (07:30, last night's copy), its own card above the weekly test. The old tabs (Restore test, Form-02 log (now the Annexure-02 log), History) are gone; each test's Restore certificate stays.
 // /backups (menu, Backups page access) and /backup-files (the e-mail's link, for the people the e-mail goes to) show the same.
 const BK_KIND = { nightly: 'Nightly backup', restore_weekly: 'Weekly restore test', restore_daily: 'Daily QSync restore check (until 136)', restore_monthly: 'Monthly full restore test', restore_manual: 'Restore test (run from here)' };
 const fmtBytes = n => n == null ? '--' : n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' kB';
 function bkBadge(st){ return st === 'ok' ? '<span class="badge b-ok">PASSED</span>' : st === 'failed' ? '<span class="badge b-danger">FAILED</span>' : `<span class="badge b-warn">${esc(st === 'requested' ? 'waiting to start' : st)}</span>`; }
 const bkWeekday = n => ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][Number(n) || 1];
 const RF_KIND = { db: ['QSync restore file', 'Every QSync table and every batch, made from the copy restored from the backup. Open it with the offline restore page.'],
-                  xlsx: ['QSync Excel copy', 'Last night\'s copy of QSync as an Excel workbook (the same as the QSync Google Sheet).'],
-                  html: ['Offline restore page', 'Opens the restore file in Chrome or Edge with no internet and no QSync: check it, search, print reports and CoAs.'] };
+                  xlsx: ['QSync Excel copy', 'QSync as an Excel workbook (the same tabs as the QSync Google Sheet), from last night\'s copy. A new one every morning at 07:30.'],
+                  html: ['Offline restore page', 'Opens the restore file (or the QSync Excel copy) in Chrome or Edge with no internet and no QSync: check it, search, print reports and CoAs.'] };
 const SHEET_URL = id => 'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(id);
 function rfGuide(){
   const step = (n, t, x) => `<div class="row" style="gap:10px;align-items:flex-start;margin-bottom:8px"><div style="flex:none;width:24px;height:24px;border-radius:50%;background:var(--accent, #ED6B1F);color:#fff;font-weight:700;font-size:13px;line-height:24px;text-align:center">${n}</div><div class="small"><b>${t}</b><br>${x}</div></div>`;
   return `<div class="card" style="margin-bottom:14px"><div class="card-h"><div><h3>How to use this page: your mini restore (about 10 minutes)</h3>
-      <div class="sub">Every night the server backs up all the data. Every week it restores QSync from the backup into a separate copy (the live data is never touched), checks it, and makes these files. Use them to see for yourself that QSync can be brought back.</div></div></div>
+      <div class="sub">Every night the server backs up all the data. Every week it restores QSync from the backup into a separate copy (the live data is never touched), checks it, and makes these files. Use them to see for yourself that QSync can be brought back. Each test's <b>Restore certificate</b> (Annexure-03) button opens its certificate: <b>Download (PDF)</b> there, for QA to sign.</div></div></div>
     <div class="card-b" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:4px 24px">
-      ${step(1, 'Download the three files', 'From the newest week below: the <b>QSync restore file</b>, the <b>QSync Excel copy</b> and the <b>Offline restore page</b>. Save them in one folder.')}
+      ${step(1, 'Download the files', 'From this week\'s test below: the <b>QSync restore file</b> and the <b>Offline restore page</b>; and the <b>QSync Excel copy</b> (every day, just above the test). Save them in one folder.')}
       ${step(2, 'Open the offline restore page', 'Double-click restore-offline.html. It opens in Chrome or Edge and works with no internet and no QSync.')}
       ${step(3, 'Choose the restore file', 'The page checks it by itself: <b style="color:var(--ok, #14532D)">File complete and unchanged</b> in green. A red warning means: do not use it, tell the system administrator.')}
       ${step(4, 'Compare the counts', 'Every QSync table: rows in the file against the rows the restore test counted. They must be the same.')}
       ${step(5, 'Open a batch you know', 'Search by batch, product or QC number: results, sign-offs, history. Print its Analysis Report and, for a closed batch, its CoA.')}
-      ${step(6, 'The Excel copy', 'Opens in Excel, with the same tabs as the QSync Google Sheet (link at the top of this page).')}
-    </div><div class="card-b" style="padding-top:0"><div class="tiny muted">The files hold QSync data: keep them on work computers only. Each week's restore file and Excel copy can be downloaded for 7 days; the offline restore page is always here.</div></div></div>`;
+      ${step(6, 'The Excel copy', 'A new one every morning (last night\'s data). Opens in Excel, with the same tabs as the QSync Google Sheet (link at the top of this page). The offline restore page opens it too: choose the .xlsx instead of the restore file to see the batches, reports, sign-offs and results.')}
+    </div><div class="card-b" style="padding-top:0"><div class="tiny muted">The files hold QSync data: keep them on work computers only. Each week's restore file can be downloaded for 7 days; the Excel copy is replaced every morning; the offline restore page is always here.</div></div></div>`;
 }
 function rfResult(r){
   const reps = r.reports || [], ch = r.chromatogram || null, db = (r.files || []).find(f => f.kind === 'db');
@@ -199,7 +199,7 @@ function rfRow(kind, f){
   if (kind === 'html') return `<tr><td class="strong">${label}<div class="tiny muted mono">restore-offline.html</div></td><td class="small">${what}</td><td class="small tnum">--</td><td><span class="badge b-ok">Ready</span></td><td class="small">Always</td>
       <td><a class="btn btn-primary btn-sm" href="restore-offline.html" download="restore-offline.html">${I.download || ''} Download</a></td></tr>`;
   if (!f) return `<tr><td class="strong">${label}</td><td class="small">${what}</td><td class="small tnum">--</td><td><span class="badge b-warn">Not made</span></td>
-      <td class="small muted" colspan="2">${kind === 'xlsx' ? 'Last night\'s Excel copy was not found: the QSync Google Sheet (top of the page) has the same data.' : 'This test made no restore file.'}</td></tr>`;
+      <td class="small muted" colspan="2">${kind === 'xlsx' ? 'This morning\'s Excel copy was not found: the QSync Google Sheet (top of the page) has the same data.' : 'This test made no restore file.'}</td></tr>`;
   return `<tr><td class="strong">${label}<div class="tiny muted mono">${esc(f.name)}</div></td><td class="small">${what}${kind === 'db' && f.batches ? ` ${f.batches} batches.` : ''}</td>
       <td class="small tnum">${fmtBytes(f.bytes)}</td><td>${f.complete ? '<span class="badge b-ok">Complete</span>' : `<span class="badge b-danger">${kind === 'xlsx' ? 'Not a whole Excel file' : 'Check failed'}</span>`}</td>
       <td class="small">${f.available ? fmtDateTime(f.expires_at) : '<span class="muted">Expired</span>'}</td>
@@ -207,12 +207,20 @@ function rfRow(kind, f){
 }
 function rfRun(r, d, newest){
   const files = r.files || [], by = k => files.find(f => f.kind === k);
-  const cert = d.backups_page && ['ok', 'failed'].includes(r.status) ? bkCertBtn(r) : '';
+  const rid = r.run_id != null ? r.run_id : r.id;   // the list gives run_id (145: the certificate button had r.id, undefined, since 136)
+  const cert = d.backups_page && ['ok', 'failed'].includes(r.status) ? bkCertBtn(Object.assign({}, r, { id: rid })) : '';
   return `<div class="card" style="margin-bottom:12px"><div class="card-h"><div><h3>${newest ? 'This week: ' : ''}${esc(BK_KIND[r.kind] || r.kind)} of ${fmtDateTime(r.finished_at)} ${bkBadge(r.status)}</h3>
         <div class="sub">QSync restored from ${esc(r.backup_file || 'the backup')} into a separate copy; the live data was not touched.</div></div>${cert}</div>
       <div class="card-b" style="padding-bottom:6px">${rfResult(r)}</div>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>File</th><th>What it is</th><th>Size</th><th>Check</th><th>Available until</th><th></th></tr></thead><tbody>
-      ${rfRow('db', by('db'))}${rfRow('xlsx', by('xlsx'))}${rfRow('html')}</tbody></table></div></div>`;
+      ${rfRow('db', by('db'))}${rfRow('html')}</tbody></table></div></div>`;
+}
+// 146: the QSync Excel copy, every day
+function rfDaily(d){
+  const f = d.daily_xlsx;
+  return `<div class="card" style="margin-bottom:12px"><div class="card-h"><div><h3>Every day: QSync Excel copy${f ? ' of ' + fmtDateTime(f.made_at) : ''}</h3>
+      <div class="sub">Made every morning at 07:30 from last night's copy of the QSync Google Sheet. Only the newest is kept.</div></div></div>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>File</th><th>What it is</th><th>Size</th><th>Check</th><th>Available until</th><th></th></tr></thead><tbody>${rfRow('xlsx', f && f.available ? f : null)}</tbody></table></div></div>`;
 }
 function viewBackups(){
   const d = labGet('/backups/files');
@@ -220,14 +228,14 @@ function viewBackups(){
   if (d.error) return labFail('Backups and restore files', 'QSync', d.error);
   const runs = d.runs || [], night = d.last_nightly;
   const btns = `${d.qsync_sheet ? `<a class="btn btn-primary" href="${SHEET_URL(d.qsync_sheet)}" target="_blank" rel="noopener">${I.doc || ''} QSync Google Sheet</a>` : ''}
-    ${d.form02_sheet ? `<a class="btn btn-ghost" href="${SHEET_URL(d.form02_sheet)}" target="_blank" rel="noopener">Annexure-03 log (Sheet)</a>` : ''}
-    ${d.can_golive ? `<button class="btn btn-ghost" onclick="bkGoLive()">Go live: backup e-mails + Annexure-03 log reminder</button>` : ''}`;
+    ${d.form02_sheet ? `<a class="btn btn-ghost" href="${SHEET_URL(d.form02_sheet)}" target="_blank" rel="noopener">Annexure-02 log (Sheet)</a>` : ''}
+    ${d.can_golive ? `<button class="btn btn-ghost" onclick="bkGoLive()">Go live: backup e-mails + Annexure-02 log reminder</button>` : ''}`;
   const head = pageHead('Backups and restore files', `Every night the server backs up all the data; every ${bkWeekday(d.restore_weekday)} it restores QSync from the backup and makes the files below. The QSync Google Sheet is the live copy of QSync, refreshed through the day.`, btns);
   const facts = `<div class="tiny muted" style="margin:-4px 0 12px">${night ? `Last nightly backup: ${fmtDateTime(night.at)} ${night.status === 'ok' ? '<span class="badge b-ok">OK</span>' : bkBadge(night.status)}${night.size_bytes ? ' · ' + fmtBytes(night.size_bytes) : ''} · ` : ''}Weekly restore test: ${bkWeekday(d.restore_weekday)} 03:40, e-mail at 07:30 to ${esc(((d.email_roles || []).map(x => x.replace(/_/g, ' ')).join(', ')) || '--')} and the admins${d.golive_done ? '' : ' (the QC and QA Managers are added at go-live)'}.</div>`;
   const list = runs.length ? rfRun(runs[0], d, true)
     : `<div class="card" style="margin-bottom:12px"><div class="card-b">${emptyState('clock', 'No restore files yet', 'The weekly restore test makes them; the restoration e-mail says when they are ready.')}</div>
         <div class="tbl-wrap"><table class="tbl"><tbody>${rfRow('html')}</tbody></table></div></div>`;
-  return { title: 'Backups and restore files', crumb: 'QSync', keepScroll: true, html: head + facts + rfGuide() + list };
+  return { title: 'Backups and restore files', crumb: 'QSync', keepScroll: true, html: head + facts + rfGuide() + rfDaily(d) + list };
 }
 async function rfDownload(id, btn){
   if (btn) { btn.disabled = true; btn.textContent = 'Downloading...'; }
@@ -241,55 +249,74 @@ async function rfDownload(id, btn){
 }
 function bkCertBtn(r){ return r.kind.startsWith('restore_') && ['ok', 'failed'].includes(r.status) ? `<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();go('/backups/certificate/${r.id}')">${I.doc || ''} Restore certificate</button>` : ''; }
 
-/* ---- the Restore certificate: what was restored, from which file, and the proof, on one printable page ---- */
+/* ---- the Restore certificate: what was restored, from which file, and the proof (130). 145 (Phase E, 17 Dec 2026): on A4 pages with
+   the annexure heading, verified by QA by hand, Download (PDF) through the print window ("Save as PDF"). 146 (user, 17 Dec): its own
+   annexure, Annexure-03 OKL/QCD/048/A3-00; no certificate number; only QSync in "Module restored"; opened only from the test's
+   Restore certificate button (no extra row in the files). ---- */
 const RC_FP = 'How the comparison works: when the nightly backup is made, the server reads every row of each QSync table and turns it into a short code, its fingerprint (any change to any row gives a different code). After the restore, the same is done on the restored copy. Equal codes mean every row came back exactly as it was backed up.';
+const RC_FORMAT_NO = 'OKL/QCD/048/A3-00', RC_TITLE = 'QSync Backup Restoration Certificate';
+const rcFileName = r => `QSync restore certificate - ${fmtDate(r.started_at)}`;
 function viewRestoreCert(id){
   const d = labGet('/backups/evidence?id=' + id);
   if (!d) return labWait('Restore certificate', 'Administration');
   if (d.error) return labFail('Restore certificate', 'Administration', d.error);
   const r = d.run, det = r.details || {}, bk = det.backup || {}, cmp = det.compare || [], reps = det.reports || [], nw = det.newest || {}, ch = det.chromatogram || null;
-  const mods = det.modules_restored || {}, diff = cmp.filter(c => !c.same).length;
+  const mods = Object.fromEntries(Object.entries(det.modules_restored || {}).filter(([m]) => /qsync/i.test(m))), diff = cmp.filter(c => !c.same).length, rf = det.restore_file || null;
   const dur = r.started_at && r.finished_at ? Math.max(1, Math.round((new Date(r.finished_at) - new Date(r.started_at)) / 60000)) + ' min' : '--';
-  const ok = r.status === 'ok';
+  const ok = r.status === 'ok', red = t => `<b style="color:#B3261E">${t}</b>`;
   const body = `
-    <div class="notice ${ok ? 'info' : 'warn'}" style="margin-bottom:12px"><div><b>${ok ? 'PASSED' : r.status === 'failed' ? 'FAILED' : 'NOT FINISHED'}:</b> ${esc(r.message || '')}</div></div>
+    <p style="text-align:center;margin-bottom:8px;font-size:13px"><b>${esc(BK_KIND[r.kind] || r.kind)} of ${fmtDateTime(r.started_at)}</b></p>
+    <div class="ann-result${ok ? '' : ' bad'}"><b>Result: ${ok ? 'PASSED' : r.status === 'failed' ? 'FAILED' : 'NOT FINISHED'}.</b> ${esc(r.message || '')}</div>
+    <p class="tiny">QSync was restored from the backup into a separate copy on the server, checked, and the copy deleted. The live data was not touched.</p>
     <h4>1. The backup that was restored</h4>
-    <table class="kv"><tr><th>Backup file</th><td class="mono">${esc(bk.file || r.backup_file || '--')}</td><th>Made</th><td>${bk.made_at ? fmtDateTime(bk.made_at) : '--'}</td></tr>
-      <tr><th>Size</th><td>${bk.size_bytes ? fmtBytes(bk.size_bytes) : '--'}</td><th>Kept at</th><td class="small">${esc(bk.location || '--')}</td></tr>
-      <tr><th>File checksum (SHA-256)</th><td colspan="3" class="mono small">${esc(bk.sha256 || '--')}</td></tr></table>
+    <table><tr><th style="width:24%">Backup file</th><td class="mono">${esc(bk.file || r.backup_file || '--')}</td></tr>
+      <tr><th>Made</th><td>${bk.made_at ? fmtDateTime(bk.made_at) : '--'}</td></tr>
+      <tr><th>Size</th><td>${bk.size_bytes ? fmtBytes(bk.size_bytes) : '--'}</td></tr>
+      <tr><th>Kept at</th><td>${esc(bk.location || '--')}</td></tr>
+      <tr><th>File checksum (SHA-256)</th><td class="mono">${esc(bk.sha256 || '--')}</td></tr></table>
     <h4>2. The restore</h4>
-    <table class="kv"><tr><th>Test</th><td>${esc(BK_KIND[r.kind] || r.kind)} #${esc(r.id)}${r.requested_by ? ', asked by ' + esc(r.requested_by) : ''}</td><th>Restored into</th><td class="mono small">${esc(det.scratch || 'a separate scratch database')} (deleted after the test)</td></tr>
-      <tr><th>Started</th><td>${fmtDateTime(r.started_at)}</td><th>Finished</th><td>${fmtDateTime(r.finished_at)} (${dur})</td></tr></table>
-    ${Object.keys(mods).length ? `<table class="summary"><tr><th>Module</th><th>Tables restored</th><th>Rows restored</th></tr>${Object.entries(mods).map(([m, x]) => `<tr><td>${esc(m)}</td><td>${x.tables}</td><td>${Number(x.rows).toLocaleString()}</td></tr>`).join('')}</table>` : ''}
+    <table><tr><th style="width:24%">Test</th><td>${esc(BK_KIND[r.kind] || r.kind)}${r.requested_by ? ', asked by ' + esc(r.requested_by) : ' (automatic)'}</td></tr>
+      <tr><th>Started / finished</th><td>${fmtDateTime(r.started_at)} / ${fmtDateTime(r.finished_at)} (${dur})</td></tr>
+      <tr><th>Restored into</th><td>${esc(det.scratch || 'a separate scratch database')} (deleted after the test)</td></tr>
+      ${rf ? `<tr><th>QSync restore file</th><td>Made from the restored copy: ${Number(rf.batches || 0).toLocaleString()} batches, ${fmtBytes(rf.bytes)}${rf.complete ? ', complete and unchanged' : ', ' + red('its check failed')}</td></tr>` : ''}</table>
+    ${Object.keys(mods).length ? `<table><tr><th>Module restored</th><th style="width:22%">Tables</th><th style="width:22%">Rows</th></tr>${Object.entries(mods).map(([m, x]) => `<tr><td>${esc(m)}</td><td>${x.tables}</td><td>${Number(x.rows).toLocaleString()}</td></tr>`).join('')}</table>` : ''}
     <h4>3. The backup is recent: the newest records it holds</h4>
-    ${Object.keys(nw).length ? `<table class="kv">
-      ${nw.request_no ? `<tr><th>Newest test request</th><td>${esc(nw.request_no)} - ${esc(nw.request_product || '')} ${esc(nw.request_batch || '')}</td><th>Raised</th><td>${fmtDateTime(nw.request_at)}</td></tr>` : ''}
-      ${nw.audit_at ? `<tr><th>Newest QSync audit entry</th><td>${esc(nw.audit_what || '')}</td><th>At</th><td>${fmtDateTime(nw.audit_at)}</td></tr>` : ''}
-      ${nw.result_at ? `<tr><th>Newest result recorded</th><td>${esc(nw.result_what || '')}</td><th>At</th><td>${fmtDateTime(nw.result_at)}</td></tr>` : ''}</table>` : '<p class="small muted">Not recorded by this test.</p>'}
+    ${Object.keys(nw).length ? `<table><tr><th style="width:24%">Record</th><th>What</th><th style="width:24%">When</th></tr>
+      ${nw.request_no ? `<tr><td>Newest test request</td><td>${esc(nw.request_no)} - ${esc(nw.request_product || '')} ${esc(nw.request_batch || '')}</td><td>${fmtDateTime(nw.request_at)}</td></tr>` : ''}
+      ${nw.audit_at ? `<tr><td>Newest QSync audit entry</td><td>${esc(nw.audit_what || '')}</td><td>${fmtDateTime(nw.audit_at)}</td></tr>` : ''}
+      ${nw.result_at ? `<tr><td>Newest result recorded</td><td>${esc(nw.result_what || '')}</td><td>${fmtDateTime(nw.result_at)}</td></tr>` : ''}</table>` : '<p>Not recorded by this test.</p>'}
     <h4>4. Batch reports rebuilt from the restored copy</h4>
-    ${reps.length ? `<table class="summary"><tr><th>Batch</th><th>Tests</th><th>Results</th><th>Rebuilt</th><th>Same data as live</th><th class="no-print"></th></tr>
-      ${reps.map(x => { const ev = (d.evidence || []).find(v => v.label.startsWith(x.request_no)); return `<tr><td>${esc(x.request_no)} - ${esc(x.product_name)} ${esc(x.batch_no)}${x.chosen ? ' <span class="badge b-brand">chosen</span>' : ''}</td>
-        <td>${x.tests}</td><td>${x.results}</td><td>${x.built === false ? 'No' : 'Yes'}</td><td>${x.same ? 'Yes' : '<b style="color:var(--danger)">No</b>'}</td>
-        <td class="no-print">${ev ? `<a class="btn btn-ghost btn-sm" href="#/backups/report/${ev.id}">Open the report rebuilt from the backup</a>` : ''}</td></tr>`; }).join('')}</table>
-      <p class="tiny muted">Each report is built from the restored copy alone and kept with this test, so it can be opened and printed after the copy is deleted. "Same data as live": the batch's request, tests and results in the copy are identical to the live ones.</p>` : '<p class="small muted">No closed batch to rebuild.</p>'}
-    <h4>5. A chromatogram file from the backup</h4>
-    ${ch ? `<table class="kv"><tr><th>File</th><td>${esc(ch.file_name || '--')}${ch.analysis_id ? ' (worksheet #' + esc(ch.analysis_id) + ')' : ''}</td><th>Found in the backup</th><td>${ch.checked === false ? 'Not checked' : ch.found ? 'Yes' + (ch.size_bytes ? ', ' + fmtBytes(ch.size_bytes) : '') : '<b style="color:var(--danger)">No</b>'}</td></tr>
-      <tr><th>Fingerprint when uploaded</th><td colspan="3" class="mono small">${esc(ch.sha256_recorded || '--')}</td></tr>
-      <tr><th>Fingerprint of the restored file</th><td colspan="3" class="mono small">${esc(ch.sha256_restored || '--')} ${ch.same === true ? '<span class="badge b-ok">identical</span>' : ch.same === false ? '<span class="badge b-danger">different</span>' : ''}</td></tr></table>
-      ${ch.note ? `<p class="tiny muted">${esc(ch.note)}</p>` : ''}` : '<p class="small muted">Not checked by this test.</p>'}
+    ${reps.length ? `<table><tr><th>Batch</th><th>Tests</th><th>Results</th><th>Rebuilt</th><th>Same data as live</th></tr>
+      ${reps.map(x => { const ev = (d.evidence || []).find(v => v.label.startsWith(x.request_no)); return `<tr><td>${esc(x.request_no)} - ${esc(x.product_name)} ${esc(x.batch_no)}${ev ? ` <a class="no-print" href="#/backups/report/${ev.id}">open</a>` : ''}</td>
+        <td>${x.tests}</td><td>${x.results}</td><td>${x.built === false ? 'No' : 'Yes'}</td><td>${x.same ? 'Yes' : red('No')}</td></tr>`; }).join('')}</table>
+      <p class="tiny">Each report is built from the restored copy alone. "Same data as live": the batch's request, tests and results in the copy are identical to the live ones.</p>` : '<p>No closed batch to rebuild.</p>'}
+    <h4>5. A chromatogram file read back from the backup</h4>
+    ${ch ? `<table><tr><th style="width:24%">File</th><td>${esc(ch.file_name || '--')}${ch.analysis_id ? ' (worksheet #' + esc(ch.analysis_id) + ')' : ''}</td></tr>
+      <tr><th>Found in the backup</th><td>${ch.checked === false ? 'Not checked' : ch.found ? 'Yes' + (ch.size_bytes ? ', ' + fmtBytes(ch.size_bytes) : '') : red('No')}</td></tr>
+      <tr><th>Fingerprint when uploaded</th><td class="mono">${esc(ch.sha256_recorded || '--')}</td></tr>
+      <tr><th>Fingerprint restored</th><td class="mono">${esc(ch.sha256_restored || '--')}${ch.same === true ? ' <b>(identical)</b>' : ch.same === false ? ' ' + red('(different)') : ''}</td></tr></table>
+      ${ch.note ? `<p class="tiny">${esc(ch.note)}</p>` : ''}` : '<p>Not checked by this test.</p>'}
     <h4>6. Every QSync table compared with the backup</h4>
-    <p class="small">${cmp.length} tables compared with ${esc(det.basis || 'the backup')}: ${diff ? `<b style="color:var(--danger)">${diff} differ</b>` : '<b>all identical</b>'}.</p>
-    ${cmp.length ? `<table class="summary"><tr><th>QSync table</th><th>Rows at the backup</th><th>Rows restored</th><th>Same content</th></tr>
-      ${cmp.map(c => `<tr><td class="mono small">${esc(c.table)}</td><td>${c.rows_backup ?? '--'}</td><td>${c.rows_restored ?? '--'}</td><td>${c.same ? 'Yes' : '<b style="color:var(--danger)">No</b>'}</td></tr>`).join('')}</table>` : ''}
-    <p class="tiny muted">${esc(RC_FP)}</p>
+    <p>${cmp.length} tables compared with ${esc(det.basis || 'the backup')}: ${diff ? red(diff + ' differ') : '<b>all identical</b>'}.</p>
+    ${cmp.length ? `<table><tr><th>QSync table</th><th style="width:17%">Rows at the backup</th><th style="width:17%">Rows restored</th><th style="width:15%">Same content</th></tr>
+      ${cmp.map(c => `<tr><td class="mono">${esc(c.table)}</td><td>${c.rows_backup ?? '--'}</td><td>${c.rows_restored ?? '--'}</td><td>${c.same ? 'Yes' : red('No')}</td></tr>`).join('')}</table>` : ''}
+    <p class="tiny">${esc(RC_FP)}</p>
     <h4>7. Steps, as the server wrote them</h4>
-    <ol class="small" style="padding-left:18px">${(r.steps || []).map(s => `<li>${fmtDateTime(s.at)} - ${esc(s.text)}</li>`).join('')}</ol>
+    <ol style="padding-left:18px;margin:0 0 6px">${(r.steps || []).map(s => `<li>${fmtDateTime(s.at)} - ${esc(s.text)}</li>`).join('')}</ol>
     <h4>Verified by QA</h4>
-    <div class="sign-grid"><div class="sign-box"><div class="tiny muted">Name</div><div style="height:26px"></div></div><div class="sign-box"><div class="tiny muted">Signature and date</div><div style="height:26px"></div></div></div>`;
+    <p class="tiny">I have checked this certificate: the result above is correct and the backup can be used to bring QSync back.</p>
+    <div class="ann-signs"><div>Name</div><div>Signature</div><div>Date</div></div>`;
   return { title: 'Restore certificate', crumb: 'Administration',
-    html: pageHead(`Restore certificate #${esc(r.id)}`, 'The evidence of one restore test',
-      `<button class="btn btn-primary" onclick="window.print()">${I.print} Print / save as PDF</button><a class="btn btn-ghost" href="#/backups">Back</a>`)
-      + reportFrame('QSync Backup Restoration Certificate', 'SOP QCD 048, 6.10', body, 'Quality Assurance Department') };
+    html: pageHead('Restore certificate', `${esc(BK_KIND[r.kind] || r.kind)} of ${fmtDateTime(r.started_at)}. On A4 pages with the Annexure-03 heading (${RC_FORMAT_NO}). Download it as a PDF ("Save as PDF" in the print window) or print it; QA signs by hand.`,
+      `<button class="btn btn-primary" onclick="rcPrint(${esc(JSON.stringify(rcFileName(r)))})">${I.download || ''} Download (PDF)</button><button class="btn btn-ghost" onclick="rcPrint(${esc(JSON.stringify(rcFileName(r)))})">${I.print} Print</button><a class="btn btn-ghost" href="#/backups">Back</a>`)
+      + annexDoc(RC_TITLE, RC_FORMAT_NO, body),
+    bind(){ annexPaginate(); } };
+}
+// the browser's "Save as PDF" names the file after the page title
+function rcPrint(name){
+  const was = document.title; document.title = name;
+  const back = () => { document.title = was; window.removeEventListener('afterprint', back); };
+  window.addEventListener('afterprint', back); window.print(); setTimeout(back, 60000);
 }
 // a batch report rebuilt from the restored copy (kept with the test): the console's own report, marked as coming from the backup
 function viewRestoreReport(id){
@@ -306,8 +333,8 @@ function viewRestoreReport(id){
       + html };
 }
 function bkGoLive(){
-  signDialog({ title: 'QSync go-live (one-off)', sub: 'Backup e-mail to the QC and QA Managers, Annexure-03 log reminder to QA', ok: 'Go live',
-    meaning: 'The QC and QA Managers start getting the daily QSync backup e-mail, and QA gets a daily reminder to verify the Annexure-03 log. Then this button and its access line are removed.',
+  signDialog({ title: 'QSync go-live (one-off)', sub: 'Backup e-mail to the QC and QA Managers, Annexure-02 log reminder to QA', ok: 'Go live',
+    meaning: 'The QC and QA Managers start getting the daily QSync backup e-mail, and QA gets a daily reminder to verify the Annexure-02 log. Then this button and its access line are removed.',
     submit: async ({ password }) => { await labPost('/backups/golive', { password }); toast('QSync is live', 'The button is gone.', 'ok'); labRefresh(); } });
 }
 

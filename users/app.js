@@ -206,7 +206,7 @@ function navModel(){
     { title:'Admin', items:[
       { path:'/people', label:'People', icon:'users' },
       { path:'/roles', label:'Roles', icon:'layers' },
-      { path:'/approvers', label:'Approvers', icon:'key' },
+      { path:'/approvers', label:'Approvers and requesters', icon:'key' },
       { path:'/audit', label:'Activity', icon:'activity' },
       { path:'/suggestions', label:'Suggestions', icon:'info' },
     ] },
@@ -665,7 +665,8 @@ async function loadEmployees(){
 const ACCESS_RANK = { none:0, view:1, submit:2, edit:3 };
 const higher = (a, b) => (ACCESS_RANK[a] || 0) >= (ACCESS_RANK[b] || 0) ? (a || '') : (b || '');
 const isTabScope = s => String(s).split('.').length >= 3;
-function modulesList(){ return (S.pages || []).filter(x => x.scope === x.module && x.module !== 'actions'); }
+// 16 Dec 2026 (user): Overtime & Requests has no access lines: its requesters and managers open it (Approvers and requesters)
+function modulesList(){ return (S.pages || []).filter(x => x.scope === x.module && x.module !== 'actions' && x.module !== 'requests'); }
 function childrenOf(m){ return (S.pages || []).filter(x => x.module === m && x.scope !== m && !isTabScope(x.scope)); }   // the pages
 function tabsOf(pg){ return (S.pages || []).filter(x => isTabScope(x.scope) && x.scope.slice(0, x.scope.lastIndexOf('.')) === pg); }
 function actionsList(){ return (S.pages || []).filter(x => x.module === 'actions' && x.scope !== 'actions'); }
@@ -780,7 +781,9 @@ function accessTree(opts){
     const c = carried(), box = (k, label, set, from, kind) => `<label class="check"><input type="checkbox" data-${kind}="${esc(k)}" ${set.has(k) || from[k] ? 'checked' : ''} ${from[k] || locked ? 'disabled' : ''}>
         <span>${esc(label)}${from[k] ? ` <span class="tree-src role">from role ${esc(from[k])}</span>` : ''}</span></label>`;
     const acts2 = actionsList();
-    return `<div class="tree-mod open" data-m="__signoff"><div class="tree-row tree-head"><span class="tree-tog"></span><div class="tree-name"><span class="strong">QSync sign-offs</span>
+    return `<div class="tree-mod" data-m="__requests"><div class="tree-row tree-head"><span class="tree-tog"></span><div class="tree-name"><span class="strong">Overtime &amp; Requests</span>
+        <span class="tiny muted">no access lines: a department's requesters and its manager open it (<a href="#/approvers">Approvers and requesters</a>)</span></div><div class="tree-src-cell"></div><span></span></div></div>
+      <div class="tree-mod open" data-m="__signoff"><div class="tree-row tree-head"><span class="tree-tog"></span><div class="tree-name"><span class="strong">QSync sign-offs</span>
         <span class="tiny muted">which signatures this ${opts.role ? 'role gives' : 'person may give'} (with their password)</span></div><div class="tree-src-cell"></div><span></span></div>
         <div class="card-b"><div class="role-grid">${SIGNOFFS.map(s => box(s.key, s.label, signs, c.signoff || {}, 'sign')).join('')}</div></div></div>
       ${acts2.length ? `<div class="tree-mod open" data-m="__actions"><div class="tree-row tree-head"><span class="tree-tog"></span><div class="tree-name"><span class="strong">Special actions</span>
@@ -1110,234 +1113,117 @@ route('/audit', () => ({
 
 
 /* ============================================================
-   Approvers: the one list of who approves and who can submit requests (Procurement, Leave). Admins only.
-   Each row can be linked to an employee, so the system recognises that person exactly (their own leave never goes to themselves).
+   Approvers and requesters (142, 16 Dec 2026): one page for who raises and who approves, per department. Admins only.
+   - Plant-wide: the Plant Head (last procurement step for every department; approves managers' and the HR Manager's leave)
+     and the HR Manager (the HR department's manager seat: leave, overtime).
+   - One row per department: Manager (approves its procurement, leave and overtime), Requesters (the only people who raise
+     procurement requests and overtime for it; the manager is one automatically) and, for Engineering, the Operations step.
+   The seats are the same rows as before (users/api/approvers), so procurement, leave and overtime approvals do not change.
    ============================================================ */
-const proper = v => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().toLowerCase().replace(/(^|[\s\-.(])([a-z\u00e0-\u00ff])/g, (m, a, b) => a + b.toUpperCase());
-const EMAIL_OK = e => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(e || ''));
-let aprState = { rows:null, employees:null, departments:null, loading:false };
+let aprState = { board:null, loading:false };
 async function aprLoad(force){
-  if (aprState.loading) return; if (aprState.rows && !force) return;
+  if (aprState.loading) return; if (aprState.board && !force) return;
   aprState.loading = true;
-  try {
-    const [a, e, d] = await Promise.all([api('/webhook/users/api/approvers'), aprState.employees ? Promise.resolve(null) : api('/webhook/employees/api/list'), aprState.departments ? Promise.resolve(null) : api('/webhook/employees/api/departments')]);
-    aprState.rows = a.approvers || [];
-    if (e) aprState.employees = (e.employees || []).filter(x => (x.status || 'active') !== 'inactive').map(x => ({ enroll_id:x.enroll_id, name:proper(x.name), department:x.department, email:x.email || x.work_email || '', type:x.employment_type })).sort((p, q) => p.name.localeCompare(q.name));
-    if (d) aprState.departments = d.departments || [];
-  } catch (err) { aprState.rows = aprState.rows || []; toast('Could not load approvers', err.message, 'err'); }
-  aprState.loading = false; aprPaint(); rqPaint();
+  try { const a = await api('/webhook/users/api/approvers'); aprState.board = a.board || { plant:{}, departments:[], accounts:[] }; }
+  catch (err) { aprState.board = aprState.board || { plant:{}, departments:[], accounts:[], error: err.message }; toast('Could not load approvers', err.message, 'err'); }
+  aprState.loading = false; aprPaint();
 }
-function aprIssues(r){
-  const out = [];
-  if (!r.enroll_id) out.push(['Not linked to an employee', 'b-warn']);
-  else if (r.employee_status === 'inactive') out.push(['Employee has left', 'b-danger']);
-  if (!EMAIL_OK(r.email)) out.push(['Email looks wrong', 'b-danger']);
-  return out;
+const aprTip = t => `<span class="muted" title="${esc(t)}" aria-label="${esc(t)}" style="cursor:help;vertical-align:middle">${I.info}</span>`;
+// one line of the page: what it is (left), who (middle), buttons (right); wraps on a phone
+function aprLine(label, who, buttons){
+  return `<div class="apr-line"><div class="apr-what small muted">${label}</div>
+    <div class="apr-who">${who}</div><div class="apr-btns">${buttons || ''}</div></div>`;
 }
-const aprFilter = { dept:'', role:'', q:'' };
-const aprDept = r => r.department || 'Engineering flow';
-const aprRank = { requester:0, manager:1, engineering:1, operations:2, plant_head:3 };
-function aprFiltered(){
-  const q = aprFilter.q.trim().toLowerCase();
-  return (aprState.rows || []).filter(r => (!aprFilter.dept || aprDept(r) === aprFilter.dept) && (!aprFilter.role || (r.label || r.stage) === aprFilter.role) &&
-    (!q || (String(r.name) + ' ' + String(r.email) + ' ' + String(r.employee_name || '') + ' ' + String(r.enroll_id || '')).toLowerCase().includes(q)))
-    .sort((x, y) => aprDept(x).localeCompare(aprDept(y)) || (aprRank[x.stage] - aprRank[y.stage]) || String(x.name).localeCompare(String(y.name)));
+function aprPerson(s){
+  return `<div class="strong">${esc(s.name || '')}${!s.account_id || s.active === false ? ' <span class="badge b-warn">No active account</span>' : ''}</div><div class="small muted wrap-any">${esc(s.email || '')}</div>`;
 }
-// requester rows are not shown: they were only for the request forms used outside the console, which send everyone to the
-// console since the sign-in gates closed (15 Nov 2026); the page Outside-form requesters was taken off in 133 (12 Dec 2026)
-const aprIsReq = r => r.stage === 'requester';
-const aprShown = () => (aprState.rows || []).filter(r => !aprIsReq(r));
-function aprPaintFilters(){
-  const rows = aprShown(), f = $('#aprFilters'); if (!f) return;
-  const depts = [...new Set(rows.map(aprDept))].sort(), roles = [...new Set(rows.map(r => r.label || r.stage))].sort();
-  f.innerHTML = `<div class="field" style="margin:0"><label for="aprFDept">Department</label><select class="inp" id="aprFDept"><option value="">All departments</option>${depts.map(d => `<option ${aprFilter.dept === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select></div>
-    <div class="field" style="margin:0"><label for="aprFRole">Role</label><select class="inp" id="aprFRole"><option value="">All roles</option>${roles.map(d => `<option ${aprFilter.role === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select></div>
-    <div class="field" style="margin:0"><label for="aprFQ">Person</label><input class="inp" id="aprFQ" placeholder="Search name or email" value="${esc(aprFilter.q)}"></div>`;
-  $('#aprFDept').onchange = e => { aprFilter.dept = e.target.value; aprPaint(); };
-  $('#aprFRole').onchange = e => { aprFilter.role = e.target.value; aprPaint(); };
-  $('#aprFQ').oninput = debounce(e => { aprFilter.q = e.target.value; aprPaint(); }, 150);
+function aprSeat(s, opts){
+  opts = opts || {};
+  const change = `<button class="btn btn-ghost btn-sm" onclick="aprPick(${esc(JSON.stringify(opts.pick || {}))})">${I.edit} ${s ? 'Change' : 'Set'}</button>`;
+  const remove = s && opts.remove ? `<button class="btn btn-ghost btn-sm" onclick="aprRemove('${esc(s.role_key)}')">${I.x} Remove</button>` : '';
+  return aprLine(opts.label, s ? aprPerson(s) : `<span class="muted">${esc(opts.empty || 'Nobody')}</span>`, change + remove);
 }
 function aprPaint(){
   const box = $('#aprBody'); if (!box) return;
-  if (!aprState.rows) { box.innerHTML = `<div class="small muted" style="padding:14px">Loading...</div>`; return; }
-  if (!$('#aprFDept')) aprPaintFilters();
-  else {      // rows arrived after the page was drawn: refresh the choices without touching the search box
-    const rr = aprShown(), ds = [...new Set(rr.map(aprDept))].sort(), ro = [...new Set(rr.map(r => r.label || r.stage))].sort();
-    $('#aprFDept').innerHTML = '<option value="">All departments</option>' + ds.map(d => `<option ${aprFilter.dept === d ? 'selected' : ''}>${esc(d)}</option>`).join('');
-    $('#aprFRole').innerHTML = '<option value="">All roles</option>' + ro.map(d => `<option ${aprFilter.role === d ? 'selected' : ''}>${esc(d)}</option>`).join('');
-  }
-  const all = aprShown(), rows = aprFiltered().filter(r => !aprIsReq(r)), unlinked = all.filter(r => !r.enroll_id).length, other = all.filter(r => r.enroll_id && aprIssues(r).length).length + all.filter(r => !r.enroll_id && !EMAIL_OK(r.email)).length;
-  const hr = r => r.flow === 'dept' && r.stage === 'manager' && /\(HR approver\)/.test(r.used_by || '');
-  // why a row cannot be removed (empty = it can). The server enforces the same rules.
-  const keep = r => r.flow === 'engineering' ? 'Each step of the engineering flow needs exactly one person, so it can only be changed, not removed.'
-    : hr(r) ? 'This is the HR approver for Leave. Change who it is instead of removing it.'
-    : '';   // 133: a manager can be removed even if old outside-form requester rows remain (those forms are closed)
-  box.innerHTML = `${unlinked || other ? `<div class="notice warn" style="margin:14px">${I.alert}<div>${unlinked ? `<b>${unlinked}</b> of ${all.length} approver${all.length === 1 ? ' is' : 's are'} not linked to an employee record yet. ` : ''}${other ? `<b>${other}</b> ha${other === 1 ? 's' : 've'} an email that looks wrong or an employee who has left. ` : ''}Linking lets Leave recognise the person exactly (their own leave is never sent to themselves).</div></div>` : ''}
-    ${rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Department</th><th>Role</th><th>Person</th><th>Employee record</th><th>Used by</th><th></th></tr></thead><tbody>
-      ${rows.map(r => `<tr>
-        <td data-label="Department" class="strong">${esc(aprDept(r))}</td>
-        <td data-label="Role">${esc(r.label || r.stage)}${hr(r) ? ' <span class="badge b-info">HR approver</span>' : ''}</td>
-        <td data-label="Person" class="wrap-any"><div class="strong">${esc(r.name)}</div><div class="small muted">${esc(r.email)}</div></td>
-        <td data-label="Employee record">${r.enroll_id ? `${esc(proper(r.employee_name || ''))} <span class="tiny muted mono">${esc(r.enroll_id)}</span>` : '<span class="muted">--</span>'}
-          ${aprIssues(r).map(([t, c]) => `<div style="margin-top:3px"><span class="badge ${c}">${esc(t)}</span></div>`).join('')}</td>
-        <td data-label="Used by" class="small">${esc(r.used_by)}</td>
-        <td data-label=""><div class="row" style="gap:6px"><button class="btn btn-ghost btn-sm" onclick="aprOpen('${esc(r.role_key)}')">${I.edit} Change</button>
-          ${keep(r) ? `<button class="btn btn-ghost btn-sm" disabled title="${esc(keep(r))}" aria-label="${esc(keep(r))}" style="opacity:.45;cursor:not-allowed">${I.x} Remove</button>` : `<button class="btn btn-ghost btn-sm" onclick="aprRemove('${esc(r.role_key)}')">${I.x} Remove</button>`}</div></td></tr>`).join('')}
-      </tbody></table></div>` : `<div class="small muted" style="padding:14px">No approvers match these filters.</div>`}
-    <div class="small muted" style="padding:14px">${rows.length === all.length ? all.length : rows.length + ' of ' + all.length} approver${all.length === 1 ? '' : 's'}. <b>Managers</b> approve Procurement requests and are the first approver for Leave.
-      <b>Business Support/HR is the HR department:</b> its manager is the HR approver for Leave, after the person's own manager.
-      <b>Remove</b> is greyed out where the system needs that person: the engineering steps and the HR approver. Change them instead (hover the button to see why).</div>`;
+  const b = aprState.board;
+  if (!b) { box.innerHTML = `<div class="card"><div class="card-b small muted">Loading...</div></div>`; return; }
+  if (b.error) { box.innerHTML = `<div class="notice warn">${I.alert}<div>${esc(b.error)}</div></div>`; return; }
+  const p = b.plant || {}, hrDep = b.hr_department || 'Business Support/HR';
+  const card = (title, sub, body) => `<div class="card apr-card"><div class="card-h"><div><h3>${esc(title)}</h3>${sub ? `<div class="sub">${sub}</div>` : ''}</div></div><div class="card-b">${body}</div></div>`;
+  const plant = card('Plant-wide', 'These approve for every department',
+    aprSeat(p.plant_head, { label: 'Plant Head ' + aprTip('The last approval of every procurement request, all departments. Also approves the leave of the department managers and of the HR Manager.'),
+                            pick: { role_key: p.plant_head && p.plant_head.role_key, title: 'Plant Head' } })
+    + aprSeat(p.hr_manager, { label: 'HR Manager ' + aprTip('The manager seat of ' + hrDep + ': approves leave after the person\'s own manager, and overtime for HR.'),
+                              pick: { role_key: p.hr_manager && p.hr_manager.role_key, department: hrDep, title: 'HR Manager' } }));
+  const deps = (b.departments || []).map(d => {
+    const mgr = d.is_hr ? aprLine('Manager', '<span class="muted">The HR Manager (Plant-wide, above)</span>', '')
+      : aprSeat(d.manager, { label: esc(d.manager_label) + ' ' + aprTip('Approves the department\'s procurement requests, leave and overtime. Can raise for the department without being on the list; their own overtime goes straight to HR.'),
+                             empty: 'Nobody: overtime goes straight to HR', remove: d.name !== 'Engineering',
+                             pick: { role_key: d.manager && d.manager.role_key, department: d.name, title: d.manager_label + ' (' + d.name + ')' } });
+    const extra = (d.extra || []).map(x => aprSeat(x, { label: esc(x.label) + ' ' + aprTip('Engineering requests go Engineering Manager, then Operations, then the Plant Head.'),
+                                                       pick: { role_key: x.role_key, title: x.label + ' (' + d.name + ')' } })).join('');
+    const reqs = (d.requesters || []).map(r => aprLine('', aprPerson(Object.assign({ account_id: r.account_id }, r)),
+      `<button class="btn btn-ghost btn-sm" onclick="aprReqRemove(${esc(JSON.stringify(d.name))}, ${Number(r.account_id)})">${I.x} Remove</button>`)).join('');
+    const n = (d.requesters || []).length;
+    return card(d.name, '', mgr + extra
+      + `<div class="apr-reqhead"><div><span class="strong">Requesters</span> <span class="small muted">(${n})</span> ${aprTip('The people who raise procurement requests and overtime for this department, in Overtime & Requests. Admins can raise for any department.')}</div>
+          <button class="btn btn-ghost btn-sm" onclick="aprReqAdd(${esc(JSON.stringify(d.name))})">${I.plus} Add requester</button></div>`
+      + (reqs || `<div class="small muted" style="padding:6px 0">None yet: only the manager raises for ${esc(d.name)}.</div>`));
+  }).join('');
+  box.innerHTML = plant + deps + `<div class="small muted" style="margin:4px 2px 14px">Requesters raise procurement requests and overtime in <b>Overtime &amp; Requests</b>. Other submissions (test requests, store, jobs) follow each page's own access.</div>`;
 }
 route('/approvers', () => ({
-  title:'Approvers', crumb:'Admin',
-  html: `${pageHead('Approvers', 'Who approves requests. Anyone signed in raises a request in their own name; what they may raise is set by their access. Procurement and Leave both use this one list.',
-    `<button class="btn btn-ghost" onclick="aprSuggest()">${I.check} Suggest links</button><button class="btn btn-primary" onclick="aprOpen('', 'manager')">${I.plus} Add department manager</button>`)}
-    <div class="row filter-bar" id="aprFilters" style="margin-bottom:14px"></div><div class="card"><div id="aprBody"></div></div>`,
-  bind(){ aprPaintFilters(); aprPaint(); aprLoad(true); },
+  title:'Approvers and requesters', crumb:'Admin',
+  html: `${pageHead('Approvers and requesters', 'Who raises and who approves, for each department. Procurement, leave and overtime all use this page.')}<div id="aprBody"></div>`,
+  bind(){ aprPaint(); aprLoad(true); },
 }));
-/* ---- Suggest links: match every unlinked approver to an employee in one go ---- */
-const aprWords = v => String(v || '').toLowerCase().replace(/[^a-z\u00e0-\u00ff\s]/g, ' ').split(/\s+/).filter(w => w.length > 1);
-function aprCandidates(r){
-  const emps = aprState.employees || [], mail = String(r.email || '').trim().toLowerCase(), want = aprWords(r.name);
-  const byMail = mail ? emps.filter(e => String(e.email || '').trim().toLowerCase() === mail) : [];
-  if (byMail.length) return { kind:'email', list:byMail };
-  if (!want.length) return { kind:'none', list:[] };
-  const list = emps.filter(e => { const have = aprWords(e.name); return want.every(w => have.includes(w)); })
-    .sort((a, b) => ((b.department === r.department ? 1 : 0) - (a.department === r.department ? 1 : 0)) || aprWords(a.name).length - aprWords(b.name).length).slice(0, 8);
-  const sameDept = r.department ? list.filter(e => e.department === r.department) : [];
-  return { kind: list.length ? 'name' : 'none', list, pick: list.length === 1 ? list[0] : (sameDept.length === 1 ? sameDept[0] : null) };
-}
-function aprSuggest(){
-  const todo = (aprState.rows || []).filter(r => !r.enroll_id);
-  if (!todo.length) { toast('Nothing to link', 'Every approver is already linked to an employee.', 'ok'); return; }
-  const sug = todo.map(r => Object.assign({ r }, aprCandidates(r)));
-  const tag = x => x.kind === 'email' ? '<span class="badge b-ok">Email matches</span>' : x.kind === 'name' ? `<span class="badge b-warn">${x.pick ? 'Name matches: please check' : x.list.length + ' people share this name'}</span>` : '<span class="badge b-slate">No match: use Change</span>';
+route('/requesters', () => { location.replace('#/approvers'); return { title:'Approvers and requesters', crumb:'Admin', html:'' }; });   // 133: page taken off
+// pick a person (an account with an e-mail) from a searchable list
+function aprChoose(title, sub, exclude, onPick){
+  const all = ((aprState.board || {}).accounts || []).filter(a => !(exclude || []).includes(a.id));
   openModal({
-    title:'Suggested links', size:'wide', sub:'Tick the ones that are right. An employee with no work email on record gets the approver\'s email added.',
-    body:`<div class="tbl-wrap"><table class="tbl"><thead><tr><th></th><th>Approver</th><th>Employee record</th></tr></thead><tbody>
-      ${sug.map((x, i) => `<tr><td data-label=""><input type="checkbox" data-sg="${i}" ${(x.kind === 'email' && x.list.length === 1) || x.pick ? 'checked' : ''} ${x.list.length ? '' : 'disabled'}></td>
-        <td data-label="Approver"><div class="strong">${esc(x.r.name)}</div><div class="small muted">${esc(x.r.label || x.r.stage)} - ${esc(aprDept(x.r))}<br>${esc(x.r.email)}</div></td>
-        <td data-label="Employee record">${x.list.length ? `<select class="inp" data-pick="${i}">${x.list.length > 1 && !x.pick ? '<option value="">Choose...</option>' : ''}${x.list.map(e => `<option value="${esc(e.enroll_id)}" ${x.pick && x.pick.enroll_id === e.enroll_id ? 'selected' : ''}>${esc(e.name)} - ${esc(e.enroll_id)}${e.department ? ' - ' + esc(e.department) : ''}</option>`).join('')}</select>` : ''}<div style="margin-top:4px">${tag(x)}</div></td></tr>`).join('')}
-      </tbody></table></div><div class="err-msg hide" id="sgErr" style="margin-top:8px"></div>`,
-    footer:`<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" data-save>${I.check} Link the ticked ones</button>`,
-    onMount:(w, close) => {
-      $$('[data-pick]', w).forEach(sel => sel.onchange = () => { const box = $('[data-sg="' + sel.dataset.pick + '"]', w); if (box) box.checked = !!sel.value; });
-      $('[data-save]', w).onclick = async () => {
-        const jobs = sug.map((x, i) => ({ x, box: $('[data-sg="' + i + '"]', w), sel: $('[data-pick="' + i + '"]', w) })).filter(j => j.box && j.box.checked && j.sel && j.sel.value);
-        if (!jobs.length) { const e = $('#sgErr', w); e.textContent = 'Tick at least one, and choose the employee.'; e.classList.remove('hide'); return; }
-        const btn = $('[data-save]', w); btn.disabled = true; let ok = 0; const failed = [];
-        for (const j of jobs) {
-          try { await api('/webhook/users/api/approvers/save', { method:'POST', body:{ role_key: j.x.r.role_key, name: j.x.r.name, email: j.x.r.email, enroll_id: j.sel.value } }); ok++; }
-          catch (err) { failed.push(j.x.r.name + ': ' + err.message); }
-        }
-        if (failed.length) { const e = $('#sgErr', w); e.textContent = ok + ' linked. Not linked: ' + failed.join(' | ') + ' (fix these with Change).'; e.classList.remove('hide'); btn.disabled = false; aprLoad(true); return; }
-        close(); toast('Linked', ok + ' approver' + (ok === 1 ? '' : 's') + ' linked to their employee record.', 'ok'); aprLoad(true);
-      };
-    },
-  });
-}
-function aprOpen(roleKey, newStage, presetDept){
-  const row = roleKey ? (aprState.rows || []).find(r => r.role_key === roleKey) : null;
-  if (roleKey && !row) return;
-  const emps = aprState.employees || [], deps = [...new Set((aprState.departments || []).concat(presetDept ? [presetDept] : []))];
-  const isReqDlg = row ? row.stage === 'requester' : newStage === 'requester';
-  const body = `${row ? `<div class="small muted" style="margin-bottom:12px">${esc(row.label || row.stage)}${row.department ? ' - ' + esc(row.department) : ''}. Change who this is.</div>`
-      : `<div class="field"><label for="aprDept">Department</label><select class="inp" id="aprDept"><option value="">Choose...</option>${deps.map(d => `<option ${d === presetDept ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select><div class="err-msg hide" data-err="aprDept"></div></div>`}
-    <div class="field"><label for="aprFind">Employee record</label><input class="inp" id="aprFind" placeholder="Type to search by name, ID or department" autocomplete="off">
-      <select class="inp" id="aprEmp" size="6" style="margin-top:6px"></select><div class="small muted" style="margin-top:4px">Link the person so the system recognises them. Their name and email are filled in from the record.</div></div>
-    <div class="grid g2"><div class="field"><label for="aprName">Name shown</label><input class="inp" id="aprName" maxlength="100" value="${esc(row ? row.name : '')}"><div class="err-msg hide" data-err="aprName"></div></div>
-      <div class="field"><label for="aprEmail">Email</label><input class="inp" id="aprEmail" type="email" value="${esc(row ? row.email : '')}"><div class="err-msg hide" data-err="aprEmail"></div></div></div>`;
-  openModal({
-    title: row ? (isReqDlg ? 'Change requester' : 'Change approver') : (newStage === 'manager' ? 'Add department manager' : 'Add requester'), size:'wide', body,
+    title, sub, size:'wide',
+    body: `<div class="field"><label for="aprFind">Person</label><input class="inp" id="aprFind" placeholder="Type a name, e-mail or department" autocomplete="off">
+      <select class="inp" id="aprAcc" size="8" style="margin-top:6px"></select><div class="err-msg hide" data-err="aprAcc"></div></div>`,
     footer: `<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" data-save>${I.check} Save</button>`,
     onMount: (w, close) => {
-      let picked = row && row.enroll_id ? row.enroll_id : '';
-      const paintEmp = () => {
+      const paint = () => {
         const q = $('#aprFind', w).value.trim().toLowerCase();
-        const list = emps.filter(e => !q || (e.name + ' ' + e.enroll_id + ' ' + (e.department || '')).toLowerCase().includes(q)).slice(0, 80);
-        $('#aprEmp', w).innerHTML = `<option value="">No employee (not linked)</option>` + list.map(e => `<option value="${esc(e.enroll_id)}" ${e.enroll_id === picked ? 'selected' : ''}>${esc(e.name)} - ${esc(e.enroll_id)}${e.department ? ' - ' + esc(e.department) : ''}</option>`).join('');
+        $('#aprAcc', w).innerHTML = all.filter(a => !q || (a.name + ' ' + a.email + ' ' + (a.department || '')).toLowerCase().includes(q)).slice(0, 100)
+          .map(a => `<option value="${Number(a.id)}">${esc(a.name)} - ${esc(a.email)}${a.department ? ' - ' + esc(a.department) : ''}</option>`).join('');
       };
-      paintEmp();
-      $('#aprFind', w).oninput = debounce(paintEmp, 120);
-      $('#aprEmp', w).onchange = e => {
-        picked = e.target.value; const emp = emps.find(x => x.enroll_id === picked);
-        if (emp) { $('#aprName', w).value = emp.name; if (emp.email) $('#aprEmail', w).value = emp.email; }
-      };
+      paint(); $('#aprFind', w).oninput = debounce(paint, 120); $('#aprFind', w).focus();
       $('[data-save]', w).onclick = async () => {
         clearErrors(w);
-        const dept = row ? row.department : $('#aprDept', w).value, name = $('#aprName', w).value.trim(), email = $('#aprEmail', w).value.trim();
-        if (!row && !dept) return setErr('aprDept', 'Choose a department.', w);
-        if (!name && !picked) return setErr('aprName', 'Enter a name, or pick the employee.', w);
-        if (email && !EMAIL_OK(email)) return setErr('aprEmail', 'Enter a valid email address (for example name@orangegroups.ng).', w);
-        if (!email && !(emps.find(x => x.enroll_id === picked) || {}).email) return setErr('aprEmail', 'Enter an email: this employee has none on record yet.', w);
+        const id = Number($('#aprAcc', w).value);
+        if (!id) return setErr('aprAcc', 'Choose a person.', w);
         const btn = $('[data-save]', w); btn.disabled = true;
-        try {
-          await api('/webhook/users/api/approvers/save', { method:'POST', body:{ role_key: row ? row.role_key : '', flow:'dept', stage: row ? row.stage : newStage, department: dept, name, email, enroll_id: picked } });
-          close(); toast('Saved', (name || (isReqDlg ? 'Requester' : 'Approver')) + ' saved.', 'ok'); aprLoad(true);
-        } catch (err) { setErr('aprEmail', err.message, w); btn.disabled = false; }
+        try { await onPick(id); close(); aprLoad(true); }
+        catch (err) { setErr('aprAcc', err.message, w); btn.disabled = false; }
       };
     },
   });
 }
-/* ============================================================
-   Outside-form requesters: the people the request forms used OUTSIDE the console know (no sign-in there).
-   - Department form (procurement/requisition?department=): lists the departments that have requesters, and the
-     requester names of the department picked; the request goes to that department's manager (Approvers).
-   - Engineering form: one requester, whose e-mail gets the result of Engineering requests sent from that form.
-   Requests made in a console do not use this list: they take the name and e-mail of whoever is signed in.
-   Same server functions as Approvers (users/api/approvers, save, delete).
-   ============================================================ */
-function rqPaint(){
-  const box = $('#rqBody'); if (!box) return;
-  if (!aprState.rows) { box.innerHTML = `<div class="card"><div class="card-b small muted">Loading...</div></div>`; return; }
-  const all = aprState.rows, reqs = all.filter(aprIsReq);
-  const eng = reqs.filter(r => r.flow === 'engineering'), dept = reqs.filter(r => r.flow === 'dept');
-  const managers = new Set(all.filter(r => r.flow === 'dept' && r.stage === 'manager').map(r => String(r.department).toLowerCase()));
-  const byDept = {};
-  dept.forEach(r => { (byDept[r.department] = byDept[r.department] || []).push(r); });
-  const names = Object.keys(byDept).sort((a, b) => a.localeCompare(b));
-  const issues = r => aprIssues(r).map(([x, c]) => `<span class="badge ${c}" style="margin-left:6px">${esc(x)}</span>`).join('');
-  const person = (r, canRemove, why) => `<div class="row between" style="gap:10px;padding:10px 0;border-bottom:1px solid var(--line-2);flex-wrap:wrap">
-      <div style="min-width:0"><div class="strong">${esc(r.name)}${issues(r)}</div><div class="small muted wrap-any">${esc(r.email)}${r.enroll_id ? ' · ' + esc(proper(r.employee_name || '')) + ' <span class="tiny mono">' + esc(r.enroll_id) + '</span>' : ''}</div></div>
-      <div class="row" style="gap:6px"><button class="btn btn-ghost btn-sm" onclick="aprOpen('${esc(r.role_key)}')">${I.edit} Change</button>
-        ${canRemove ? `<button class="btn btn-ghost btn-sm" onclick="rqRemove('${esc(r.role_key)}')">${I.x} Remove</button>`
-          : `<button class="btn btn-ghost btn-sm" disabled title="${esc(why)}" aria-label="${esc(why)}" style="opacity:.45;cursor:not-allowed">${I.x} Remove</button>`}</div></div>`;
-  const deptCards = names.map(d => {
-    const list = byDept[d].sort((x, y) => String(x.name).localeCompare(String(y.name)));
-    const noMgr = !managers.has(String(d).toLowerCase());
-    return `<div class="card" style="margin-bottom:14px"><div class="card-h"><div><h3>${esc(d)}</h3><div class="sub">${list.length} requester${list.length === 1 ? '' : 's'} on the department request form</div></div>
-        <button class="btn btn-ghost btn-sm" onclick="aprOpen('', 'requester', '${esc(d).replace(/'/g, '&#39;')}')">${I.plus} Add requester</button></div>
-      <div class="card-b" style="padding-top:4px">${noMgr ? `<div class="notice warn" style="margin:8px 0">${I.alert}<div>This department has no manager on <a href="#/approvers">Approvers</a>, so its requests have no one to go to. Add its manager there.</div></div>` : ''}
-        ${list.map(r => person(r, true)).join('')}</div></div>`;
-  }).join('');
-  const engCard = `<div class="card" style="margin-bottom:14px"><div class="card-h"><div><h3>Engineering</h3><div class="sub">The Engineering request form: this person gets the result of requests sent from it</div></div></div>
-      <div class="card-b" style="padding-top:4px">${eng.length ? eng.map(r => person(r, false, 'The Engineering form needs exactly one requester, so it can only be changed, not removed.')).join('')
-        : '<div class="small muted" style="padding:10px 0">No Engineering requester is set.</div>'}</div></div>`;
-  box.innerHTML = `<div class="notice info" style="margin-bottom:14px">${I.info}<div>These people are used only by the request forms opened <b>outside the console</b> (no sign-in), for departments without a console such as HSE and Warehouse.
-      The department form lists only the departments below. A request made <b>in a console</b> does not use this list: it takes the name and e-mail of whoever is signed in.</div></div>
-    ${engCard}${deptCards || '<div class="card"><div class="card-b small muted">No department has requesters, so the department request form lists no department.</div></div>'}`;
+function aprPick(o){
+  aprChoose('Change: ' + (o.title || 'approver'), 'The person must have a console account with an e-mail. Approvals already waiting move to the new person.', [],
+    async id => { await api('/webhook/users/api/approvers/seat', { method:'POST', body:{ role_key: o.role_key || '', department: o.department || '', account_id: id } });
+                  toast('Saved', (o.title || 'Approver') + ' changed.', 'ok'); });
 }
-async function rqRemove(roleKey){
-  const row = (aprState.rows || []).find(r => r.role_key === roleKey); if (!row) return;
-  const left = (aprState.rows || []).filter(r => r.flow === 'dept' && r.stage === 'requester' && r.department === row.department).length;
-  const msg = `<b>${esc(row.name)}</b> will no longer be listed on the request form for <b>${esc(row.department || '')}</b>.`
-    + (left <= 1 ? `<div class="notice warn" style="margin-top:10px">${I.alert}<div>This is the last requester of ${esc(row.department || '')}: the department will <b>no longer appear</b> on the department request form used outside the console.</div></div>` : '');
-  if (!await confirmDialog('Remove this requester?', msg, 'Remove', 'danger')) return;
-  try { await api('/webhook/users/api/approvers/delete', { method:'POST', body:{ role_key: roleKey } }); toast('Removed', row.name + ' was removed.', 'ok'); aprLoad(true); }
+function aprReqAdd(dep){
+  const d = ((aprState.board || {}).departments || []).find(x => x.name === dep) || {};
+  aprChoose('Add requester: ' + dep, 'They will raise procurement requests and overtime for ' + dep + ' in Overtime & Requests.', (d.requesters || []).map(r => r.account_id),
+    async id => { await api('/webhook/users/api/requesters/save', { method:'POST', body:{ department: dep, account_id: id, on: true } }); toast('Added', 'Requester added to ' + dep + '.', 'ok'); });
+}
+async function aprReqRemove(dep, id){
+  const d = ((aprState.board || {}).departments || []).find(x => x.name === dep) || {}, r = (d.requesters || []).find(x => x.account_id === id) || {};
+  if (!await confirmDialog('Remove this requester?', `<b>${esc(r.name || '')}</b> will no longer raise procurement requests or overtime for <b>${esc(dep)}</b>. What they already sent is kept.`, 'Remove', 'danger')) return;
+  try { await api('/webhook/users/api/requesters/save', { method:'POST', body:{ department: dep, account_id: id, on: false } }); toast('Removed', (r.name || 'Requester') + ' removed from ' + dep + '.', 'ok'); aprLoad(true); }
   catch (err) { toast('Could not remove', err.message, 'err'); }
 }
-route('/requesters', () => { location.replace('#/approvers'); return { title:'Approvers', crumb:'Admin', html:'' }; });   // 133: page taken off
-const rqRouteOld = () => ({
-  title:'Outside-form requesters', crumb:'Admin',
-  html: `${pageHead('Outside-form requesters', 'Who can be picked as the requester on the request forms used outside the console.',
-    `<button class="btn btn-primary" onclick="aprOpen('', 'requester')">${I.plus} Add requester</button>`)}<div id="rqBody"></div>`,
-  bind(){ rqPaint(); aprLoad(true); },
-});
-
 async function aprRemove(roleKey){
-  const row = (aprState.rows || []).find(r => r.role_key === roleKey); if (!row) return;
-  if (!await confirmDialog('Remove this approver?', `<b>${esc(row.name)}</b> (${esc(row.label || row.stage)}, ${esc(row.department || '')}) will be taken off the list.`, 'Remove', 'danger')) return;
-  try { await api('/webhook/users/api/approvers/delete', { method:'POST', body:{ role_key: roleKey } }); toast('Removed', row.name + ' was removed.', 'ok'); aprLoad(true); }
+  const d = ((aprState.board || {}).departments || []).find(x => x.manager && x.manager.role_key === roleKey); if (!d) return;
+  if (!await confirmDialog('Remove this manager?', `<b>${esc(d.manager.name)}</b> will no longer be the manager of <b>${esc(d.name)}</b>. Until someone is set, ${esc(d.name)}'s overtime goes straight to HR and its procurement requests have no manager step.`, 'Remove', 'danger')) return;
+  try { await api('/webhook/users/api/approvers/delete', { method:'POST', body:{ role_key: roleKey } }); toast('Removed', d.manager.name + ' was removed.', 'ok'); aprLoad(true); }
   catch (err) { toast('Could not remove', err.message, 'err'); }
 }
 

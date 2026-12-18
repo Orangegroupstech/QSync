@@ -121,7 +121,7 @@ const PAGES = [["/my-approvals", "employees"],
   // 128: the Attendance and Leave tabs have their own access lines ("/attendance" and "/leave" stay the pages, for the menu)
   ["/attendance/daily", "employees.attendance.daily"], ["/attendance/people", "employees.attendance.people"], ["/attendance/upload", "employees.attendance.upload"],
   ["/attendance/history", "employees.attendance.upload"], ["/attendance/settings", "employees.attendance.upload"],
-  ["/leave/requests", "employees.leave.requests"], ["/leave/balances", "employees.leave.balances"], ["/leave/setup", "employees.leave.setup"], ["/requests", "employees.people"], ["/salary", "employees.salary"], ["/training", "employees.training"], ["/overtime", "employees.overtime"], ["/attendance", "employees.attendance"], ["/leave", "employees.leave"], ["/holidays", "employees.holidays"], ["/employees", "employees.people"], ["/dashboard", "employees.people"], ["/", "employees.people"]];   // route prefix -> page, first match wins
+  ["/leave/requests", "employees.leave.requests"], ["/leave/balances", "employees.leave.balances"], ["/leave/setup", "employees.leave.setup"], ["/overtime/week", "employees.overtime.week"], ["/requests", "employees.people"], ["/salary", "employees.salary"], ["/training", "employees.training"], ["/overtime", "employees.overtime"], ["/attendance", "employees.attendance"], ["/leave", "employees.leave"], ["/holidays", "employees.holidays"], ["/employees", "employees.people"], ["/dashboard", "employees.people"], ["/", "employees.people"]];   // route prefix -> page, first match wins
 function pageOf(path){
   const p = String(path == null ? currentPath() : path).split('?')[0];
   const hit = PAGES.find(([pre]) => pre === '/' ? p === '/' : (p === pre || p.startsWith(pre + '/')));
@@ -270,19 +270,20 @@ function navModel(){
       { path:'/training', label:'Training & Competencies', icon:'award' },
     ] },
     { title:'Attendance', items:[
-      { path:'/overtime/submit', label:'Submit overtime', icon:'plus' },
       { path:'/overtime/records', label:'Overtime', icon:'layers', count: () => oklWaiting.kindCount('employees', 'Overtime') },
+      // 142: the Monday summary readers without HR access see only this (HR people have it as a tab of Overtime)
+      { path:'/overtime/week', label:'Overtime week', icon:'layers', hide: () => !!levelOf('employees.overtime') },
       { path:'/attendance', label:'Attendance', icon:'activity' },
     ] },
     { title:'Leave', items:[ { path:'/leave', label:'Leave', icon:'calendar' }, { path:'/holidays', label:'Public holidays', icon:'calendar' } ] },
-    { title:'Requests', items:[ { path:'/requests', label:'Make a procurement request', icon:'box' } ] },
+    // 16 Dec 2026 (user): Submit overtime and Make a procurement request are in Overtime & Requests (the landing page) only
     { title:'Help', items:[ { path:'/help', label:'How to use', icon:'info' } ] },
   ];   // 130 (8 Dec 2026, user): Salary switched OFF for everyone, admins too (SALARY_ON); its code and settings are kept
 }
 
 /* ---------------- Shell ---------------- */
 function allowedNav(){
-  return navModel().map(g => Object.assign({}, g, { items: g.items.filter(it => canOpen(it.path)) })).filter(g => g.items.length);
+  return navModel().map(g => Object.assign({}, g, { items: g.items.filter(it => canOpen(it.path) && !(it.hide && it.hide())) })).filter(g => g.items.length);
 }
 function renderShell(inner, meta){
   const path = currentPath().split('?')[0];
@@ -357,8 +358,9 @@ function fatalErrorHtml(err){
 /* ---------------- Boot / bootstrap / render ---------------- */
 async function bootstrap(){
   // "who am I" and the staff list at the same time (startup.js); each data call checks the sign-in itself
+  // 142: the Monday summary readers without HR access come in for Overtime week only: no staff list for them
   const data0 = Promise.all([
-    api('/webhook/employees/api/list'),
+    api('/webhook/employees/api/list').catch(e => e && e.status === 403 ? { employees: [], denied: e } : Promise.reject(e)),
     api('/webhook/employees/api/departments').catch(() => ({ departments: [] })),
   ]);
   data0.catch(() => { /* reported below, or the sign-in check already moved on */ });
@@ -366,6 +368,7 @@ async function bootstrap(){
   const auth = st.auth;
   if (auth.user && auth.user.must_change){ rememberHere(); toLandingKeepToken(); throw new Error('Password change required'); }
   const [data, dep] = await data0;
+  if (data.denied && !((auth && auth.access) || {})['employees.overtime.week']) throw data.denied;
   oklMe.follow(st, a => { if (a.user && a.user.must_change){ rememberHere(); toLandingKeepToken(); return; } if (S){ S.me = meFromAuth(a, 'employees'); render(); } });
   S = { me: meFromAuth(auth, 'employees'), employees: (data.employees || []).map(e => Object.assign(e, { name: properName(e.name) })).sort(byEnroll), departments: dep.departments || [] };
   resetIdleTimer();
@@ -958,34 +961,24 @@ const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d
 const fmtHours = n => String(Math.round(Number(n || 0) * 100) / 100);
 const hhmm = t => t ? String(t).slice(0, 5) : '';
 
-/* ---- Submit overtime and Make a procurement request: the shared forms in ../requests.js (the same page in every console).
-   HR picks the department first; the people listed are that department's active staff. ---- */
-let HRQ = { dept: '' };
-function hrqCfg(department, extra){
-  return Object.assign({ api: 'https://orangegroupsai.online', department, flow: 'dept', requester: (S.me && S.me.name) || '', icons: I,
-    people: S.employees.filter(e => isActiveEmp(e) && e.department === department).map(e => ({ enroll_id: e.enroll_id, name: e.name })).sort((x, y) => x.name.localeCompare(y.name)),
-    toast, noRecent: true, onSent: () => render() }, extra || {});
+/* ---- Submit overtime and Make a procurement request moved to Overtime & Requests (../requests/) on 16 Dec 2026 (user): the one
+   place they are raised, by each department's requesters. HR keeps approving (Overtime > Waiting for HR). An old link here opens it. ---- */
+function toRequests(kind){
+  location.replace('../requests/#/' + (kind === 'overtime' ? 'overtime' : 'requests'));
+  return { title:'Overtime & Requests', crumb:'Requests', html:`<div class="card"><div class="card-b small muted">Opening Overtime &amp; Requests...</div></div>` };
 }
-function viewOvertimeSubmit(){
-  if (!window.oklRequests) return { title:'Submit overtime', crumb:'Attendance', html: `<div class="card"><div class="card-b">${emptyState('alert', 'The form did not load', 'Reload the page.')}</div></div>` };
-  const pg = oklRequests.page('overtime', hrqCfg(HRQ.dept, { departments: S.departments || [], onDept: v => { HRQ.dept = v; render(); },
-    lede: 'Record overtime for any department. Pick the department, the day, the hours and who worked. The HR Manager is told of the day\'s submissions at midday.' }));
-  return { title: pg.title, crumb:'Attendance', keepScroll: true, html: pageHead(pg.title, pg.lede) + pg.html, bind: pg.bind };
-}
-function viewHrRequest(){
-  if (!window.oklRequests) return { title:'Make a procurement request', crumb:'Requests', html: `<div class="card"><div class="card-b">${emptyState('alert', 'The form did not load', 'Reload the page.')}</div></div>` };
-  const pg = oklRequests.page('item', hrqCfg((S.setup && S.setup.hr_department) || 'Business Support/HR'));
-  return { title: pg.title, crumb:'Requests', keepScroll: true, html: pageHead(pg.title, pg.lede) + pg.html, bind: pg.bind };
-}
-route('/requests', () => viewHrRequest());
-route('/overtime/submit', () => viewOvertimeSubmit());
+route('/requests', () => toRequests('item'));
+route('/overtime/submit', () => toRequests('overtime'));
 
 /* ---- Overtime: the log ---- */
 /* Shared page pattern for the HR pages (Overtime, Attendance): header with Export CSV, tabs, one filter strip. */
 // 128: a tab shows only when its own access line (or its page) lets the person open it
 const HR_TAB_SCOPE = { '/attendance': 'employees.attendance.overview', '/attendance/daily': 'employees.attendance.daily', '/attendance/people': 'employees.attendance.people',
   '/attendance/upload': 'employees.attendance.upload', '/leave': 'employees.leave.overview', '/leave/requests': 'employees.leave.requests',
-  '/leave/balances': 'employees.leave.balances', '/leave/setup': 'employees.leave.setup' };
+  '/leave/balances': 'employees.leave.balances', '/leave/setup': 'employees.leave.setup',
+  // 142: Overtime week opens for the Monday summary readers; the other Overtime tabs need the Overtime page
+  '/overtime/week': 'employees.overtime.week', '/overtime/waiting': 'employees.overtime', '/overtime/records': 'employees.overtime',
+  '/overtime/records/daily': 'employees.overtime', '/overtime/records/people': 'employees.overtime', '/overtime/records/entries': 'employees.overtime' };
 function hrTabOk(path){ return oklTabOk(HR_TAB_SCOPE[path]); }
 // the tab the route asked for, or the first one the person may open (null: none)
 function hrTabPath(path, all){ return hrTabOk(path) ? path : (all.find(hrTabOk) || null); }
@@ -1070,6 +1063,15 @@ const otNight = r => r.night === true || otEarlyEnd(r);
 const otTypeCell = r => dayBadge(otDayType(r)) + (otNight(r) ? ' <span class="badge b-info">Night</span>' : '');
 const otTypeText = r => dayTypeLabel(otDayType(r)) + (otNight(r) ? ', night' : '');
 
+/* 140 (16 Dec 2026): only overtime approved by the Department Manager AND HR counts (totals, by person, report). The rest is
+   pending: it shows in Entries with its status and as a "waiting" note, never in the totals. */
+const otCounts = r => r.status !== 'void' && r.approved !== false;
+const otPending = r => r.status !== 'void' && r.approved === false;
+const OT_STATE = { approved:['Approved','b-ok'], waiting_manager:['Waiting for the manager','b-warn'], waiting_hr:['Waiting for HR','b-info'], rejected:['Rejected','b-danger'], void:['Void','b-slate'] };
+const otStateBadge = r => { const st = r.state || (r.status === 'void' ? 'void' : 'approved'), x = OT_STATE[st] || [st, 'b-slate'];
+  return `<span class="badge ${x[1]}" title="${esc(r.void_reason || (r.manager ? 'Manager: ' + r.manager : ''))}">${esc(x[0])}</span>`; };
+const otStateText = r => (OT_STATE[r.state || (r.status === 'void' ? 'void' : 'approved')] || [r.state])[0];
+const otWork = r => esc(r.duty || '--') + (Number(r.photos) ? ` <span class="tiny muted" title="Pictures of the work">· ${Number(r.photos)} picture${Number(r.photos) === 1 ? '' : 's'}</span>` : '');
 let otListState = { preset:'last30', from:'', to:'', department:[], dayTypes:[], day:'', q:'', type:'', showVoid:false, mode:'overview', records:null, key:'' };
 function filteredOvertime(){
   const s = otListState, q = s.q.trim().toLowerCase(), types = empTypeMap();
@@ -1091,14 +1093,14 @@ function otIdLine(id){ const t = empTypeMap().get(id); return esc(id) + (t ? ' -
 function openOtPerson(id){
   const rows = filteredOvertime().filter(r => r.enroll_id === id).sort((a, b) => String(a.work_date) < String(b.work_date) ? 1 : -1);
   if (!rows.length) return;
-  const live = rows.filter(r => r.status !== 'void'), total = live.reduce((t, r) => t + Number(r.hours || 0), 0), s = otListState, nDays = new Set(live.map(r => String(r.work_date).slice(0, 10))).size;
+  const live = rows.filter(otCounts), total = live.reduce((t, r) => t + Number(r.hours || 0), 0), s = otListState, nDays = new Set(live.map(r => String(r.work_date).slice(0, 10))).size;
   openModal({
     title: rows[0].name, size:'wide', sub: [...new Set(rows.map(r => r.department).filter(Boolean))].join(', ') + (rows.some(r => r.department) ? ' - ' : '') + s.from + ' to ' + s.to,
     body: `<div class="grid g3" style="margin-bottom:12px">${[['Days of overtime', nDays], ['Total hours', fmtHours(total)], ['Average per day', fmtHours(nDays ? total / nDays : 0)]].map(([l, v]) => `<div class="stat"><div class="lbl">${l}</div><div class="val">${v}</div></div>`).join('')}</div>
-      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Date</th><th>Day type</th><th>Time</th><th>Hours</th><th>Submitted by</th>${rows.length !== live.length ? '<th>Status</th>' : ''}</tr></thead>
-      <tbody>${rows.map(r => `<tr ${r.status === 'void' ? 'style="opacity:.55"' : ''}><td data-label="Date" class="strong">${esc(fmtDayShort(String(r.work_date).slice(0, 10)))}</td><td data-label="Day type">${otTypeCell(r)}</td><td data-label="Time" class="tnum">${esc(otTimes(r))}</td><td data-label="Hours" class="tnum strong">${esc(fmtHours(r.hours))}</td>
-        <td data-label="Submitted by" class="small">${esc(r.submitted_by || r.recorded_by || '--')}</td>${rows.length !== live.length ? `<td data-label="Status">${r.status === 'void' ? '<span class="badge b-slate">Void</span>' : '<span class="badge b-ok">Recorded</span>'}</td>` : ''}</tr>`).join('')}
-        <tr><td class="strong">Total</td><td></td><td></td><td class="tnum strong">${fmtHours(total)}</td><td></td>${rows.length !== live.length ? '<td></td>' : ''}</tr></tbody></table></div>`,
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Date</th><th>Day type</th><th>Time</th><th>Hours</th><th>Work done</th><th>Submitted by</th>${rows.length !== live.length ? '<th>Status</th>' : ''}</tr></thead>
+      <tbody>${rows.map(r => `<tr ${r.status === 'void' ? 'style="opacity:.55"' : ''}><td data-label="Date" class="strong">${esc(fmtDayShort(String(r.work_date).slice(0, 10)))}</td><td data-label="Day type">${otTypeCell(r)}</td><td data-label="Time" class="tnum">${esc(otTimes(r))}</td><td data-label="Hours" class="tnum strong">${esc(fmtHours(r.hours))}</td><td data-label="Work done" class="small">${otWork(r)}</td>
+        <td data-label="Submitted by" class="small">${esc(r.submitted_by || r.recorded_by || '--')}</td>${rows.length !== live.length ? `<td data-label="Status">${otStateBadge(r)}</td>` : ''}</tr>`).join('')}
+        <tr><td class="strong">Total approved</td><td></td><td></td><td class="tnum strong">${fmtHours(total)}</td><td></td><td></td>${rows.length !== live.length ? '<td></td>' : ''}</tr></tbody></table></div>`,
     footer: `<button class="btn btn-ghost" data-close>Close</button>`,
   });
 }
@@ -1108,10 +1110,12 @@ function paintOtList(){
   const s = otListState;
   if (!s.records) { box.innerHTML = `<div class="small muted" style="padding:14px">Loading...</div>`; return; }
   const rows = filteredOvertime(), canEdit = canEditHere();
-  const live = rows.filter(r => r.status !== 'void');
-  const total = live.reduce((t, r) => t + Number(r.hours || 0), 0);
-  const foot = `<div class="small muted" style="padding:12px 14px">${live.length} ${live.length === 1 ? 'entry' : 'entries'}, ${fmtHours(total)} hours in total${rows.length !== live.length ? ' (voided entries not counted)' : ''}.</div>`;
+  const live = rows.filter(otCounts), pend = rows.filter(otPending);
+  const total = live.reduce((t, r) => t + Number(r.hours || 0), 0), pendH = pend.reduce((t, r) => t + Number(r.hours || 0), 0);
+  const pendNote = pend.length ? `${pend.length} ${pend.length === 1 ? 'entry' : 'entries'} (${fmtHours(pendH)} h) still waiting for the manager or HR: not counted until approved.` : '';
+  const foot = `<div class="small muted" style="padding:12px 14px">${live.length} approved ${live.length === 1 ? 'entry' : 'entries'}, ${fmtHours(total)} hours in total.${pendNote ? ' ' + pendNote : ''}${rows.some(r => r.status === 'void') ? ' Voided and rejected entries are not counted.' : ''}</div>`;
   if (!rows.length) { box.innerHTML = `<div class="small muted" style="padding:14px">No overtime recorded in this period.</div>`; return; }
+  if (s.mode !== 'entries' && !live.length) { box.innerHTML = `<div class="small muted" style="padding:14px">No approved overtime in this period.${pendNote ? ' ' + pendNote + ' See the Entries tab.' : ''}</div>`; return; }
   if (s.mode === 'overview') {
     const people = new Set(live.map(r => r.enroll_id)).size;
     const group = (keyFn) => { const g = new Map(); live.forEach(r => { const k = keyFn(r) || 'No department'; if (!g.has(k)) g.set(k, { key:k, hours:0, entries:0, people:new Set() }); const x = g.get(k); x.hours += Number(r.hours || 0); x.entries++; x.people.add(r.enroll_id); }); return [...g.values()]; };
@@ -1127,10 +1131,10 @@ function paintOtList(){
     const bar = (label, right, pct) => `<div><div class="row between small"><span class="strong">${esc(label)}</span><span class="muted">${right}</span></div><div class="bar" style="margin-top:4px"><i style="width:${pct}%"></i></div></div>`;
     box.innerHTML = `<div class="card-b">
       <div class="grid g3" style="margin-bottom:18px">
-        ${statCard('Total hours', fmtHours(total), live.length + ' ' + (live.length === 1 ? 'entry' : 'entries') + ' in this period', 'clock', 'brand', '', 'Overtime hours entered for the chosen period.\nVoided entries are left out.')}
+        ${statCard('Approved hours', fmtHours(total), live.length + ' ' + (live.length === 1 ? 'entry' : 'entries') + ' in this period', 'clock', 'brand', '', 'Overtime approved by the department manager and HR in the chosen period.\nOvertime still waiting, voided or rejected is left out.')}
         ${statCard('People', people, 'worked overtime', 'users', 'ok')}
-        ${statCard('Average per person', fmtHours(people ? total / people : 0), 'hours in this period', 'activity', 'info', '', 'Total hours / the number of people who worked overtime in the period.')}
-      </div>
+        ${statCard('Average per person', fmtHours(people ? total / people : 0), 'hours in this period', 'activity', 'info', '', 'Approved hours / the number of people with approved overtime in the period.')}
+      </div>${pendNote ? `<div class="notice" style="margin-bottom:14px">${esc(pendNote)}</div>` : ''}
       <div class="grid g2">
         <div><div class="strong" style="margin-bottom:8px">Hours by department</div><div class="stack" style="gap:11px">${depts.map(x => bar(x.key, fmtHours(x.hours) + ' h - ' + x.people.size + ' ' + (x.people.size === 1 ? 'person' : 'people') + ' - ' + fmtHours(x.hours / x.people.size) + ' h each', Math.round(x.hours / maxD * 100))).join('')}</div></div>
         <div><div class="strong" style="margin-bottom:8px">Most overtime</div><div class="stack" style="gap:11px">${topPeople.map(x => bar(nameOf.get(x.key) || x.key, fmtHours(x.hours) + ' h - ' + x.entries + ' ' + (x.entries === 1 ? 'day' : 'days'), Math.round(x.hours / maxP * 100))).join('')}</div></div>
@@ -1153,9 +1157,9 @@ function paintOtList(){
           <select class="inp" id="odDay" style="width:auto">${days.map(d => `<option value="${d}" ${d === s.day ? 'selected' : ''}>${esc(fmtDay(d))}</option>`).join('')}</select>
           <button class="btn btn-ghost btn-sm" id="odNext" ${k <= 0 ? 'disabled' : ''} aria-label="Next day">${I.chevR}</button></div>
         <div class="row small muted" style="gap:8px">${[...new Set(recs.map(otDayType))].map(dayBadge).join(' ')}${recs.some(otNight) ? ' <span class="badge b-info">Night</span>' : ''} <span>${recs.length} ${recs.length === 1 ? 'person' : 'people'}, ${fmtHours(dayTotal)} hours</span></div></div>
-      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Name</th><th>Department</th><th>Day type</th><th>Time</th><th>Hours</th><th>Submitted by</th></tr></thead>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Name</th><th>Department</th><th>Day type</th><th>Time</th><th>Hours</th><th>Work done</th><th>Submitted by</th></tr></thead>
         <tbody>${recs.map(r => `<tr><td data-label="Name"><div class="strong">${esc(r.name)}</div><div class="tiny muted mono">${otIdLine(r.enroll_id)}</div></td><td data-label="Department">${esc(r.department || '--')}</td><td data-label="Day type">${otTypeCell(r)}</td>
-          <td data-label="Time" class="tnum">${esc(otTimes(r))}</td><td data-label="Hours" class="tnum strong">${esc(fmtHours(r.hours))}</td><td data-label="Submitted by" class="small">${esc(r.submitted_by || r.recorded_by || '--')}</td></tr>`).join('')}</tbody></table></div>`;
+          <td data-label="Time" class="tnum">${esc(otTimes(r))}</td><td data-label="Hours" class="tnum strong">${esc(fmtHours(r.hours))}</td><td data-label="Work done" class="small">${otWork(r)}</td><td data-label="Submitted by" class="small">${esc(r.submitted_by || r.recorded_by || '--')}</td></tr>`).join('')}</tbody></table></div>`;
     $('#odDay').onchange = e => { s.day = e.target.value; paintOtList(); };
     $('#odPrev').onclick = () => { s.day = days[k + 1]; paintOtList(); };
     $('#odNext').onclick = () => { s.day = days[k - 1]; paintOtList(); };
@@ -1170,12 +1174,12 @@ function paintOtList(){
     return;
   }
   box.innerHTML = `<div class="tbl-wrap"><table class="tbl">
-      <thead><tr><th>Date</th><th>Day type</th><th>Name</th><th>Department</th><th>Time</th><th>Hours</th><th>Submitted by</th><th>Status</th>${canEdit ? '<th></th>' : ''}</tr></thead>
+      <thead><tr><th>Date</th><th>Day type</th><th>Name</th><th>Department</th><th>Time</th><th>Hours</th><th>Work done</th><th>Submitted by</th><th>Status</th>${canEdit ? '<th></th>' : ''}</tr></thead>
       <tbody>${rows.map(r => `<tr ${r.status === 'void' ? 'style="opacity:.55"' : ''}>
         <td data-label="Date">${esc(r.work_date)}</td><td data-label="Day type">${otTypeCell(r)}</td><td data-label="Name"><div class="strong">${esc(r.name)}</div><div class="tiny muted mono">${otIdLine(r.enroll_id)}</div></td><td data-label="Department">${esc(r.department||'--')}</td>
-        <td data-label="Time" class="tnum">${esc(otTimes(r))}</td><td data-label="Hours" class="tnum strong">${esc(fmtHours(r.hours))}</td>
+        <td data-label="Time" class="tnum">${esc(otTimes(r))}</td><td data-label="Hours" class="tnum strong">${esc(fmtHours(r.hours))}</td><td data-label="Work done" class="small">${otWork(r)}</td>
         <td data-label="Submitted by" class="small">${esc(r.submitted_by || r.recorded_by || '--')}</td>
-        <td data-label="Status">${r.status === 'void' ? `<span class="badge b-slate" title="${esc(r.void_reason||'')}">Void</span>` : '<span class="badge b-ok">Recorded</span>'}${r.status !== 'void' && r.edit_note ? ` <span class="badge b-info" title="${esc(r.edit_note)}">Edited</span>` : ''}</td>
+        <td data-label="Status">${otStateBadge(r)}${r.status !== 'void' && r.edit_note ? ` <span class="badge b-info" title="${esc(r.edit_note)}">Edited</span>` : ''}</td>
         ${canEdit ? `<td>${r.status === 'void' ? '' : `<div class="row" style="gap:6px"><button class="btn btn-ghost btn-sm" onclick="openEditOvertime(${Number(r.id)})">${I.edit} Edit</button><button class="btn btn-ghost btn-sm" onclick="openVoidOvertime(${Number(r.id)})">Void</button></div>`}</td>` : ''}</tr>`).join('')}</tbody></table></div>${foot}`;
 }
 async function loadOtList(){
@@ -1193,25 +1197,28 @@ function paintOtDept(){
 }
 function exportOvertimeCSV(){
   const cell = v => { const t = v == null ? '' : String(v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
-  const s = otListState, types = empTypeMap(), rows = filteredOvertime(), live = rows.filter(r => r.status !== 'void');
+  const s = otListState, types = empTypeMap(), rows = filteredOvertime(), live = rows.filter(otCounts);
   let head, data, tag = '';
   if (s.mode === 'entries') {
-    head = ['Date','Day type','Name','Enroll ID','Department','Type','Start','End','Hours','Submitted by','Status'];
-    data = rows.map(r => [r.work_date, otTypeText(r), r.name, r.enroll_id, r.department, types.get(r.enroll_id), hhmm(r.start_time), hhmm(r.end_time), fmtHours(r.hours), r.submitted_by || r.recorded_by, r.status]);
+    head = ['Date','Day type','Name','Enroll ID','Department','Type','Start','End','Hours','Work done','Submitted by','Status','Manager'];
+    data = rows.map(r => [r.work_date, otTypeText(r), r.name, r.enroll_id, r.department, types.get(r.enroll_id), hhmm(r.start_time), hhmm(r.end_time), fmtHours(r.hours), r.duty || '', r.submitted_by || r.recorded_by, otStateText(r), r.manager || '']);
   } else if (s.mode === 'daily') {
     tag = '_' + s.day;
-    head = ['Date','Day type','Name','Enroll ID','Department','Type','Start','End','Hours','Submitted by'];
-    data = live.filter(r => String(r.work_date).slice(0, 10) === s.day).map(r => [r.work_date, otTypeText(r), r.name, r.enroll_id, r.department, types.get(r.enroll_id), hhmm(r.start_time), hhmm(r.end_time), fmtHours(r.hours), r.submitted_by || r.recorded_by]);
+    head = ['Date','Day type','Name','Enroll ID','Department','Type','Start','End','Hours','Work done','Submitted by'];
+    data = live.filter(r => String(r.work_date).slice(0, 10) === s.day).map(r => [r.work_date, otTypeText(r), r.name, r.enroll_id, r.department, types.get(r.enroll_id), hhmm(r.start_time), hhmm(r.end_time), fmtHours(r.hours), r.duty || '', r.submitted_by || r.recorded_by]);
   } else {
     head = ['Enroll ID','Name','Department','Type','Weekdays','Weekday hours','Weekends','Weekend hours','Public holidays','Public holiday hours','Total days','Total hours','Night shifts','Night shift hours (already in the above)'];
     data = otPersonTotals(live).map(x => [x.id, x.name, [...x.depts].filter(Boolean).join(' / '), types.get(x.id), x.daysBy.weekday, fmtHours(x.byType.weekday), x.daysBy.weekend, fmtHours(x.byType.weekend), x.daysBy.public_holiday, fmtHours(x.byType.public_holiday), x.days, fmtHours(x.hours), x.nights, fmtHours(x.nightHours)]);
   }
   download('okl_overtime_' + (s.mode === 'entries' ? 'entries' : s.mode === 'daily' ? 'day' : 'by_person') + '_' + s.from + '_to_' + s.to + tag + '.csv', [head.join(',')].concat(data.map(r => r.map(cell).join(','))).join('\n'), 'text/csv;charset=utf-8');
 }
-/* Overtime report: Summary (days and hours by day type per person) + Daily detail (one line per entry). Void entries are left out. */
+/* Overtime report: Summary (days and hours by day type per person) + Daily detail (one line per entry, with the work done), both
+   approved overtime only (140); a third sheet lists what is still waiting for the manager or HR. Void and rejected entries are left out. */
 function otReportSheets(records, from, to, type){
-  const types = empTypeMap(), live = (records || []).filter(r => r.status !== 'void' && (!type || types.get(r.enroll_id) === type)).map(r => Object.assign({}, r, { name: properName(r.name) }));
-  if (!live.length) return null;
+  const types = empTypeMap(), mine = r => !type || types.get(r.enroll_id) === type;
+  const live = (records || []).filter(r => otCounts(r) && mine(r)).map(r => Object.assign({}, r, { name: properName(r.name) }));
+  const pend = (records || []).filter(r => otPending(r) && mine(r)).map(r => Object.assign({}, r, { name: properName(r.name) }));
+  if (!live.length && !pend.length) return null;
   const typeOf = id => types.has(id) ? typeLabel(types.get(id)) : '';
   const people = otPersonTotals(live);
   const rows = live.slice().sort((a, b) => byEnroll(a, b) || (String(a.work_date) < String(b.work_date) ? -1 : String(a.work_date) > String(b.work_date) ? 1 : 0) || String(a.start_time || '').localeCompare(String(b.start_time || '')));
@@ -1220,13 +1227,16 @@ function otReportSheets(records, from, to, type){
     // night shifts (078): their hours are already in the day type columns; the last two columns say how many of them were nights
     { name:'Summary', head:['Enroll ID', 'Name', 'Department', 'Type', 'Weekdays', 'OT weekday h', 'Weekends', 'OT weekend h', 'Public holidays', 'OT holiday h', 'Total days', 'Total OT', 'Night shifts', 'Of which night h'], widths:[12, 30, 20, 9, 10, 14, 10, 14, 15, 14, 11, 10, 12, 15],
       rows: people.map(x => [x.id, x.name, [...x.depts].filter(Boolean).join(' / '), typeOf(x.id), x.daysBy.weekday, hoursNum(x.byType.weekday), x.daysBy.weekend, hoursNum(x.byType.weekend), x.daysBy.public_holiday, hoursNum(x.byType.public_holiday), x.days, hoursNum(x.hours), x.nights, hoursNum(x.nightHours)]) },
-    { name:'Daily detail', head:['Enroll ID', 'Name', 'Department', 'Type', 'Date', 'Day', 'Day type', 'Start', 'End', 'Hours', 'Submitted by'], widths:[12, 30, 20, 9, 12, 6, 22, 8, 8, 8, 22],
-      rows: rows.map(r => { const d = String(r.work_date).slice(0, 10); return [r.enroll_id, r.name, r.department || '', typeOf(r.enroll_id), d, dayName(d), otTypeText(r), hhmm(r.start_time), hhmm(r.end_time) + (otEarlyEnd(r) ? ' (+1 day)' : ''), hoursNum(r.hours), r.submitted_by || r.recorded_by || '']; }) },
-  ];
+    { name:'Daily detail', head:['Enroll ID', 'Name', 'Department', 'Type', 'Date', 'Day', 'Day type', 'Start', 'End', 'Hours', 'Work done', 'Submitted by', 'Approved by manager'], widths:[12, 30, 20, 9, 12, 6, 22, 8, 8, 8, 36, 22, 24],
+      rows: rows.map(r => { const d = String(r.work_date).slice(0, 10); return [r.enroll_id, r.name, r.department || '', typeOf(r.enroll_id), d, dayName(d), otTypeText(r), hhmm(r.start_time), hhmm(r.end_time) + (otEarlyEnd(r) ? ' (+1 day)' : ''), hoursNum(r.hours), r.duty || '', r.submitted_by || r.recorded_by || '', r.manager || '']; }) },
+  ].concat(pend.length ? [
+    { name:'Not yet approved', head:['Enroll ID', 'Name', 'Department', 'Date', 'Day type', 'Start', 'End', 'Hours', 'Work done', 'Submitted by', 'Waiting for'], widths:[12, 30, 20, 12, 22, 8, 8, 8, 36, 22, 24],
+      rows: pend.sort((a, b) => byEnroll(a, b) || String(a.work_date).localeCompare(String(b.work_date))).map(r => { const d = String(r.work_date).slice(0, 10);
+        return [r.enroll_id, r.name, r.department || '', d, otTypeText(r), hhmm(r.start_time), hhmm(r.end_time), hoursNum(r.hours), r.duty || '', r.submitted_by || '', r.state === 'waiting_manager' ? 'Department manager' : 'HR']; }) }] : []);
 }
 function openOtReport(){
   const s = otListState;
-  openReportDialog({ title:'Download overtime report', intro:'Overtime days and hours by day type for every person with overtime, and every entry behind them.',
+  openReportDialog({ title:'Download overtime report', intro:'Approved overtime: days and hours by day type for every person, and every entry behind them with the work done. Overtime still waiting for approval is on its own sheet and not in the totals.',
     start:{ preset:s.preset, from:s.from, to:s.to, type:s.type }, empty:'There is no overtime in this period.',
     async build(from, to, type){
       const res = (s.records && s.key === from + '|' + to) ? { records:s.records } : await api('/webhook/employees/api/overtime?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to));
@@ -1239,9 +1249,18 @@ const OTW = { data: null, loading: false, busy: false };
 function otWaitingN(){ return oklWaiting.kindCount('employees', 'Overtime'); }
 function otTabs(){
   const n = otWaitingN();
-  return (n || levelOf('employees.overtime') === 'edit' ? [['waiting', 'Waiting to confirm' + (n ? ` <span class="nav-count" style="display:inline-block;margin-left:4px;min-width:18px;padding:0 6px;border-radius:9px;background:var(--brand);color:#fff;font-size:11px;font-weight:700;text-align:center">${n}</span>` : ''), '/overtime/waiting']] : [])
-    .concat([['overview', 'Overview', '/overtime/records'], ['daily', 'Daily', '/overtime/records/daily'], ['totals', 'By person', '/overtime/records/people'], ['entries', 'Entries', '/overtime/records/entries']]);
+  return (n || levelOf('employees.overtime') === 'edit' ? [['waiting', 'Waiting for HR' + (n ? ` <span class="nav-count" style="display:inline-block;margin-left:4px;min-width:18px;padding:0 6px;border-radius:9px;background:var(--brand);color:#fff;font-size:11px;font-weight:700;text-align:center">${n}</span>` : ''), '/overtime/waiting']] : [])
+    .concat([['overview', 'Overview', '/overtime/records'], ['daily', 'Daily', '/overtime/records/daily'], ['totals', 'By person', '/overtime/records/people'], ['entries', 'Entries', '/overtime/records/entries'],
+             ['week', 'Overtime week', '/overtime/week']]);   // 142: moved here from the Requests console
 }
+// 142: the whole plant for one week (the Monday 12:30 e-mail links here); the server decides who may see it (okl_ot_week_allowed)
+function viewOvertimeWeek(){
+  const q = new URLSearchParams(currentPath().split('?')[1] || ''), pg = window.oklOt ? oklOt.week(q.get('start') || '', '/overtime/week') : { html: '', bind(){} };
+  return { title:'Overtime week', crumb:'Attendance', keepScroll: true,
+    html: pageHead('Overtime week', 'The whole plant, Monday to Sunday: approved hours by department, what is still waiting, and the work done with its pictures. The same week is e-mailed to the managers every Monday at 12:30.')
+      + hrTabs(otTabs(), 'week') + pg.html, bind: pg.bind };
+}
+route('/overtime/week', () => viewOvertimeWeek());
 async function otwLoad(){
   OTW.loading = true;
   try { OTW.data = await api('/webhook/employees/api/overtime/waiting'); } catch (e) { OTW.data = { error: e.message }; }
@@ -1251,27 +1270,35 @@ async function otwConfirm(idsJson){
   if (OTW.busy) return; OTW.busy = true;
   try {
     const r = await api('/webhook/employees/api/overtime/confirm', { method:'POST', body:{ ids: JSON.parse(idsJson) } });
-    toast('Overtime confirmed', (r.confirmed || 0) + ' entr' + (r.confirmed === 1 ? 'y' : 'ies'), 'ok');
+    toast('Overtime approved', (r.confirmed || 0) + ' entr' + (r.confirmed === 1 ? 'y' : 'ies'), 'ok');
     OTW.data = null; oklWaiting.refresh('employees');
-  } catch (e) { toast('Not confirmed', e.message, 'err'); }
+  } catch (e) { toast('Not approved', e.message, 'err'); }
   OTW.busy = false; render();
 }
+// 140: HR sees only what the Department Manager approved (or departments with no manager). Review opens the submission with its
+// pictures (../overtime.js): approve, or reject people with a reason. Approve all approves every card at once.
+const OTW_OPEN = new Set();
+function otwToggle(b){ if (OTW_OPEN.has(b)) OTW_OPEN.delete(b); else OTW_OPEN.add(b); render(); }
 function viewOvertimeWaiting(){
   if (!OTW.data && !OTW.loading) otwLoad();
   const d = OTW.data, list = d && d.waiting || [];
+  const mgr = g => g.manager === 'none' ? 'no manager step (no manager, or the manager\'s own): straight to HR' : g.manager === 'before' ? 'sent before manager approval started' : 'approved by ' + (g.manager || 'the manager');
   const body = !d ? `<div class="card"><div class="card-b small muted">Loading...</div></div>`
     : d.error ? `<div class="card"><div class="card-b">${emptyState('alert', 'Could not load', esc(d.error))}</div></div>`
-    : !list.length ? `<div class="card"><div class="card-b">${emptyState('check', 'Nothing to confirm', 'Overtime submitted by the departments waits here until the HR Manager confirms it. You are also e-mailed at midday while anything waits.')}</div></div>`
-    : (d.can_confirm ? `<div class="row" style="margin-bottom:12px"><button class="btn btn-primary" onclick='otwConfirm(${esc(JSON.stringify(JSON.stringify(list.flatMap(g => g.ids))))})'>${I.check} Confirm all (${list.reduce((n, g) => n + g.people, 0)} entries)</button></div>` : '')
-      + list.map(g => `<div class="card" style="margin-bottom:12px"><div class="card-h"><div><h3>${esc(g.department || '')} · ${esc(String(g.work_date).slice(0, 10))}</h3>
-          <div class="sub">${esc(g.people)} ${g.people === 1 ? 'person' : 'people'} · ${esc(String(g.day_type || '').replace('_', ' '))} · submitted by ${esc(g.submitted_by || '')}</div></div>
-          ${d.can_confirm ? `<button class="btn btn-primary btn-sm" onclick='otwConfirm(${esc(JSON.stringify(JSON.stringify(g.ids)))})'>${I.check} Confirm</button>` : ''}</div>
-        ${(g.rows || []).some(r => r.edit_note) ? `<div class="card-b small" style="padding-bottom:0"><span class="badge b-info">Corrected after it was sent</span> <span class="muted">Who changed it, what it was before and why are under each name.</span></div>` : ''}
-        <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Who</th><th>Time</th><th style="text-align:right">Hours</th><th>Work</th></tr></thead><tbody>${(g.rows || []).map(r => `<tr><td data-label="Who">${esc(r.name || '')}${r.edit_note ? `<div class="tiny muted">${esc(r.edit_note)}</div>` : ''}</td>
-          <td data-label="Time" class="mono small">${esc(r.start || '')} - ${esc(r.end || '')}${r.start && r.end && String(r.end) < String(r.start) ? ' <span class="tiny muted">night, +1 day</span>' : ''}</td><td data-label="Hours" style="text-align:right">${esc(r.hours)}</td><td data-label="Work" class="small">${esc(r.duty || '')}</td></tr>`).join('')}</tbody></table></div></div>`).join('');
+    : !list.length ? `<div class="card"><div class="card-b">${emptyState('check', 'Nothing to approve', 'Overtime comes here after the department manager approves it. Only what HR approves counts. You are also e-mailed at midday while anything waits.')}</div></div>`
+    : (d.can_confirm ? `<div class="row" style="margin-bottom:12px;gap:10px;flex-wrap:wrap"><button class="btn btn-primary" onclick='otwConfirm(${esc(JSON.stringify(JSON.stringify(list.flatMap(g => g.ids))))})'>${I.check} Approve all (${list.reduce((n, g) => n + g.people, 0)} entries)</button><span class="small muted">To reject someone, open the card with <b>Review</b>.</span></div>` : '')
+      + list.map(g => `<div class="card" style="margin-bottom:12px"><div class="card-h"><div><h3>${esc(g.department || '')} · ${esc(fmtDayShort(String(g.work_date).slice(0, 10)))}</h3>
+          <div class="sub">${esc(g.people)} ${g.people === 1 ? 'person' : 'people'} · ${esc(fmtHours(g.hours))} h · ${esc(String(g.day_type || '').replace('_', ' '))}${g.night ? ', night shift' : ''} · submitted by ${esc(g.submitted_by || '')} · ${esc(mgr(g))}${g.photos ? ' · ' + esc(g.photos) + ' picture' + (g.photos === 1 ? '' : 's') : ''}</div></div>
+          <div class="row" style="gap:6px">${g.batch_id && window.oklOt ? `<button class="btn btn-ghost btn-sm" onclick="otwToggle('${esc(g.batch_id)}')">${OTW_OPEN.has(g.batch_id) ? 'Close' : 'Review'}</button>` : ''}
+          ${d.can_confirm ? `<button class="btn btn-primary btn-sm" onclick='otwConfirm(${esc(JSON.stringify(JSON.stringify(g.ids)))})'>${I.check} Approve</button>` : ''}</div></div>
+        ${OTW_OPEN.has(g.batch_id) ? `<div class="card-b" data-otw-hr="${esc(g.batch_id)}"></div>` : `${(g.rows || []).some(r => r.edit_note) ? `<div class="card-b small" style="padding-bottom:0"><span class="badge b-info">Corrected after it was sent</span> <span class="muted">Who changed it, what it was before and why are under each name.</span></div>` : ''}
+        <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Who</th><th>Time</th><th style="text-align:right">Hours</th><th>Work done</th></tr></thead><tbody>${(g.rows || []).map(r => `<tr><td data-label="Who">${esc(r.name || '')}${r.edit_note ? `<div class="tiny muted">${esc(r.edit_note)}</div>` : ''}</td>
+          <td data-label="Time" class="mono small">${esc(r.start || '')} - ${esc(r.end || '')}${r.start && r.end && String(r.end) < String(r.start) ? ' <span class="tiny muted">night, +1 day</span>' : ''}</td><td data-label="Hours" style="text-align:right">${esc(r.hours)}</td><td data-label="Work done" class="small">${esc(r.duty || '')}</td></tr>`).join('')}</tbody></table></div>`}</div>`).join('');
   return { title:'Overtime', crumb:'Attendance', keepScroll: true,
-    html: `${pageHead('Overtime', 'Hours submitted on the department forms: confirm what was submitted, then see the overview, day by day, totals by person and every entry.', `<button class="btn btn-ghost" onclick="OTW.data=null;oklWaiting.refresh('employees');render()">Refresh</button>`)}
-      ${hrTabs(otTabs(), 'waiting')}${body}` };
+    html: `${pageHead('Overtime', 'Overtime the department managers approved waits here for HR. Only what HR approves counts in the totals and the report.', `<button class="btn btn-ghost" onclick="OTW.data=null;oklWaiting.refresh('employees');render()">Refresh</button>`)}
+      ${hrTabs(otTabs(), 'waiting')}${body}`,
+    bind(){ document.querySelectorAll('[data-otw-hr]').forEach(b => oklOt.review(b, b.dataset.otwHr, 'hr', j => { OTW_OPEN.delete(b.dataset.otwHr);
+      toast('Overtime decided', (j.approved || 0) + ' approved' + (j.rejected ? ', ' + j.rejected + ' rejected' : ''), 'ok'); OTW.data = null; oklWaiting.refresh('employees'); render(); })); } };
 }
 route('/overtime/waiting', () => viewOvertimeWaiting());
 
@@ -1280,7 +1307,7 @@ function viewOvertimeList(mode){
   const s = otListState; s.mode = mode;
   return {
     title:'Overtime', crumb:'Attendance',
-    html: `${pageHead('Overtime', 'Hours submitted on the department forms: overview, day by day, totals by person, and every entry.', (mode === 'overview' ? '' : `<button class="btn btn-ghost" id="olCsv">${I.download} Export CSV</button>`) + (mode === 'totals' ? `<button class="btn btn-primary" id="olReport">${I.download} Download report</button>` : ''))}
+    html: `${pageHead('Overtime', 'Approved overtime: overview, day by day, totals by person, and every entry with its work and status.', (mode === 'overview' ? '' : `<button class="btn btn-ghost" id="olCsv">${I.download} Export CSV</button>`) + (mode === 'totals' ? `<button class="btn btn-primary" id="olReport">${I.download} Download report</button>` : ''))}
       ${hrTabs(otTabs(), mode)}
       ${hrFilterBar(s, 'ol', `<div class="field" style="margin:0"><label>Day type</label><div id="olDay"></div></div><label class="check" style="margin:0;align-self:flex-end;padding-bottom:10px"><input type="checkbox" id="olVoid" ${s.showVoid?'checked':''}> Show voided</label>`)}
       <div class="card"><div id="otListBody"></div></div>`,
@@ -2811,26 +2838,21 @@ route('/my-approvals', viewMyApprovals);
 
 /* ---- How to use (7 Nov 2026: every feature people notice has a short manual) ---- */
 const HELP = [
-  ['plus', 'Submit overtime', [
-    'Menu > Attendance > <b>Submit overtime</b>. Pick the department first: its active staff appear.',
-    'Pick the day (within the last 31 days); tick public holiday if it was one. Weekends are worked out by themselves. Worked through the night? Tick <b>Night shift</b>: pick the day it started, the date of the next morning shows, and an end such as 06:00 counts into the next morning.',
-    'Set the start and end time and tick everyone who worked those hours. A person can be in one group per day. Other hours or other work? <b>Add another group</b>.',
-    '<b>Submit overtime</b>: it goes into the overtime records and the HR Manager is told of the day\'s submissions at midday.',
-    'Made a mistake (wrong day, times or people)? Under the form, <b>Your submissions, last 7 days</b>: click <b>Correct</b>. It opens in the form the way you sent it: change the day or the groups, tick someone to add them, untick to remove, say what was wrong and <b>Save correction</b>. You can do this for 7 days after sending; after that, ask HR. If HR had already confirmed it, the changed lines go back to HR to confirm.']],
-  ['check', 'Overtime waiting to be confirmed (HR Manager)', [
-    'Menu > Attendance > <b>Overtime</b>: the first tab, <b>Waiting to confirm</b>, carries a number until you confirm.',
-    'Each card is one department\'s day. Check the people and hours, then <b>Confirm</b> (or <b>Confirm all</b>). The number goes down.',
-    'At midday you are e-mailed the entries still waiting, with a link that opens this page after you sign in.']],
+  ['plus', 'Submitting overtime and procurement requests', [
+    'Both are done in <b>Overtime &amp; Requests</b> (the home page), no longer here. Only each department\'s <b>requesters</b> and its manager can; an admin sets them in Users &gt; Approvers and requesters.',
+    'HR keeps the approving: <b>Overtime</b> > <b>Waiting for HR</b> (below).']],
+  ['check', 'Overtime waiting for HR (HR Manager)', [
+    'Menu > Attendance > <b>Overtime</b>: the first tab, <b>Waiting for HR</b>, carries a number. Only overtime the department manager has approved is here (or from a department with no manager).',
+    'Each card is one submission. <b>Review</b> shows each line of work with its pictures and everyone on it: <b>Reject</b> someone with the reason, then approve the rest. <b>Approve</b> (or <b>Approve all</b>) approves without opening.',
+    'Only what you approve counts in the Overtime totals, the report and the Google Sheet. At midday you are e-mailed what is waiting.',
+    '<b>Overtime week</b> (the last tab) shows the whole plant for a week with the pictures; the managers get the same summary by e-mail every Monday at 12:30 with a link to it. Managers without HR access see only this tab.']],
   ['clock', 'Upload attendance and absent-day reasons', [
     'Menu > Attendance > <b>Upload & settings</b>: choose the machine export (Daily Log .xls). New days are listed; <b>Import</b> saves their punches. Days already in the system are skipped.',
     'Why someone was absent: type a word in their empty day cell in the file before uploading, such as <b>Absent</b>, <b>Sick</b>, <b>Hospitalised</b>, <b>Maternity Leave</b> or <b>Lost his mother</b>. The upload lists each word and the status it becomes (Absent, Sick, Leave, or Other with the word as the comment); <b>Set statuses</b> saves them.',
     'This works on a file you uploaded before too: upload it again and only the statuses are new. The file is the record: if the console has a different status for that day, it is changed to what the file says. A blank cell changes nothing, and words on weekends or on days with punches are left out.']],
-  ['box', 'Make a procurement request', [
-    'Menu > Requests > <b>Make a procurement request</b>: for the HR department. You are the requester.',
-    'Pick the date it is needed by, then each item: material, material type, brand and specification (optional), quantity and why. <b>Send for approval</b>: your manager, then the plant manager.',
-    '<b>Needed by</b> must be at least 1 month from today. Each department can send at most <b>10 items a week</b> (Monday to Sunday); the form shows how many are left.']],
   ['check', 'My approvals', [
     'Menu > <b>My approvals</b> (the first item) lists everything waiting for you in this console.',
+    '<b>Overtime</b> (Department Managers): when your department submits overtime it shows under <b>To approve</b>. <b>Review</b> opens it here with the pictures of the work: <b>Reject</b> anyone who did not work (with the reason), then <b>Approve all</b>. It goes to HR after you approve.',
     'Four groups: <b>To approve</b> (requests that need your decision), <b>Assigned to you</b> (work to do), <b>Returned to you</b> (things you raised that were returned or rejected) and <b>Overdue in your area</b>.',
     'The orange number on the menu is the number of items on this page. It falls as you act.',
     '<b>Open</b> takes you straight to the item. A link in an e-mail or WhatsApp message does the same: sign in once with your e-mail or staff number and your PIN and you land on that item.']],
@@ -2845,7 +2867,7 @@ const HELP = [
 ];
 // How to use shows a card only to people who can open its page; `true` = everyone in this console. A card missing here is HIDDEN
 // (fail closed, 12 Nov 2026): workflow/tests/help_cards_test.js fails until every card says who sees it.
-const HELP_PAGE = { 'Submit overtime': '/overtime/submit', 'Overtime waiting to be confirmed (HR Manager)': '/overtime/records', 'Upload attendance and absent-day reasons': '/attendance/upload', 'Make a procurement request': '/requests', 'My approvals': true, 'Phone or laptop': true, 'Suggestions': true , 'Long lists': true};
+const HELP_PAGE = { 'Submitting overtime and procurement requests': true, 'Overtime waiting for HR (HR Manager)': '/overtime/records', 'Upload attendance and absent-day reasons': '/attendance/upload', 'My approvals': true, 'Phone or laptop': true, 'Suggestions': true , 'Long lists': true};
 const HELP_MINE = () => HELP.filter(h => { const g = HELP_PAGE[h[1]]; return g === true || (!!g && (typeof g === 'function' ? g() : canOpen(g))); });
 function viewHelp(){
   return { title:'How to use', crumb:'Help', html: pageHead('How to use', 'The short version of each task.')

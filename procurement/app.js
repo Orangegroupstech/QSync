@@ -211,7 +211,6 @@ function navModel(){
     { title:'Mine', items:[ { path:'/my-approvals', label:'My approvals', icon:'check', count: () => oklWaiting.count('procurement') } ] },
     { title:'Modules', items:[
       { path:'/items', label:'Procurement Log', icon:'box' },
-      { path:'/new-request', label:'Make a procurement request', icon:'plus' },
       { path:'/stock', label:'Spares stock (Engineering)', icon:'box' },
       { path:'/prd-stock', label:'Production store stock', icon:'box' },
     ] },
@@ -871,28 +870,10 @@ function viewSettings(){
 }
 route('/settings', viewSettings);
 
-/* ============================================================
-   New Request (unified 7 Nov 2026): the shared procurement request form (../requests.js), the same page, checks and
-   words as Engineering, HR, QSync and Production. Pick the department, the requester is you; it goes into the same
-   approvals as the old hosted form. Engineering's own requests (with the store parts list) are made in the Engineering console.
-   ============================================================ */
-let NR = { dept: '' };
-function viewNewRequest(){
-  if (!rolesCache && !rolesLoading && !rolesError) loadRoles();
-  const deptNames = [...new Set((rolesCache || [])
-    .filter(r => r.flow === 'dept' && r.stage === 'requester' && r.department)
-    .map(r => r.department))].sort();
-  let note = '';
-  if (rolesLoading) note = `<div class="hint" style="margin-bottom:14px">${I.info}<span>Loading the departments...</span></div>`;
-  else if (rolesError) note = `<div class="notice info" style="margin-bottom:14px">${I.info}<div>Could not load the departments (${esc(rolesError)}).
-      <button class="btn btn-ghost btn-sm" onclick="retryRoles()">Retry</button></div></div>`;
-  if (!window.oklRequests) return { title:'New Request', crumb:'Modules', html: `<div class="card"><div class="card-b">${emptyState('alert', 'The form did not load', 'Reload the page.')}</div></div>` };
-  const pg = oklRequests.page('item', { api: API_BASE, department: NR.dept, departments: deptNames, flow: 'dept', requester: (S.me && S.me.name) || '', icons: I, toast, noRecent: true,
-    onDept: v => { NR.dept = v; render(); }, onSent: () => render(),
-    lede: 'Pick the department the request is for. It goes to that department\'s approvers, as the old form did. Engineering requests (store parts list) are made in the <a href="../engineering/#/requests">Engineering console</a>.' });
-  return { title: pg.title, crumb:'Modules', keepScroll: true, html: pageHead(pg.title, pg.lede) + note + pg.html, bind: pg.bind };
-}
-route('/new-request', () => viewNewRequest());
+/* ---- New Request: since 16 Dec 2026 (user) procurement requests are raised only in Overtime & Requests (../requests/), by each
+   department's requesters (Procurement does not raise for other departments). An old link here opens it. ---- */
+route('/new-request', () => { location.replace('../requests/#/requests');
+  return { title:'Overtime & Requests', crumb:'Modules', html:`<div class="card"><div class="card-b small muted">Opening Overtime &amp; Requests...</div></div>` }; });
 
 /* ============================================================
    Engineering spares moved to the Engineering console (migration 018): stock, receipts, issues and counts live in the
@@ -1145,11 +1126,9 @@ route('/approve/:batch', viewApprove);
 
 /* ---- How to use (7 Nov 2026: every feature people notice has a short manual) ---- */
 const HELP = [
-  ['box', 'Make a procurement request', [
-    'Menu > <b>Make a procurement request</b>. Pick the department the request is for, then the date it is needed by.',
-    'Add each item: material, material type, brand and specification (optional), quantity, why. <b>Send for approval</b>: that department\'s manager, then the plant manager.',
-    '<b>Needed by</b> must be at least 1 month from today. Each department can send at most <b>10 items a week</b> (Monday to Sunday); the form shows how many are left.',
-    'Engineering requests (with the store parts list) are made in the Engineering console.']],
+  ['box', 'Raising a procurement request', [
+    'Requests are raised in <b>Overtime &amp; Requests</b> (the home page), by each department\'s <b>requesters</b> and its manager (Users &gt; Approvers and requesters), Engineering included. They are no longer raised here.',
+    'They reach this console for approval and in the <b>Procurement Log</b> as before.']],
   ['check', 'Approve a request', [
     'An approval e-mail now links to the request in this console. Sign in with your e-mail or staff number and your PIN and you land on it. You can also open it from <b>My approvals</b>.',
     'Approve or reject each item, then <b>Submit decisions</b>. A reason is needed when any item is rejected. Only the approver of the request\'s current step can decide it.',
@@ -1157,6 +1136,7 @@ const HELP = [
     'When you submit, you are taken to the <b>whole store</b> of that request (Production > Store or Engineering > Spares), with its items highlighted at the top, so you see all the stock and its status.']],
   ['check', 'My approvals', [
     'Menu > <b>My approvals</b> (the first item) lists everything waiting for you in this console.',
+    '<b>Overtime</b> (Department Managers): when your department submits overtime it shows under <b>To approve</b>. <b>Review</b> opens it here with the pictures of the work: <b>Reject</b> anyone who did not work (with the reason), then <b>Approve all</b>. It goes to HR after you approve.',
     'Four groups: <b>To approve</b> (requests that need your decision), <b>Assigned to you</b> (work to do), <b>Returned to you</b> (things you raised that were returned or rejected) and <b>Overdue in your area</b>.',
     'The orange number on the menu is the number of items on this page. It falls as you act.',
     '<b>Open</b> takes you straight to the item. A link in an e-mail or WhatsApp message does the same: sign in once with your e-mail or staff number and your PIN and you land on that item.']],
@@ -1195,7 +1175,7 @@ const HELP = [
 ];
 // How to use shows a card only to people who can open its page; `true` = everyone in this console. A card missing here is HIDDEN
 // (fail closed, 12 Nov 2026): workflow/tests/help_cards_test.js fails until every card says who sees it.
-const HELP_PAGE = { 'Make a procurement request': '/new-request', 'Approve a request': '/', 'Procurement log: stages and closing': '/items', 'Procurement log: what arrived and Excel': '/items', 'Settings: the request rules': '/settings', 'Spares stock (Engineering store)': '/stock', 'Production store stock': '/prd-stock', 'My approvals': true, 'Phone or laptop': true, 'Suggestions': true , 'Long lists': true};
+const HELP_PAGE = { 'Raising a procurement request': true, 'Approve a request': '/', 'Procurement log: stages and closing': '/items', 'Procurement log: what arrived and Excel': '/items', 'Settings: the request rules': '/settings', 'Spares stock (Engineering store)': '/stock', 'Production store stock': '/prd-stock', 'My approvals': true, 'Phone or laptop': true, 'Suggestions': true , 'Long lists': true};
 const HELP_MINE = () => HELP.filter(h => { const g = HELP_PAGE[h[1]]; return g === true || (!!g && (typeof g === 'function' ? g() : canOpen(g))); });
 function viewHelp(){
   return { title:'How to use', crumb:'Help', html: pageHead('How to use', 'The short version of each task.')

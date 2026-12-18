@@ -687,6 +687,7 @@ input.inp,select.inp,textarea.inp{border-color:#9FAEA4}
 
 /* QC laboratory (lab.js) */
 .lab-areas{display:flex;flex-wrap:wrap;gap:6px}
+.inp[data-auto]{background:var(--info-bg);border-color:var(--info-line)}   /* Phase D: sample weight filled from another API */
 .lab-areas .inp{width:118px;padding:7px 9px}
 .lab-units{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px}
 .lab-unit .inp{width:100%;padding:7px 9px;margin:3px 0}
@@ -710,6 +711,94 @@ input.inp,select.inp,textarea.inp{border-color:#9FAEA4}
 .chips-line > *{flex:0 0 auto;white-space:nowrap}
 /* long words (e-mails, codes) wrap inside their cell instead of spilling out */
 .wrap-any{overflow-wrap:anywhere;word-break:break-word}
+
+/* 134: a product missing its details flashes until they are filled in; no flashing for people who ask for less motion */
+.blink{animation:blink 1.4s ease-in-out infinite}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.35}}
+@media (prefers-reduced-motion: reduce){.blink{animation:none}}
+th.th-sort{cursor:pointer;user-select:none;white-space:nowrap}
+th.th-sort .arr{opacity:.55;font-size:11px;margin-left:3px}
+
+/* 135: Certificate of Analysis and Batch Release Certificate (laid out like the paper forms; Times on paper) */
+/* certificates (135; 141: printed on the letterhead paper and signed by hand: no logo, address or tagline; space left at the top and bottom) */
+.sheet.cert{font-family:'Times New Roman',Times,serif;max-width:820px;margin:0 auto;color:#111}
+.cert-title{font-size:15px;font-weight:700;text-align:center;letter-spacing:.04em;margin:4px 0 14px;text-decoration:underline}
+.cert-title.brc{font-size:16px;text-decoration:none;border:1px solid #333;padding:4px 0}
+.sheet.cert table th,.sheet.cert table td{border:1px solid #333;font-size:12.5px;text-transform:none;letter-spacing:0;padding:5px 8px;color:#111}
+.sheet.cert table th{background:#fff;font-weight:700;font-size:12.5px;width:150px}
+.sheet.cert table.cert-res th{width:auto;text-align:left}
+.sheet.cert .cert-sr{width:44px;text-align:center}
+.sheet.cert table.cert-kv.brc th{width:38%}
+.cert-text{font-size:13.5px;line-height:1.75;text-align:justify}
+.cert-remark{font-size:13px;margin:6px 0 16px}
+.cert-signs{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:22px}
+.cert-signs.brc{margin-top:34px;text-align:center}
+.cert-sign{font-size:12.5px}
+.cert-sign-l{font-weight:700}
+.cert-sign-r{font-weight:700}
+.cert-line{margin-top:30px;white-space:nowrap;overflow:hidden}
+.cert-sd{font-weight:700}
+.cert-foot.brc{border-top:1px solid #333;text-align:center;font-weight:700;font-size:12.5px;color:#111;margin-top:60px;padding-top:4px}
+@page certlh{size:A4;margin:45mm 15mm 20mm 15mm}
+@media print{
+  .sheet.cert{max-width:none;page:certlh}
+  .cert-signs{grid-template-columns:repeat(3,1fr) !important}
+  .sheet.cert table th,.sheet.cert table td{border:1px solid #333 !important;color:#111 !important;padding:5px 8px !important;font-size:12.5px !important}
+  .sheet.cert table th{background:#fff !important;text-transform:none !important;letter-spacing:0 !important}
+}
+
+/* 145 (Phase E, 17 Dec 2026): documents on A4 pages with the SOP annexure heading (annexDoc / annexPaginate in lab.js).
+   A page is 186 x 272 mm of content: A4 less the 12 mm print margins (1 mm spare for rounding). */
+.annex-doc{overflow-x:auto;padding-bottom:4px}
+.annex-src{width:186mm}
+.annex-page{width:186mm;height:272mm;padding:12mm;margin:0 auto 18px;background:#fff;color:#111;box-shadow:0 1px 4px rgba(0,0,0,.18),0 0 0 1px #E3E7E5;
+  display:flex;flex-direction:column;box-sizing:content-box}
+.annex-page *,.annex-src *{color:#111}
+.annex-body{flex:1;overflow:hidden;min-height:0}
+.annex-page .annex-body,.annex-src{font-size:12px;line-height:1.45}
+table.annex-head{width:100%;border-collapse:collapse;margin:0 0 14px;font-family:'Times New Roman',Times,serif;table-layout:fixed}
+table.annex-head td{border:1px solid #111;padding:3px 7px;vertical-align:middle;font-size:12pt;text-transform:none;letter-spacing:0;background:#fff}
+table.annex-head .ah-logo{text-align:center;padding:2px}
+table.annex-head .ah-logo img{height:38px;width:auto;display:inline-block}
+table.annex-head .ah-co{font-weight:700;font-size:16pt;text-align:center}
+table.annex-head .ah-k{font-weight:700;font-size:10pt;white-space:nowrap}
+table.annex-head .ah-tk{font-size:12pt}
+table.annex-head .ah-v{font-size:10pt}
+table.annex-head .ah-title{font-weight:700;font-size:12pt;text-align:center}
+.annex-body table:not(.annex-head),.annex-src table:not(.annex-head){width:100%;border-collapse:collapse;font-size:11px;margin-bottom:10px}
+.annex-body table:not(.annex-head) th,.annex-body table:not(.annex-head) td,.annex-src table:not(.annex-head) th,.annex-src table:not(.annex-head) td{border:1px solid #9AA19D;padding:4px 7px;text-align:left;vertical-align:top}
+.annex-body table:not(.annex-head) th,.annex-src table:not(.annex-head) th{background:#F2F5F3;font-weight:700}
+.annex-body h2,.annex-src h2{font-size:16px;margin:0 0 2px;text-align:center}
+.annex-body h4,.annex-src h4{font-size:12px;text-transform:uppercase;letter-spacing:.05em;margin:12px 0 5px;border-bottom:1.5px solid #111;padding-bottom:2px}
+.annex-body p,.annex-src p{margin:0 0 6px}
+.annex-body .tiny,.annex-src .tiny{font-size:10px;color:#444}
+.annex-body .mono,.annex-src .mono{font-family:var(--mono);font-size:10px;word-break:break-all}
+.ann-result{border:2px solid #14532D;background:#ECF6F0;padding:7px 10px;margin:8px 0 4px;font-size:12.5px}
+.ann-result.bad{border-color:#B3261E;background:#FDECEA}
+.ann-signs{display:grid;grid-template-columns:1.3fr 1.3fr 1fr;gap:0;border:1px solid #111;margin-top:6px}
+.ann-signs > div{border-left:1px solid #111;padding:5px 8px;min-height:58px;font-size:11px;font-weight:700}
+.ann-signs > div:first-child{border-left:0}
+@page annex{size:A4;margin:12mm}
+@media print{
+  .annex-doc{overflow:visible;padding:0}
+  .annex-page{page:annex;padding:0;margin:0;box-shadow:none;break-after:page;page-break-after:always}
+  .annex-page:last-child{break-after:auto;page-break-after:auto}
+  .annex-body table:not(.annex-head) th{background:#F2F5F3 !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .ann-result{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+@media (max-width:860px){ .annex-page{margin-left:0} }
+
+/* Phase F (18 Dec 2026): the Analysis Report as Annexure-01 - the annexure heading in the repeating table head, page numbers at the foot */
+.sheet.sheet-annex table.report-frame > thead table.annex-head{margin-bottom:12px}
+.sheet.sheet-annex table.annex-head td{border:1px solid #111 !important;padding:3px 7px !important;vertical-align:middle;background:#fff !important;text-transform:none;letter-spacing:0;color:#111}
+.sheet.sheet-annex table.annex-head .ah-k{font-size:10pt !important;font-weight:700}
+.sheet.sheet-annex table.annex-head .ah-v{font-size:10pt !important}
+.sheet.sheet-annex table.annex-head .ah-co{font-size:16pt !important;font-weight:700;text-align:center}
+.sheet.sheet-annex table.annex-head .ah-title,.sheet.sheet-annex table.annex-head .ah-tk{font-size:12pt !important;font-weight:700}
+.sheet.sheet-annex table.annex-head .ah-title{text-align:center}
+.sheet.sheet-annex table.annex-head .ah-logo{text-align:center;padding:2px !important}
+@page a1report{size:A4;margin:12mm 12mm 14mm;@bottom-right{content:"Page " counter(page) " of " counter(pages);font:10px 'Times New Roman',Times,serif;color:#111}}
+@media print{ .sheet.sheet-annex{page:a1report} }
 
 body{background:#fff}
 .pr-bar{max-width:900px;margin:18px auto;padding:16px 18px;border:1px solid #D6DAD8;border-radius:10px;font:14px/1.5 system-ui,Segoe UI,Arial,sans-serif;color:#111}
@@ -928,7 +1017,7 @@ function meFromAuth(auth, scope){
 function hasSignoff(role){ return !!(S && S.me && (S.me.is_admin || (S.me.signoff || []).includes('signoff.' + role))); }
 // Access per page (migration 022): 'edit' | 'submit' | 'view' | undefined. Admins may do everything.
 function levelOf(scope){ return !S || !S.me ? undefined : (S.me.is_admin ? 'edit' : S.me.access[scope]); }
-const PAGES = [['/review', 'qsync.review'], ['/backups', 'qsync.backups'], ['/lab/oos', 'qsync.oos'], ['/lab/master', 'qsync.master'], ['/lab', 'qsync.lab'], ['/dept', 'qsync.dept'],
+const PAGES = [['/review', 'qsync.review'], ['/backups', 'qsync.backups'], ['/lab/oos', 'qsync.oos'], ['/lab/master', 'qsync.master'], ['/lab', 'qsync.lab'], ['/dept', 'qsync'],
   ['/reports', 'qsync.reports'], ['/apqr', 'qsync.apqr'], ['/products', 'qsync.master'],
   ['/new', 'qsync.requests'], ['/requests', 'qsync.requests'], ['/sheet', 'qsync.requests'], ['/audit', 'qsync.requests']];   // route prefix -> page, first match wins
 function pageOf(path){
@@ -936,7 +1025,7 @@ function pageOf(path){
   const hit = PAGES.find(([pre]) => p === pre || p.startsWith(pre + '/'));
   return hit ? hit[1] : 'qsync';
 }
-function canOpen(path){ return /^\/(help|my-approvals|ipqa|ipqa-new|qa|compression)(\/|\?|$)/.test(String(path == null ? currentPath() : path)) ? true : !!levelOf(pageOf(path)); }   // How to use: everyone
+function canOpen(path){ return /^\/(help|my-approvals|ipqa|ipqa-new|qa|compression|coa|brc|backup-files)(\/|\?|$)/.test(String(path == null ? currentPath() : path)) ? true : !!levelOf(pageOf(path)); }   // How to use: everyone
 function canRaiseRequest(){ return ['submit', 'edit'].includes(levelOf('qsync.requests')); }
 function noAccess(){
   try { sessionStorage.setItem('okl.notice', 'You do not have access to QSync. Ask an admin if you need it.'); } catch(e) { /* ignore */ }
@@ -1131,10 +1220,6 @@ function navModel(){
       { path:'/reports', label:'Reports and Trends', icon:'chart' },
       { path:'/apqr', label:'Annual product review', icon:'doc' },
     ]},
-    { title:'Department requests', items:[
-      { path:'/dept/procurement', label:'Make a procurement request', icon:'box' },
-      { path:'/dept/overtime', label:'Submit overtime', icon:'clock' },
-    ]},
     { title:'Administration', items:[
       { path:'/lab/master', label:'Lab master data', icon:'settings' },
       { path:'/review', label:'System review', icon:'check' },        // 129
@@ -1311,7 +1396,7 @@ function viewNewRequest(){
   if (!canRaiseRequest()) return { title:'New test request', crumb:'Workspace', html:`<div class="card"><div class="card-b">${emptyState('lock','View-only access','Raising a test request needs "submit" access to Test requests. Ask an admin to grant it in User Management.')}</div></div>` };
   // the one form shared with the Production console (frontend/testrequest.js)
   const pg = oklTestRequest.page({ api: API_BASE, products: (S && S.products) || [], icons: I, toast, pageHead, cancelHref: '#/requests',
-    onDone: async () => { await bootstrap(); rqReset(); go('/requests'); } });
+    onDone: async () => { await bootstrap(); rqReset(); location.replace('#/requests'); } });   // 133: Back does not reopen the sent form
   return { title:'New test request', crumb:'Workspace', html: pg.html, bind: pg.bind };
 }
 
@@ -1333,7 +1418,8 @@ async function rqLoad(more){
   if (!more) RQ = { key, rows: [], total: null, next: null, busy: true, error: '' }; else RQ.busy = true;
   render();
   try {
-    const d = await api('/webhook/admin/api/requests?' + rqParams(more && RQ.next ? { after_t: RQ.next.t, after_id: RQ.next.id } : {}).toString());
+    const nx = more && RQ.next ? (RQ.next.offset != null ? { offset: RQ.next.offset } : { after_t: RQ.next.t, after_id: RQ.next.id }) : {};   // 134: a column sort pages by position
+    const d = await api('/webhook/admin/api/requests?' + rqParams(nx).toString());
     if (!RQ || RQ.key !== key) return;                    // the filters changed meanwhile: that answer is for an old list
     RQ.rows = RQ.rows.concat(d.rows || []); RQ.total = d.total; RQ.next = d.next || null; RQ.busy = false;
   } catch (e) { if (RQ && RQ.key === key) { RQ.busy = false; RQ.error = e.message; } }
@@ -1349,6 +1435,16 @@ function resultBadge(r){
   if (ev === null) return `<span class="badge b-slate">Not tested</span>`;
   return ev === 'pass' ? `<span class="badge b-ok">${I.check} IPQA pass</span>` : `<span class="badge b-danger">${I.x} IPQA out of spec</span>`;   // IPQA checks only: QC results show on the batch pages
 }
+// 134 (user): click a heading to sort the whole list (on the server, so it holds across "Show 50 more"); again = the other way
+function rqTh(col, label){
+  const m = /^(\w+)_(asc|desc)$/.exec(listState.sort || ''), on = m && m[1] === col;
+  return `<th class="th-sort" onclick="rqSortBy('${col}')" title="Sort by ${esc(label)}">${esc(label)}<span class="arr">${on ? (m[2] === 'asc' ? '▲' : '▼') : '↕'}</span></th>`;
+}
+function rqSortBy(col){
+  const m = /^(\w+)_(asc|desc)$/.exec(listState.sort || '');
+  listState.sort = col + '_' + (m && m[1] === col && m[2] === (col === 'updated' ? 'desc' : 'asc') ? (col === 'updated' ? 'asc' : 'desc') : (col === 'updated' ? 'desc' : 'asc'));
+  render();
+}
 function viewRequests(){
   const want = rqParams().toString();
   if (!RQ || RQ.key !== want) setTimeout(() => { if (!RQ || RQ.key !== rqParams().toString()) rqLoad(false); }, 0);
@@ -1359,7 +1455,7 @@ function viewRequests(){
   const resultOptions = [['pass','IPQA pass'],['fail','IPQA out of spec'],['untested','Not tested']]
     .map(([k,label]) => `<option value="${k}" ${listState.result===k?'selected':''}>${label}</option>`).join('');
   const years = S.request_years || yearsFromDates(S.requests, 'createdAt');
-  const sortOptions = [['updated','Recently updated'],['created','Newest first'],['oldest','Oldest first']]
+  const sortOptions = [['updated','Recently updated'],['created','Newest first'],['oldest','Oldest first']].concat(/_(asc|desc)$/.test(listState.sort) ? [[listState.sort, 'By the column heading']] : [])
     .map(([k,label]) => `<option value="${k}" ${listState.sort===k?'selected':''}>${label}</option>`).join('');
   const loading = !RQ || RQ.key !== want || (RQ.busy && !rows.length);
   const more = RQ && RQ.next ? `<button class="btn btn-ghost btn-sm" ${RQ.busy ? 'disabled' : ''} onclick="rqLoad(true)">${RQ.busy ? 'Loading...' : 'Show 50 more'}</button>` : '';
@@ -1367,7 +1463,7 @@ function viewRequests(){
   const body = RQ && RQ.error ? `<div class="card-b">${emptyState('alert', 'Could not load the requests', esc(RQ.error), '<button class="btn btn-primary" onclick="rqLoad(false)">Try again</button>')}</div>`
     : loading ? `<div class="card-b small muted">Loading...</div>`
     : rows.length ? `<div class="tbl-wrap"><table class="tbl" data-nopage data-nosort>
-      <thead><tr><th>Request</th><th>Product / Batch</th><th>Stage</th><th>Status</th><th>IPQA result</th><th>Updated</th><th></th></tr></thead>
+      <thead><tr>${rqTh('request', 'Request')}${rqTh('product', 'Product / Batch')}${rqTh('stage', 'Stage')}${rqTh('status', 'Status')}<th>IPQA result</th>${rqTh('updated', 'Updated')}<th></th></tr></thead>
       <tbody>${rows.map(r => `
         <tr class="clickable" onclick="go('/sheet/${r.id}')">
           <td data-label="Request"><div class="req-no">${esc(r.requestNo)}</div></td>
@@ -1539,6 +1635,13 @@ function viewSheet(id){
   };
 }
 
+// 148: the unit is a choice of the units that fit the product and stage (testrequest.js oklUnitsFor; the server checks the same)
+function qfUnit(r){
+  const us = (window.oklUnitsFor ? window.oklUnitsFor(PRODUCTS_META[r.productName], r.stage) : []), cur = String(r.batchSizeUnit || '').toLowerCase();
+  const list = us.length ? us : [cur].filter(Boolean);
+  return `<div class="field"><label for="qf_batch_size_unit">Batch size unit</label><select class="inp" id="qf_batch_size_unit" data-qf="batch_size_unit">
+    ${list.length > 1 && !list.includes(cur) ? '<option value="">Choose</option>' : ''}${list.map(u => `<option ${u === cur || (list.length === 1) ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></div>`;
+}
 // 126: the QA Supervisor corrects a request QC returned: batch details only (never product or stage), then QC again; before receipt also Reject (to IPQA)
 function qaFixRequest(id){
   const r = reqById(id); if (!r) return;
@@ -1550,13 +1653,13 @@ function qaFixRequest(id){
     meaning: 'You sign as the QA Supervisor. Every change is kept in the history with the old value, the new value and your comment.',
     body: `<div class="notice warn" style="margin-bottom:12px">${I.info} <span><b>QC says:</b> <i>${esc(ret.comment || '')}</i></span></div>
       <div class="hint" style="margin-bottom:12px">${I.alert}<span><b>Cross-check every item</b> against the batch documents before you sign: batch number, batch size and unit, manufacturing and expiry dates, and the tests required. Product and stage cannot change here (a wrong product or stage is voided and raised again).</span></div>
-      <div class="grid g2">${f('batch_no', 'Batch number', r.batchNo)}${f('batch_size', 'Batch size', r.batchSize)}${f('batch_size_unit', 'Batch size unit', r.batchSizeUnit)}
+      <div class="grid g2">${f('batch_no', 'Batch number', r.batchNo)}${f('batch_size', 'Batch size (a number)', r.batchSize)}${qfUnit(r)}
         ${f('mfg_date', 'Mfg date (as on the batch record)', r.mfgMonth)}${f('exp_date', 'Exp date (as on the batch record)', r.expMonth)}${f('test_required', 'Tests required', r.testRequired)}</div>
       <div class="field"><label for="qfCom">What you checked or corrected (needed)</label><textarea class="inp" id="qfCom" rows="2"></textarea></div>`,
     submit: async ({ password, wrap, alternate }) => {
       const comment = $('#qfCom', wrap).value.trim();
       if (!comment) throw new Error(alternate ? 'Say why it goes back to IPQA.' : 'Write what you checked or corrected.');
-      const fields = {}; $$('[data-qf]', wrap).forEach(x => { fields[x.dataset.qf] = x.value.trim(); });
+      const fields = {}; $$('[data-qf]', wrap).forEach(x => { fields[x.dataset.qf] = x.dataset.qf === 'batch_size' ? x.value.replace(/[\s,]/g, '') : x.value.trim(); });
       await api('/webhook/qsync/lab/api/return/qa-fix', { method: 'POST', body: { request_id: id, password, action: alternate ? 'reject' : 'resend', fields, comment } });
       toast(alternate ? 'Rejected to IPQA' : 'Sent to QC again', r.requestNo, 'ok');
       if (typeof labClear === 'function') labClear();
@@ -1620,13 +1723,13 @@ function reportsTimingHtml(d){
   const t = d.timing || {}, steps = (t.steps || []).filter(s => s.key !== 'total'), total = (t.steps || []).find(s => s.key === 'total') || {};
   const max = Math.max(1, ...steps.map(s => Number(s.avg_h) || 0));
   return `<div class="grid g4" style="margin-bottom:16px">
-      <div class="stat acc-info"><div class="lbl">Whole cycle, average ${qInfo('From the request (or Production\'s sign-off) to the QA Manager\'s approval, for batches that got there.\nClock hours: nights and weekends count.')}</div><div class="val" style="font-size:22px">${hrs(total.avg_h)}</div><div class="meta">request to QA Manager approval, ${total.n || 0} batches</div></div>
-      <div class="stat acc-info"><div class="lbl">Whole cycle, median ${qInfo('The middle batch: half were faster, half slower.\nOne very slow batch pulls the average up but hardly moves the median.')}</div><div class="val" style="font-size:22px">${hrs(total.median_h)}</div><div class="meta">half the batches are faster</div></div>
-      <div class="stat acc-warn"><div class="lbl">Longest</div><div class="val" style="font-size:22px">${hrs(total.max_h)}</div><div class="meta">one batch</div></div>
-      <div class="stat acc-brand"><div class="lbl">Not finished yet ${qInfo('Batches raised in the period that have not reached the QA Manager\'s approval yet. They are not in the times above.')}</div><div class="val">${(t.open || []).length}</div><div class="meta">batches still moving</div></div></div>
+      <div class="stat acc-info"><div class="lbl">Whole cycle, average ${qInfo('From the request (or Production\'s sign-off) to the QA Manager\'s approval, for runs that got there.\nClock hours: nights and weekends count.')}</div><div class="val" style="font-size:22px">${hrs(total.avg_h)}</div><div class="meta">request to QA Manager approval, ${total.n || 0} runs</div></div>
+      <div class="stat acc-info"><div class="lbl">Whole cycle, median ${qInfo('The middle run: half were faster, half slower.\nOne very slow run pulls the average up but hardly moves the median.')}</div><div class="val" style="font-size:22px">${hrs(total.median_h)}</div><div class="meta">half the runs are faster</div></div>
+      <div class="stat acc-warn"><div class="lbl">Longest</div><div class="val" style="font-size:22px">${hrs(total.max_h)}</div><div class="meta">one run</div></div>
+      <div class="stat acc-brand"><div class="lbl">Not finished yet ${qInfo('Runs raised in the period that have not reached the QA Manager\'s approval yet. They are not in the times above.')}</div><div class="val">${(t.open || []).length}</div><div class="meta">runs still moving</div></div></div>
     <div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>Time of each step</h3><div class="sub">Average (bar), median and longest, from one sign-off to the next</div></div></div>
-      <div class="card-b">${steps.map(s => `<div style="margin-bottom:14px" title="${esc(s.label)}: average ${hrs(s.avg_h)}, median ${hrs(s.median_h)}, longest ${hrs(s.max_h)} (${s.n} batches)">
-        <div class="row between"><div class="small strong">${esc(s.label)}</div><div class="small"><b class="tnum">${hrs(s.avg_h)}</b> <span class="muted">median ${hrs(s.median_h)} - longest ${hrs(s.max_h)} - ${s.n} batches</span></div></div>
+      <div class="card-b">${steps.map(s => `<div style="margin-bottom:14px" title="${esc(s.label)}: average ${hrs(s.avg_h)}, median ${hrs(s.median_h)}, longest ${hrs(s.max_h)} (${s.n} runs)">
+        <div class="row between"><div class="small strong">${esc(s.label)}</div><div class="small"><b class="tnum">${hrs(s.avg_h)}</b> <span class="muted">median ${hrs(s.median_h)} - longest ${hrs(s.max_h)} - ${s.n} runs</span></div></div>
         <div class="bar" style="margin-top:6px"><i style="width:${clamp((Number(s.avg_h) || 0) / max * 100, 2, 100)}%"></i></div></div>`).join('')}
         <div class="tiny muted">Test start = the earliest start the analysts entered on the batch's worksheets (date and time, from 27 Nov 2026; older worksheets are left out of the two steps that need it). End of tests = the last worksheet submitted.</div></div></div>
     <div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>Analyst time per test ${qInfo('From the start the analyst entered on the worksheet to its submit.\nWorksheets from before 27 Nov 2026 have no start time and are not counted.')}</h3><div class="sub">Start entered to worksheet submitted</div></div></div>
@@ -1635,15 +1738,15 @@ function reportsTimingHtml(d){
         : `<div class="card-b">${emptyState('chart', 'No timed worksheets yet', 'Worksheets started from 27 Nov 2026 have a start time.')}</div>`}</div>
     <div class="grid g2" style="align-items:start">
       <div class="card"><div class="card-h"><div><h3>Month by month</h3><div class="sub">Average whole cycle and QC receipt to release</div></div></div>
-        ${(t.by_month || []).length ? `<div class="tbl-wrap"><table class="tbl" style="min-width:0"><thead><tr><th>Month</th><th>Batches</th><th>Whole cycle</th><th>QC receipt to release</th></tr></thead><tbody>
-          ${t.by_month.map(m => `<tr><td>${esc(m.month)}</td><td class="tnum">${m.n}</td><td class="tnum">${hrs(m.avg_total_h)}</td><td class="tnum">${hrs(m.avg_release_h)}</td></tr>`).join('')}</tbody></table></div>` : `<div class="card-b">${emptyState('chart', 'No finished batches yet', '')}</div>`}</div>
-      <div class="card"><div class="card-h"><div><h3>Slowest batches</h3><div class="sub">Whole cycle, longest first</div></div></div>
+        ${(t.by_month || []).length ? `<div class="tbl-wrap"><table class="tbl" style="min-width:0"><thead><tr><th>Month</th><th>Runs</th><th>Whole cycle</th><th>QC receipt to release</th></tr></thead><tbody>
+          ${t.by_month.map(m => `<tr><td>${esc(m.month)}</td><td class="tnum">${m.n}</td><td class="tnum">${hrs(m.avg_total_h)}</td><td class="tnum">${hrs(m.avg_release_h)}</td></tr>`).join('')}</tbody></table></div>` : `<div class="card-b">${emptyState('chart', 'No finished runs yet', '')}</div>`}</div>
+      <div class="card"><div class="card-h"><div><h3>Slowest runs</h3><div class="sub">Whole cycle, longest first</div></div></div>
         ${(t.slowest || []).length ? `<div class="tbl-wrap"><table class="tbl" style="min-width:0"><thead><tr><th>Request</th><th>Product / batch</th><th>Whole cycle</th><th>Slowest step</th></tr></thead><tbody>
           ${t.slowest.map(x => { const st = Object.entries(x.steps || {}).filter(([k]) => k !== 'total').sort((a, b) => b[1] - a[1])[0];
             const lab = st ? ((t.steps || []).find(s => s.key === st[0]) || {}).label : '';
             return `<tr class="clickable" onclick="go('/sheet/${x.request_id}')"><td class="req-no">${esc(x.request_no)}</td><td>${esc(x.product)}<div class="tiny muted mono">${esc(x.batch_no)} - ${esc(x.stage)}</div></td>
-              <td class="tnum strong">${hrs(x.total_h)}</td><td class="small">${st ? esc(lab) + ': ' + hrs(st[1]) : '--'}</td></tr>`; }).join('')}</tbody></table></div>` : `<div class="card-b">${emptyState('chart', 'No finished batches yet', '')}</div>`}</div></div>
-    ${(t.open || []).length ? `<div class="card" style="margin-top:16px"><div class="card-h"><div><h3>Waiting now</h3><div class="sub">Batches not finished, and how long since their last step</div></div></div>
+              <td class="tnum strong">${hrs(x.total_h)}</td><td class="small">${st ? esc(lab) + ': ' + hrs(st[1]) : '--'}</td></tr>`; }).join('')}</tbody></table></div>` : `<div class="card-b">${emptyState('chart', 'No finished runs yet', '')}</div>`}</div></div>
+    ${(t.open || []).length ? `<div class="card" style="margin-top:16px"><div class="card-h"><div><h3>Waiting now</h3><div class="sub">Runs not finished, and how long since their last step</div></div></div>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Request</th><th>Product / batch</th><th>Where</th><th>Waiting</th></tr></thead><tbody>
       ${t.open.slice().sort((a, b) => b.waiting_h - a.waiting_h).slice(0, 25).map(x => `<tr class="clickable" onclick="go('/sheet/${x.request_id}')"><td class="req-no">${esc(x.request_no)}</td>
         <td>${esc(x.product)}<div class="tiny muted mono">${esc(x.batch_no)} - ${esc(x.stage)}</div></td><td class="small">${esc((STATUS[x.status] || {}).label || ((typeof LAB_STATUS !== 'undefined' && LAB_STATUS[x.status]) || {}).label || x.status)}</td>
@@ -1733,8 +1836,8 @@ function viewReports(){
    Role labels (used by the Audit Trail filter; people are managed in User Management)
    ============================================================ */
 const ROLE_LABELS = {
-  production:'Production', ipqa:'IPQA', qa_supervisor:'QA Supervisor',
-  qc_supervisor:'QC Supervisor', admin:'Admin', qc_analyst:'QC Analyst', qc_manager:'QC Manager', qa_manager:'QA Manager',
+  production:'Production', ipqa:'IPQA', qa_supervisor:'QA Supervisor / Assistant QA Manager',
+  qc_supervisor:'QC Supervisor / Assistant QC Manager', admin:'Admin', qc_analyst:'QC Analyst', qc_manager:'QC Manager', qa_manager:'QA Manager',
 };
 
 
@@ -1772,8 +1875,8 @@ function viewProducts(){
     title:'Products and specifications', crumb:'Administration',
     html: `
     ${pageHead('Products and specifications',
-      'Acceptance criteria used to build the live IPQA testing form. A new product or a change is started by a QC or QA Supervisor, reviewed by the QC Manager and approved by the QA Manager; it takes effect on the next IPQA form load once approved. An optional check may be left blank on the IPQA sheet (saved as Not tested).',
-      isStarter() ? `<button class="btn btn-primary" onclick="productDialog()">${I.plus} New product</button>` : '')}
+      'Acceptance criteria used to build the live IPQA testing form. A new product or a change is started by the QA Supervisor and approved by the QA Manager; it takes effect on the next IPQA form load once approved. An optional check may be left blank on the IPQA sheet (saved as Not tested).',
+      isProductStarter() ? `<button class="btn btn-primary" onclick="productDialog()">${I.plus} New product</button>` : '')}
     <div class="card">
       <div class="card-b filter-bar" style="border-bottom:1px solid var(--line-2);padding:14px 18px">
         <div class="row" style="gap:10px">
@@ -1820,7 +1923,7 @@ function viewProductDetail(id){
           </div>
           <div class="row" style="margin-top:16px;align-items:center;gap:12px;padding-top:14px;border-top:1px solid var(--line-2)">
             <div class="kv-item" style="flex:1"><div class="k">Shelf life</div><div class="v">${p.shelfLifeMonths} months</div></div>
-            ${isStarter() ? `<button class="btn btn-ghost btn-sm" onclick="editShelfLife(${p.id})">${I.edit} Request change</button>` : ''}
+            ${isProductStarter() ? `<button class="btn btn-ghost btn-sm" onclick="editShelfLife(${p.id})">${I.edit} Request change</button>` : ''}
           </div>
         </div>
       </div>
@@ -1835,7 +1938,7 @@ function viewProductDetail(id){
               <td class="small" data-label="Acceptance criteria">${esc(s.specText || (s.specMin!=null && s.specMax!=null ? `${s.specMin} - ${s.specMax}${s.unit?' '+s.unit:''}` : '--'))}</td>
               <td data-label="Type"><span class="chip">${s.specText ? 'Complies / Does not' : 'Numeric'}</span></td>
               <td data-label="On the IPQA sheet">${s.optional ? '<span class="badge b-warn">Optional</span>' : '<span class="small muted">Required</span>'}</td>
-              <td style="text-align:right">${isStarter() ? `<button class="btn btn-ghost btn-sm" onclick='editSpec(${s.id})'>${I.edit} Request change</button>` : '<span class="tiny muted">View only</span>'}</td>
+              <td style="text-align:right">${isProductStarter() ? `<button class="btn btn-ghost btn-sm" onclick='editSpec(${s.id})'>${I.edit} Request change</button>` : '<span class="tiny muted">View only</span>'}</td>
             </tr>`).join('') : `<tr><td colspan="5" class="muted" style="padding:16px">No parameters imported for this stage.</td></tr>`}</tbody>
           </table></div>
         </div>`;
@@ -1849,8 +1952,8 @@ function editSpec(specId){
   if (!found) return;
   const s = found.s, p = found.p, numeric = !s.specText;
   signDialog({
-    title:`Change ${s.parameterName}`, sub:`${p.name} - ${s.stage}. The QC Manager reviews it, then the QA Manager approves it.`, ok:'Sign and send',
-    meaning:`You start this change as ${starterTitle()}. Nothing changes until the QA Manager approves.`,
+    title:`Change ${s.parameterName}`, sub:`${p.name} - ${s.stage}. The QA Manager approves it.`, ok:'Sign and send',
+    meaning:`You start this change as ${starterTitle('product')}. Nothing changes until the QA Manager approves.`,
     body:`${numeric ? `<div class="grid g2">
         <div class="field"><label for="spMin">Lower limit</label><div class="inp-group"><input class="inp" id="spMin" value="${s.specMin ?? ''}" inputmode="decimal"><div class="addon">${esc(s.unit||'')}</div></div></div>
         <div class="field"><label for="spMax">Upper limit</label><div class="inp-group"><input class="inp" id="spMax" value="${s.specMax ?? ''}" inputmode="decimal"><div class="addon">${esc(s.unit||'')}</div></div></div></div>`
@@ -1868,7 +1971,7 @@ function editSpec(specId){
         ch.spec_min = min; ch.spec_max = max;
       }
       await labPost('/change/submit', { kind:'product', action:'edit', target_id:p.id, reason, password, payload:{ spec_changes:[ch] } });
-      toast('Sent to the QC Manager', esc(p.name)+' - '+esc(s.parameterName), 'ok');
+      toast('Sent to the QA Manager', esc(p.name)+' - '+esc(s.parameterName), 'ok');
     }
   });
 }
@@ -1876,15 +1979,15 @@ function editShelfLife(productId){
   const p = S.products.find(x => x.id === productId);
   if (!p) return;
   signDialog({
-    title:`Change shelf life - ${p.name}`, sub:'Used to calculate Exp Date on new test requests. The QC Manager reviews it, then the QA Manager approves it.', ok:'Sign and send',
-    meaning:`You start this change as ${starterTitle()}. The shelf life stays as it is until the QA Manager approves.`,
+    title:`Change shelf life - ${p.name}`, sub:'Used to calculate Exp Date on new test requests. The QA Manager approves it.', ok:'Sign and send',
+    meaning:`You start this change as ${starterTitle('product')}. The shelf life stays as it is until the QA Manager approves.`,
     body:`<div class="field"><label for="slMonths">Shelf life (months)</label><input class="inp" id="slMonths" value="${p.shelfLifeMonths}" inputmode="numeric"></div>`,
     reason:'Why is this needed?', reasonRequired:true,
     submit: async ({ password, reason, wrap }) => {
       const months = parseInt($('#slMonths',wrap).value, 10);
       if (!Number.isFinite(months) || months <= 0) throw new Error('Enter a whole number of months greater than zero.');
       await labPost('/change/submit', { kind:'product', action:'edit', target_id:productId, reason, password, payload:{ shelf_life_months:months } });
-      toast('Sent to the QC Manager', esc(p.name), 'ok');
+      toast('Sent to the QA Manager', esc(p.name), 'ok');
     }
   });
 }
@@ -2028,6 +2131,7 @@ route('/products', () => { mdTab = 'products'; mdProduct = null; go('/lab/master
 route('/products/:id', p => { mdTab = 'products'; mdProduct = Number(p.id); go('/lab/master'); return labWait('Lab master data', 'Administration'); });
 route('/audit', () => viewAudit());
 
+
 // the orange number beside a menu item (the same look everywhere)
 function waitBadge(n){ return n ? `<span class="nav-count" title="${n} waiting for you" style="margin-left:auto;min-width:20px;padding:1px 7px;border-radius:10px;background:var(--brand);color:#fff;font-size:11px;font-weight:700;text-align:center">${n > 99 ? '99+' : n}</span>` : ''; }
 
@@ -2087,13 +2191,17 @@ const CALCULATED_TESTS = Object.keys(TEST_TYPES);   // every test type has a cal
 const NEW_TESTS = ['weight_variation', 'ph'];       // offered only for a product that has an approved method for them
 
 function labRoles(){ return (S && S.lab && S.lab.roles) || (S && S.signRoles) || []; }
-// who may start a method template or a change (042): a QC Supervisor or a QA Supervisor
-function isStarter(){ return hasLabRole('qc_supervisor') || hasLabRole('qa_supervisor'); }
-function starterTitle(){ return hasLabRole('qc_supervisor') ? 'QC Supervisor' : 'QA Supervisor'; }
+// 143: who starts what. Method templates, working standards, equipment and product details: the QC Supervisor (approved by the QC Manager).
+// Products and specs: the QA Supervisor (approved by the QA Manager). "Supervisor" = Supervisor / Assistant Manager.
+function isStarter(){ return hasLabRole('qc_supervisor'); }
+function isProductStarter(){ return hasLabRole('qa_supervisor'); }
+function chgStarter(kind){ return kind === 'product' ? isProductStarter() : isStarter(); }
+function chgApprover(kind){ return kind === 'product' ? 'QA Manager' : 'QC Manager'; }
+function starterTitle(kind){ return kind === 'product' ? 'QA Supervisor / Assistant QA Manager' : 'QC Supervisor / Assistant QC Manager'; }   // 134: fixed titles
 function hasLabRole(r){ return labRoles().includes(r); }
 // 091: QC Analyst, QC Supervisor or QC Manager approve for production, except Finished Product: the QA Manager's acknowledgement approves it
 const QA_APPROVES = ['Finished Product'];
-function canApproveProduction(r){ return (hasLabRole('qc_supervisor') || hasLabRole('qc_analyst') || hasLabRole('qc_manager')) && !(r && QA_APPROVES.includes(r.stage)); }
+function canApproveProduction(r){ return (hasLabRole('qc_supervisor') || hasLabRole('qc_analyst') || hasLabRole('qc_manager')) && !(r && (QA_APPROVES.includes(r.stage) || NO_TEST_STAGES.includes(r.stage))); }   // 143: Compression = the close
 function productionRoleTitle(){ return hasLabRole('qc_supervisor') ? 'QC Supervisor' : hasLabRole('qc_analyst') ? 'QC Analyst' : 'QC Manager'; }
 function labProductionApproval(r){
   if (r.qc_approved_at) return `<div class="small" data-production-approved="${Number(r.id)}"><b>Production approved</b><div class="tiny">${esc(r.qc_approved_by || '')} - ${fmtDateTime(r.qc_approved_at)}</div>
@@ -2320,7 +2428,7 @@ function labWaitsForQcm(r){
   if (ret && ret.kind !== 'qa_manager') return false;   // 126: with the QC Supervisor (or the QA Supervisor) until it is back
   if (r.all_checked != null) return !!r.all_checked;
   const live = (r.assignments || []).filter(a => !a.cancelled);
-  return live.length ? live.every(a => a.analysis_status === 'checked') : NO_TEST_STAGES.includes(r.stage);
+  return live.length ? live.every(a => a.analysis_status === 'checked') : false;   // 143: Compression is closed by the QC Supervisor, no QC Manager review
 }
 function testsCell(r){
   const live = (r.assignments || []).filter(a => !a.cancelled);
@@ -2441,13 +2549,14 @@ function labReceiveSign(id){
   const analysts = d.analysts || [];
   if (!r) return;
   const noTest = NO_TEST_STAGES.includes(r.stage);   // QC receives it, does not test it
+  const received = r.status === 'qc_received';   // 143: Compression received under the old flow, or waiting for the OOS log
   signDialog({
-    title: noTest ? 'Receive sample' : 'Receive sample and assign tests', sub: `${r.request_no} - ${r.product_name} batch ${r.batch_no} (${r.stage})`, size: 'wide',
-    ok: noTest ? 'Sign as received' : 'Sign as received and assigned', meaning: noTest ? 'You sign as "Received by" (QC Supervisor). QC does not test this stage.' : 'You sign as "Received by" and "Assigned by" (QC Supervisor).',
-    alternate: noTest ? 'Sign and release to production' : '',
-    body: `<div class="field"><label for="rcQcNumber">QC number (optional now)</label><input class="inp" id="rcQcNumber" maxlength="100" value="${esc(r.qc_number || '')}" ${r.qc_number ? 'readonly' : ''} autocomplete="off"><div class="tiny muted">Shared by all tests for this product, batch and stage. You can assign it later; the batch cannot go from QC to QA without it.</div></div>
+    title: noTest ? (received ? `Close ${r.stage}` : `Receive and close ${r.stage}`) : 'Receive sample and assign tests', sub: `${r.request_no} - ${r.product_name} batch ${r.batch_no} (${r.stage})`, size: 'wide',
+    ok: noTest ? (received ? 'Sign: closed' : 'Sign: received and closed') : 'Sign as received and assigned',
+    meaning: noTest ? `You sign as QC Supervisor: ${received ? '' : 'the sample is received and '}${r.stage} is closed. The shop floor pass and the WhatsApp notice go out now. This cannot be undone.` : 'You sign as "Received by" and "Assigned by" (QC Supervisor).',
+    body: `<div class="field"><label for="rcQcNumber">QC number${noTest ? '' : ' (optional now)'}</label><input class="inp" id="rcQcNumber" maxlength="100" value="${esc(r.qc_number || '')}" ${r.qc_number ? 'readonly' : ''} autocomplete="off"><div class="tiny muted">${noTest ? `Needed: ${esc(r.stage)} is not closed without it.` : 'Shared by all tests for this product, batch and stage. You can assign it later; the batch cannot go from QC to QA without it.'}</div></div>
       <div class="small muted" style="margin-bottom:10px">Sample sent by IPQA: <b>${r.sample_qty ? esc(r.sample_qty + ' ' + (r.sample_qty_unit || '')) : '--'}</b></div>
-      ${noTest ? `<div class="notice">${I.info} QC does not test ${esc(r.stage)}. Choose receive only, or <b>Sign and release to production</b> to receive and give final production approval with this signature. The latter attempts the shop floor app update and group notification, cannot be recalled or resent, and does not replace the QC Manager's Released / Not released decision.</div>`
+      ${noTest ? `<div class="notice">${I.info} QC does not test ${esc(r.stage)}. There is no QC Manager review and no QA Manager approval for it: your signature closes it. If IPQA recorded a result out of specification, the sample is received and you close it once the IPQA OOS entries are closed or invalidated.</div>`
       : `<div class="field"><label>Tests to assign</label><div id="rcTests">${testTypesFromRequest(r).map(t => testRowHtml(analysts, t, '', r.methods)).join('')}</div>
         ${r.qc_ph ? `<div class="tiny muted" style="margin:-2px 0 8px">${I.info} pH is added because "QC also tests pH" is on for ${esc(r.product_name)} (Lab master data).</div>` : ''}
         <button class="btn btn-ghost btn-sm" type="button" id="rcAdd">${I.plus} Add a test</button>
@@ -2457,10 +2566,13 @@ function labReceiveSign(id){
       const tests = noTest ? [] : readTestRows(wrap);
       if (!noTest && !tests.length) throw new Error('Assign at least one test.');
       if (tests.some(t => !t.analyst_id)) throw new Error('Choose an analyst for every test.');
-      const qc_number = $('#rcQcNumber', wrap).value.trim();   // 102: optional at receipt
-      const res = await labPost('/receive', { request_id: id, password, qc_number, assignments: tests, approve_production: noTest && alternate, seen: labSeen('/request?id=' + id) || labSeen('/inbox') });
-      if (res.received_and_approved) labApprovalOutcome(res, r.request_no);
-      else toast('Received', noTest ? `${r.request_no}: received, no tests.` : `${r.request_no}: ${tests.length} test(s) assigned.`, 'ok');
+      const qc_number = $('#rcQcNumber', wrap).value.trim();   // 102: optional at receipt; 143: needed to close Compression
+      if (noTest && !qc_number) throw new Error(`Enter the QC number: ${r.stage} is not closed without it.`);
+      const res = await labPost('/receive', { request_id: id, password, qc_number, assignments: tests, seen: labSeen('/request?id=' + id) || labSeen('/inbox') });
+      if (res.closed === false) toast('Received, not closed', res.message || '', 'warn', 12000);
+      else if (res.received_and_approved) labApprovalOutcome(res, r.request_no, received ? 'Closed' : 'Received and closed');
+      else if (res.closed) toast('Closed', `${r.request_no}: ${r.stage} closed.`, 'ok');
+      else toast('Received', `${r.request_no}: ${tests.length} test(s) assigned.`, 'ok');
       labRefresh();
     }
   });
@@ -2481,7 +2593,12 @@ function labNextSteps(r){
   const st = r.status, me = S && S.me ? S.me.id : null, out = [];
   const step = (text, btn) => out.push(`<div class="next-step">${I.info}<span>${text}</span>${btn || ''}</div>`);
   const btn = (label, href) => `<a class="btn btn-primary btn-sm" href="#${href}">${esc(label)}</a>`;
-  if (['pending_qc_notify', 'sent_to_qc'].includes(st)) step('Next: the <b>QC Supervisor</b> receives the sample and assigns the tests.');
+  const noTest = NO_TEST_STAGES.includes(r.stage);   // 143
+  if (['pending_qc_notify', 'sent_to_qc'].includes(st)) step(noTest ? `Next: the <b>QC Supervisor</b> receives the sample and closes ${esc(r.stage)} in one signature (QC number needed). That gives the shop floor pass.`
+    : 'Next: the <b>QC Supervisor</b> receives the sample and assigns the tests.');
+  if (noTest && st === 'qc_received') step(r.open_oos ? `Received. The IPQA OOS entries are closed or invalidated in the OOS log; then the <b>QC Supervisor</b> closes ${esc(r.stage)}.`
+    : `Received. The <b>QC Supervisor</b> closes ${esc(r.stage)} (QC number needed). That gives the shop floor pass if it was not given yet.`,
+    hasLabRole('qc_supervisor') && !r.open_oos ? `<button class="btn btn-primary btn-sm" onclick="labReceive(${r.id})">Close ${esc(r.stage)}</button>` : '');
   const ret = labOpenReturn(r);   // 126
   if (st === 'returned_to_qa') step(`Returned to the <b>QA Supervisor</b> by ${esc(ret ? ret.by : 'QC')} to correct the request${ret ? ': <i>' + esc(ret.comment) + '</i>' : ''}. They correct it and send it to QC again${ret && ret.from_status === 'qc_received' ? ' (back into the lab with its tests)' : ''}.`);
   if (QA_APPROVES.includes(r.stage) && ['qc_received', 'qc_released'].includes(st) && !r.qc_approved_at)
@@ -2502,7 +2619,7 @@ function labNextSteps(r){
         step(`The <b>QC Supervisor</b> checks worksheet #${w} against the chromatograms / results, then signs it or returns it.`, hasLabRole('qc_supervisor') && !mine ? btn('Check worksheet #' + w, '/lab/worksheet/' + w) : '');
     });
     const allChecked = live.length && live.every(a => a.analysis_status === 'checked');
-    if (allChecked && !r.qc_number) step('Every worksheet is checked. The <b>QC Supervisor</b> assigns the QC number: the batch cannot go from QC to QA without one.', hasLabRole('qc_supervisor') ? `<button class="btn btn-primary btn-sm" onclick="labAssignQcNumber(${r.id})">Assign QC number</button>` : '');
+    if (allChecked && !r.qc_number) step('Every worksheet is checked. The <b>QC Supervisor or an analyst</b> assigns the QC number: the batch cannot go from QC to QA without one.', hasLabRole('qc_supervisor') || hasLabRole('qc_analyst') ? `<button class="btn btn-primary btn-sm" onclick="labAssignQcNumber(${r.id})">Assign QC number</button>` : '');
     if (ret && ret.kind === 'qc_manager')
       step(`Returned by the <b>QC Manager</b> ${esc(ret.by)}: <i>${esc(ret.comment)}</i>. ${(ret.analysis_ids || []).length ? 'The <b>QC Supervisor</b> checks worksheet ' + ret.analysis_ids.map(x => '#' + x).join(', ') + ' again (or returns it to the analyst); then it goes back to the QC Manager by itself.' : 'The <b>QC Supervisor</b> sorts it out and signs "Send back to QC Manager" (button at the top).'}`);
     else if (allChecked && r.open_oos) step('Every worksheet is checked. The open OOS entries are closed or invalidated (QC Supervisor or QC Manager) in the OOS log; then the <b>QC Manager</b> reviews.', (hasLabRole('qc_manager') || hasLabRole('qc_supervisor')) ? btn('Open the OOS log', '/lab/oos') : '');
@@ -2510,7 +2627,7 @@ function labNextSteps(r){
   }
   if (['qc_released', 'qc_not_released'].includes(st)) step('Next: the <b>QA Manager</b> approves after the QC Manager\'s review, or returns it to the QC Manager (buttons at the top).');
   if (st === 'qc_received' && ret && ret.kind === 'qa_manager') step(`Returned by the <b>QA Manager</b> ${esc(ret.by)}: <i>${esc(ret.comment)}</i>. The QC Manager reviews it again (or returns it to the QC Supervisor).`);
-  if (st === 'qa_acknowledged') step('Closed: reviewed by the QC Manager and approved by the QA Manager.');
+  if (st === 'qa_acknowledged') step(noTest && !r.qa_manager_signed_at ? 'Closed by the QC Supervisor at receipt.' : 'Closed: reviewed by the QC Manager and approved by the QA Manager.');
   return out.length ? `<div class="card" style="margin-bottom:16px"><div class="card-h"><h3>What happens next</h3></div><div class="card-b">${out.join('')}</div></div>` : '';
 }
 function viewLabRequest(id){
@@ -2522,14 +2639,18 @@ function viewLabRequest(id){
   const acts = [];
   if (hasLabRole('qc_supervisor') && ['pending_qc_notify', 'sent_to_qc'].includes(st)){
     if (!labCache['/inbox']) labGet('/inbox');
-    acts.push(`<button class="btn btn-primary" onclick="labReceive(${r.id})">${NO_TEST_STAGES.includes(r.stage) ? 'Receive' : 'Receive and assign'}</button>`);
+    acts.push(`<button class="btn btn-primary" onclick="labReceive(${r.id})">${NO_TEST_STAGES.includes(r.stage) ? 'Receive and close' : 'Receive and assign'}</button>`);
+  }
+  if (hasLabRole('qc_supervisor') && st === 'qc_received' && NO_TEST_STAGES.includes(r.stage) && !r.open_oos){   // 143
+    if (!labCache['/inbox']) labGet('/inbox');
+    acts.push(`<button class="btn btn-primary" onclick="labReceive(${r.id})">Close ${esc(r.stage)}</button>`);
   }
   if (hasLabRole('qc_supervisor') && st === 'qc_received'){
     [...new Set(r.assignments.filter(a => !a.cancelled && a.analysis_status === 'submitted' && String(a.analyst_id) !== String(S.me && S.me.id)).map(a => a.analysis_id))]
       .forEach(w => acts.push(`<a class="btn btn-primary" href="#/lab/worksheet/${w}">Check worksheet #${w}</a>`));
     if (!NO_TEST_STAGES.includes(r.stage)) acts.push(`<button class="btn btn-ghost" onclick="labChangeTests(${r.id})">${I.edit} Change tests</button>`);
   }
-  if (hasLabRole('qc_supervisor') && ['qc_received', 'qc_released', 'qc_not_released'].includes(st) && !r.qc_number && st === 'qc_received')
+  if ((hasLabRole('qc_supervisor') || hasLabRole('qc_analyst')) && !r.qc_number && st === 'qc_received')   // 134: analysts too
     acts.push(`<button class="btn ${hasLabRole('qc_manager') ? 'btn-ghost' : 'btn-primary'}" onclick="labAssignQcNumber(${r.id})">Assign QC number</button>`);
   if (canApproveProduction(r) && ['qc_received', 'qc_released'].includes(st) && !r.qc_approved_at)
     acts.push(`<button class="btn btn-primary" onclick="labApprove(${r.id})">${I.check || ''} Approve for production</button>`);
@@ -2558,17 +2679,18 @@ function viewLabRequest(id){
   const dec = r.qc_decision ? (r.qc_decision === 'released' ? 'Released' : 'Not released') + ': ' : '';
   return {
     title: r.request_no, crumb:'QC Laboratory',
-    html: `${pageHead(`${r.request_no} - QC lab view`, `${esc(r.product_name)} - batch <span class="mono">${esc(r.batch_no)}</span> - ${esc(r.stage)} - QC number: <b>${esc(r.qc_number || 'Not assigned')}</b>${labCanChangeQc(r) ? ` <a href="javascript:void 0" onclick="labChangeQcNumber(${r.id})" title="Change this QC number (a mistake). Allowed until the QC Manager approves the results." style="white-space:nowrap">${I.edit} Change</a>` : ''}`, batchNav(r.id, 'lab') + acts.join(''))}
+    html: `${pageHead(`${r.request_no} - QC lab view`, `${esc(r.product_name)} - batch <span class="mono">${esc(r.batch_no)}</span> - ${esc(r.stage)} - QC number: <b>${esc(r.qc_number || 'Not assigned')}</b>${labCanChangeQc(r) ? ` <a href="javascript:void 0" onclick="labChangeQcNumber(${r.id})" title="Change this QC number (a mistake). Allowed until the QC Manager approves the results." style="white-space:nowrap">${I.edit} Change</a>` : ''}`, batchNav(r.id, 'lab', r.stage) + acts.join(''))}
       <div class="card" style="margin-bottom:16px"><div class="card-b"><div class="kv-grid">
-        <div class="kv-item"><div class="k">Status</div><div class="v">${labStatusBadge(st)}</div></div>
+        <div class="kv-item"><div class="k">Status</div><div class="v">${r.qc_closed_at ? '<span class="badge b-slate">Closed (by the QC Supervisor)</span>' : labStatusBadge(st)}</div></div>
         ${one(r.stage === 'Granulation' ? 'Sample taken by (IPQA)' : 'Checks done by (IPQA)', r.ipqa_signed_by, r.ipqa_signed_at, `<div class="tiny muted">Sample: ${r.sample_qty ? esc(r.sample_qty) + ' ' + esc(r.sample_qty_unit || '') : r.qc_received_qty != null ? esc(r.qc_received_qty) + ' ' + esc(r.qc_received_qty_unit || '') : '--'}</div>`)}
         ${one('Reviewed by (QA Supervisor)', r.qa_supervisor_signed_by, r.qa_supervisor_signed_at || r.qa_signed_at)}
         ${one('Received by QC', r.qc_received_by, r.qc_received_at)}
         ${one('Approved for production', r.qc_approved_by, r.qc_approved_at, (r.qc_approval_comments ? `<div class="tiny muted">${esc(r.qc_approval_comments)}</div>` : '')
           + (r.floor_note ? `<div class="tiny" style="margin-top:2px;color:${['ok', 'already_passed'].includes(r.floor_status) ? 'var(--ok, #16794C)' : r.floor_status === 'no_floor_stage' ? 'inherit' : 'var(--danger)'}">${esc(r.floor_note)}</div>` : '')
           + (r.approval_notification ? `<div class="tiny">${esc(r.approval_notification.message)}</div>` : ''))}
-        ${one('Reviewed by (QC Manager)', r.qc_decision ? dec + r.qc_manager : '', r.qc_manager_signed_at, r.qc_comments ? `<div class="tiny muted">${esc(r.qc_comments)}</div>` : '')}
-        ${one('Approved by (QA Manager)', r.qa_manager, r.qa_manager_signed_at, r.qa_manager_comments ? `<div class="tiny muted">${esc(r.qa_manager_comments)}</div>` : '')}
+        ${NO_TEST_STAGES.includes(r.stage) && !r.qc_decision ? one('Closed by (QC Supervisor)', r.qc_closed_by, r.qc_closed_at, r.qc_comments ? `<div class="tiny muted">${esc(r.qc_comments)}</div>` : '')   /* 143 */
+        : `${one('Reviewed by (QC Manager)', r.qc_decision ? dec + r.qc_manager : '', r.qc_manager_signed_at, r.qc_comments ? `<div class="tiny muted">${esc(r.qc_comments)}</div>` : '')}
+        ${one('Approved by (QA Manager)', r.qa_manager, r.qa_manager_signed_at, r.qa_manager_comments ? `<div class="tiny muted">${esc(r.qa_manager_comments)}</div>` : '')}`}
       </div>${r.open_oos ? `<div class="notice" style="margin-top:14px;color:var(--danger)">${I.alert} <span>${r.open_oos} open OOS entr${r.open_oos === 1 ? 'y' : 'ies'}: until ${r.open_oos === 1 ? 'it is' : 'they are'} closed or invalidated in the <a href="#/lab/oos">OOS log</a>, this batch cannot be approved for production or reviewed by the QC Manager.</span></div>` : ''}
       ${labReturnBanner(r)}
       </div></div>
@@ -2642,7 +2764,7 @@ function labDecide(id){
   signDialog({
     title: 'QC Manager review', sub: `${r.request_no} - ${r.product_name} batch ${r.batch_no}`, ok: 'Sign',
     meaning: 'Released or not released: you sign as "Reviewed by" (QC Manager) and it goes to the QA Manager. Return: it goes back to the QC Supervisor with your comment.',
-    body: `${r.qc_number ? '' : `<div class="notice" style="margin-bottom:12px;color:var(--danger)">${I.alert} <span>This batch has no QC number yet. The QC Supervisor assigns it on the QC lab view; your review cannot be signed until then.</span></div>`}<div class="small" style="margin-bottom:12px">${(r.results || []).length} result(s), ${fails ? `<b style="color:var(--danger)">${fails} out of specification</b>` : 'all within specification'}.</div>
+    body: `${r.qc_number ? '' : `<div class="notice" style="margin-bottom:12px;color:var(--danger)">${I.alert} <span>This batch has no QC number yet. The QC Supervisor or an analyst assigns it on the QC lab view; your review cannot be signed until then.</span></div>`}<div class="small" style="margin-bottom:12px">${(r.results || []).length} result(s), ${fails ? `<b style="color:var(--danger)">${fails} out of specification</b>` : 'all within specification'}.</div>
       ${last ? `<div class="notice info" style="margin-bottom:12px">${I.info}<div><b>Since the return of ${fmtDateTime(last.at)}</b> (${esc(last.comment)}):
         ${since.length ? since.map(a => `worksheet <a href="#/lab/worksheet/${a.analysis_id}">#${a.analysis_id}</a> (${esc(TEST_TYPES[a.test_type] || a.test_type)}) ${a.performed_at && new Date(a.performed_at) > new Date(last.at) ? 'corrected by ' + esc(a.performed_by || a.analyst) + ' and ' : ''}checked by ${esc(a.checked_by || '')}`).join('; ') : 'no worksheet changed'}${last.resolution ? '. ' + esc(last.resolution) : ''}.</div></div>` : ''}
       <div class="radio-cards" style="margin-bottom:14px">
@@ -2820,11 +2942,14 @@ function labQamReturn(id){
 
 /* ============================================================ My analyses ============================================================ */
 let mySel = new Set();
+let myQ = '';   // 134: My analyses search (request, batch, QC number, product, worksheet no.)
 function viewLabMy(){
   const d = labGet('/my');
   if (!d) return labWait('My analyses', 'QC Laboratory');
   if (d.error) return labFail('My analyses', 'QC Laboratory', d.error);
-  const waiting = d.waiting || [];
+  const q = myQ.trim().toLowerCase(), hit = t => !q || String(t).toLowerCase().includes(q);
+  const waiting = (d.waiting || []).filter(w => hit([w.request_no, w.batch_no, w.product_name, w.qc_number, w.stage, TEST_TYPES[w.test_type] || w.test_type].join(' ')));
+  const sheets = (d.worksheets || []).filter(x => q ? hit(['#' + x.id, x.id, x.product_name, x.stage, TEST_TYPES[x.test_type] || x.test_type, x.find, (x.batches || []).join(' ')].join(' ')) : x.recent !== false);
   mySel = new Set([...mySel].filter(x => waiting.some(w => w.assignment_id === x)));
   const chosen = waiting.filter(w => mySel.has(w.assignment_id));
   const mixed = new Set(chosen.map(w => [w.product_name, w.test_type].join('|'))).size > 1;
@@ -2833,6 +2958,7 @@ function viewLabMy(){
     html: `${pageHead('My analyses', 'Tests assigned to you, and your worksheets. One worksheet = one HPLC run: pick every batch that goes into the run.',
               `<button class="btn btn-ghost" onclick="labRefresh()">${I.play} Refresh</button>`)}
       ${!hasLabRole('qc_analyst') ? `<div class="notice" style="margin-bottom:16px">${I.info} You do not have the analyst sign-off, so no tests can be assigned to you.</div>` : ''}
+      <div class="search" style="margin-bottom:14px;max-width:460px"><span class="ic">${I.search}</span><input class="inp" id="myQ" autocomplete="off" name="okl-my-search" style="padding-left:34px;border-radius:20px" placeholder="Search request, batch, QC number, product or worksheet no." value="${esc(myQ)}"></div>
       <div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>Waiting for a worksheet</h3><div class="sub">Same product and test; different stages are allowed. Product groups do not yet allow different products in one worksheet.</div></div>
         <button class="btn btn-primary btn-sm" id="myStart" ${chosen.length && !mixed ? '' : 'disabled'}>${I.plus} Start worksheet (${chosen.length})</button></div>
         ${mixed ? `<div class="card-b" style="padding-top:0"><div class="hint" style="color:var(--danger)">${I.alert}<span>Choose the same product and test; stages may differ.</span></div></div>` : ''}
@@ -2842,14 +2968,15 @@ function viewLabMy(){
             <td><span class="chip">${esc(w.stage)}</span><div class="tiny">QC: ${esc(w.qc_number || 'Not assigned')}</div></td><td>${esc(TEST_TYPES[w.test_type] || w.test_type)}</td><td class="small">${fmtDate(w.due_date)}</td></tr>`).join('')}
           </tbody></table></div>` : `<div class="card-b">${emptyState('inbox', 'Nothing waiting', 'Tests appear here when the QC Supervisor assigns them to you.')}</div>`}
       </div>
-      <div class="card"><div class="card-h"><h3>My worksheets</h3></div>
-        ${(d.worksheets || []).length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Worksheet</th><th>Product / Stage</th><th>Test</th><th>Batches</th><th>Status</th><th>Updated</th></tr></thead><tbody>
-          ${d.worksheets.map(x => `<tr class="clickable" onclick="go('/lab/worksheet/${x.id}')"><td class="strong">#${x.id}</td><td>${esc(x.product_name)}<div class="tiny muted">${esc(x.stage)}</div></td>
+      <div class="card"><div class="card-h"><div><h3>My worksheets</h3><div class="sub">${q ? `${sheets.length} found among all your worksheets` : 'Open ones and those of the last 30 days. Search to find older ones.'}</div></div></div>
+        ${sheets.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Worksheet</th><th>Product / Stage</th><th>Test</th><th>Batches</th><th>Status</th><th>Updated</th></tr></thead><tbody>
+          ${sheets.map(x => `<tr class="clickable" onclick="go('/lab/worksheet/${x.id}')"><td class="strong">#${x.id}</td><td>${esc(x.product_name)}<div class="tiny muted">${esc(x.stage)}</div></td>
             <td>${esc(TEST_TYPES[x.test_type] || x.test_type)}</td><td class="mono small">${esc((x.batches || []).join(', '))}</td>
             <td>${wsBadge(x.status)}${x.return_reason ? `<div class="tiny" style="color:var(--danger);margin-top:3px">${esc(x.return_reason)}</div>` : ''}</td><td class="small muted">${relTime(x.updated_at)}</td></tr>`).join('')}
-          </tbody></table></div>` : `<div class="card-b">${emptyState('doc', 'No worksheets yet', '')}</div>`}
+          </tbody></table></div>` : `<div class="card-b">${emptyState('doc', q ? 'No worksheet matches' : 'No worksheets yet', '')}</div>`}
       </div>`,
     bind(){
+      const mq = $('#myQ'); if (mq) mq.addEventListener('input', debounce(e => { myQ = e.target.value; render(); const x = $('#myQ'); if (x){ x.focus(); x.setSelectionRange(x.value.length, x.value.length); } }, 260));
       $$('[data-sel]').forEach(c => c.onchange = () => { const v = Number(c.dataset.sel); if (c.checked) mySel.add(v); else mySel.delete(v); render(); });
       const b = $('#myStart'); if (b) b.onclick = async () => {
         b.disabled = true;
@@ -2868,7 +2995,8 @@ function wsInit(d){
   noteTplDp(d.templates);
   ws = { id: a.id, src: d, ctx: d, inputs: JSON.parse(JSON.stringify(a.inputs || {})), calc: a.calc || null, dirty: false, timer: null,
          run: { equipment_ids: wsEqIds(a), equipment_na: !!a.equipment_na, reagents: a.reagents || '', started_at: a.started_at || '' },   // 102: start = date and time; the end is the submit; 130: several instruments or Not applicable
-         tab: ws && ws.id === a.id ? ws.tab : (d.templates[0] || {}).id };
+         tab: ws && ws.id === a.id ? ws.tab : (d.templates[0] || {}).id,
+         auto: ws && ws.id === a.id && ws.auto ? ws.auto : {} };   // 145 (Phase D): sample weights filled from another API (path -> { v, from })
   ws.savedApis = JSON.parse(JSON.stringify((a.inputs || {}).apis || {}));   // the standards as last saved (a change needs a reason)
   wsEnsure();
 }
@@ -3223,12 +3351,13 @@ function wsApiPanel(t){
             <div class="hint">${I.info}<span>Shared by the three APIs of this sample.</span></div></div>
           <div class="tbl-wrap"><table class="tbl" style="min-width:0" data-nosort><thead><tr><th>Prep</th><th>Sample weight (mg)</th><th>${esc(techWords(P).spl)}</th><th style="text-align:right">% of label claim</th></tr></thead><tbody>
           ${preps.map((p, pi) => `<tr><td class="strong">${String.fromCharCode(97 + pi)}</td>
-            <td style="width:150px">${inpNum(`values.${s.key}.preps.${tid}.${pi}.weight`)}</td>
+            <td style="width:150px">${inpNum(`values.${s.key}.preps.${tid}.${pi}.weight`, wsAutoAttr(`values.${s.key}.preps.${tid}.${pi}.weight`))}</td>
             <td><div class="row" style="gap:6px;flex-wrap:wrap"><div class="lab-areas" data-group="values.${s.key}.preps.${tid}.${pi}.areas">${p.areas.map((x, ii) => inpNum(`values.${s.key}.preps.${tid}.${pi}.areas.${ii}`, `placeholder="${esc(readingLabel(P, ii, p.areas.length))}"`)).join('')}</div>
               ${wsSplInjButtons(si, tid, p.areas.length, P, pi)}</div></td>
             <td style="text-align:right" class="tnum strong" id="pr-${tid}-${si}-${pi}">--</td></tr>`).join('')}
           </tbody></table></div>
           ${wsEditable() ? `<div class="hint" style="margin-top:8px">${I.info}<span>${esc(readingsHint(P, 'preparation'))}</span></div>` : ''}
+          ${wsEditable() && ws.ctx.templates.filter(x => !usesDensity(x.parameters || {})).length > 1 ? `<div class="hint" style="margin-top:4px">${I.info}<span>A sample weight typed here fills the same preparation of this sample for the other APIs (shaded). Change any that was weighed differently.</span></div>` : ''}
         </div></div>`;
     }).join('');
   }
@@ -3411,7 +3540,7 @@ function viewLabWorksheet(id){
 function wsBindInputs(){
   $$('[data-k]').forEach(el => {
     const ev = el.tagName === 'SELECT' ? 'change' : 'input';
-    el.addEventListener(ev, () => { wsSet(el.dataset.k, el.tagName === 'SELECT' || el.tagName === 'TEXTAREA' || /label$/.test(el.dataset.k) ? el.value : el.value.replace(/,/g, '').trim()); ws.dirty = true; wsUnmark(el); wsCalcSoon();
+    el.addEventListener(ev, () => { wsSet(el.dataset.k, el.tagName === 'SELECT' || el.tagName === 'TEXTAREA' || /label$/.test(el.dataset.k) ? el.value : el.value.replace(/,/g, '').trim()); ws.dirty = true; wsUnmark(el); wsWeightFill(el); wsCalcSoon();
       if (el.dataset.ident){ const box = $('#why-' + el.dataset.ident); if (box) box.classList.toggle('hide', el.value !== 'does_not_comply'); } });
   });
   $$('.lab-areas, .lab-units').forEach(g => g.addEventListener('paste', e => {
@@ -3423,6 +3552,29 @@ function wsBindInputs(){
     vals.forEach((v, i) => { if (boxes[start + i]){ boxes[start + i].value = v; wsSet(boxes[start + i].dataset.k, v); } });
     ws.dirty = true; wsCalcSoon(0);
   }));
+}
+/* Phase D (16 Dec 2026, user): the assay sample is weighed once for all its APIs. A weight typed for prep a (b, ...) of one API
+   fills the same prep of the sample for the other HPLC / UV APIs, while that box is empty or still holds a filled-in value.
+   Every box stays editable: a weight typed there is the analyst's own and is never overwritten. */
+const WS_WEIGHT = /^values\.(.+)\.preps\.(\d+)\.(\d+)\.weight$/;
+function wsWeightFill(el){
+  const m = WS_WEIGHT.exec(el.dataset.k || ''); if (!m || !ws.auto) return;
+  const [, key, tid, pi] = m, v = wsGet(el.dataset.k);
+  delete ws.auto[el.dataset.k]; el.removeAttribute('data-auto'); el.removeAttribute('title');   // typed here: the analyst's own value
+  const src = ws.ctx.templates.find(x => String(x.id) === tid), vals = (ws.inputs.values || {})[key];
+  if (!src || !vals || !vals.preps) return;
+  for (const t of ws.ctx.templates){
+    if (String(t.id) === tid || usesDensity(t.parameters || {})) continue;
+    const p = (vals.preps[t.id] || [])[pi]; if (!p) continue;
+    const path = `values.${key}.preps.${t.id}.${pi}.weight`, cur = p.weight == null ? '' : String(p.weight).trim(), was = ws.auto[path];
+    if (cur !== '' && !(was && String(was.v) === cur)) continue;   // typed by the analyst
+    if (String(v || '').trim() === ''){ if (was){ p.weight = ''; delete ws.auto[path]; } continue; }   // source cleared: clear what it filled
+    p.weight = v; ws.auto[path] = { v, from: src.api };
+  }
+}
+function wsAutoAttr(path){
+  const a = wsEditable() && ws.auto && ws.auto[path], v = wsGet(path);
+  return a && String(a.v) === String(v == null ? '' : v) ? ` title="Filled from ${esc(a.from)}: change it if this API's sample weight was different" data-auto="1"` : '';
 }
 // reagents / mobile phase lots: typed with commas, shown one per item (058); stored as typed
 const reagentList = s => String(s || '').split(/[,;\n]+/).map(x => x.trim()).filter(Boolean);
@@ -3932,7 +4084,7 @@ function labOosClose(key, action){
 /* ============================================================ Lab master data ============================================================ */
 let mdTab = 'products', mdProduct = null;
 const TPL_STAGE = { draft: 'Draft', returned: 'Returned', in_review: 'With QC Manager', reviewed: 'With QA Manager (old route)', approved: 'Approved', retired: 'Retired' };
-const CHG_STATUS = { submitted: [c => (['standard', 'equipment'].includes(c.kind) ? 'With QC Manager' : 'With QC Manager (review)'), 'b-warn'], reviewed: [() => 'With QA Manager', 'b-warn'],
+const CHG_STATUS = { submitted: [c => 'With ' + chgApprover(c.kind), 'b-warn'], reviewed: [() => 'With QA Manager', 'b-warn'],   // 143: one approver
                      approved: [() => 'Approved', 'b-ok'], returned: [() => 'Returned', 'b-danger'] };
 // Lab master data (065, 13 Nov 2026): Method templates is a grid per product group (test x API, the current version in each cell);
 // Approvals is one list of everything not finished, with the button to act in the row (yours first); History is what is finished.
@@ -3945,7 +4097,7 @@ function viewLabMaster(){
   if (d.error) return labFail('Lab master data', 'Administration', d.error);
   if (d.roles && !S.lab) S.signRoles = d.roles;
   if (mdTab === 'changes') mdTab = 'approvals';   // the old tab name (links, tests)
-  const qcs = isStarter(), qcm = hasLabRole('qc_manager'), qam = hasLabRole('qa_manager');
+  const qcs = isStarter(), qas = isProductStarter(), qcm = hasLabRole('qc_manager'), qam = hasLabRole('qa_manager');
   const mdTabOk = k => oklTabOk('qsync.master.' + k);   // 128: each tab has its own access line
   const ap = mdApprovalItems(d);
   const mine = ap.filter(x => x.forMe).length;
@@ -3953,16 +4105,16 @@ function viewLabMaster(){
   const open = (/[?&]open=((?:tpl|chg):\d+)/.exec(currentPath()) || [])[1];
   if (open && open !== mdOpened){ mdOpened = open; mdTab = 'approvals'; setTimeout(() => { mdOpenItem(open); try { history.replaceState(null, '', '#/lab/master'); } catch (e) { /* ignore */ } }, 50); }
   // 130: #/lab/master?tab=history (the system review's links) opens that tab once
-  const tabQ = (/[?&]tab=(products|standards|equipment|templates|approvals|history)\b/.exec(currentPath()) || [])[1];
+  const tabQ = (/[?&]tab=(products|standards|equipment|templates|approvals|history|lists)\b/.exec(currentPath()) || [])[1];
   if (tabQ){ mdTab = tabQ; try { history.replaceState(null, '', '#/lab/master'); } catch (e) { /* ignore */ } }
   const tabs = [['products', 'Products and specs', 0], ['standards', 'Working standards', 0], ['equipment', 'Equipment', 0], ['templates', 'Method templates', 0],
-                ['approvals', `Approvals${ap.length ? ` (${ap.length} open)` : ''}`, mine], ['history', 'History', 0]].filter(t => mdTabOk(t[0]));
+                ['approvals', `Approvals${ap.length ? ` (${ap.length} open)` : ''}`, mine], ['history', 'History', 0], ['lists', 'Lists', 0]].filter(t => mdTabOk(t[0]));   // 135: Lists
   if (!tabs.length) return { title:'Lab master data', crumb:'Administration', html: pageHead('Lab master data', '') + oklTabDenied('any Lab master data tab') };
   if (!tabs.some(t => t[0] === mdTab)) mdTab = tabs[0][0];
   let body = '';
-  if (mdTab === 'products') body = mdProductsBody(qcs);
+  if (mdTab === 'products') body = mdProductsBody(qcs, qas);
   else if (mdTab === 'standards'){
-    body = `<div class="card"><div class="card-h"><div><h3>Working-standard register</h3><div class="sub">A standard without an expiry date, or past it, cannot be picked on a worksheet. A new standard or a change is started by a QC or QA Supervisor and approved by the QC Manager.</div></div>
+    body = `<div class="card"><div class="card-h"><div><h3>Working-standard register</h3><div class="sub">A standard without an expiry date, or past it, cannot be picked on a worksheet. A new standard or a change is started by the QC Supervisor and approved by the QC Manager.</div></div>
         ${qcs ? `<button class="btn btn-primary btn-sm" onclick="mdStandard()">${I.plus} Add standard</button>` : ''}</div>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Number</th><th>Substance</th><th>Potency</th><th>Expiry</th><th>Usable today</th><th></th></tr></thead><tbody>
       ${d.standards.map(w => `<tr><td class="mono strong">${esc(w.ws_no)}</td><td>${esc(w.substance)}${w.notes ? `<div class="tiny muted">${esc(w.notes)}</div>` : ''}</td><td class="tnum">${esc(w.potency_pct)}%</td>
@@ -3976,11 +4128,12 @@ function viewLabMaster(){
         <td>${q.active ? 'Yes' : 'No'}</td><td style="text-align:right">${ed ? `<button class="btn btn-ghost btn-sm" onclick="mdEquipment(${q.id})">${I.edit} Request change</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
   } else if (mdTab === 'templates') body = mdTemplatesBody(d, qcs);
   else if (mdTab === 'approvals') body = mdApprovalsBody(ap, qcs);
+  else if (mdTab === 'lists') body = mdListsBody(d);   // 135 (certs.js)
   else body = mdHistoryBody(d);
   return {
     title:'Lab master data', crumb:'Administration',
     html: `${pageHead('Lab master data', 'Settings and system changes: products and their IPQA checks, working standards, equipment and the locked method templates. Every change is signed and approved.')}
-      ${!qcs && !qcm && !qam ? `<div class="notice" style="margin-bottom:16px">${I.info} Changes are started by a QC or QA Supervisor, reviewed by the QC Manager and approved by the QA Manager (working standards: the QC Manager approves). You can read everything here.</div>` : ''}
+      ${!qcs && !qas && !qcm && !qam ? `<div class="notice" style="margin-bottom:16px">${I.info} Products and specs: the QA Supervisor starts a change and the QA Manager approves it. Product details, working standards, equipment and method templates: the QC Supervisor starts it and the QC Manager approves it. You can read everything here.</div>` : ''}
       <div class="tabs">${tabs.map(([k, l, n]) => `<div class="tab ${k === mdTab ? 'active' : ''}" onclick="mdTab='${k}';mdProduct=null;render()">${esc(l)}${n ? tabCount(0, n) : ''}</div>`).join('')}</div>${body}`,
     bind(){
       const q = $('#mdQ'); if (q) q.addEventListener('input', debounce(e => { mdQ = e.target.value; render(); const x = $('#mdQ'); if (x){ x.focus(); x.setSelectionRange(x.value.length, x.value.length); } }, 260));
@@ -4040,7 +4193,7 @@ function mdTemplatesBody(d, qcs){
     return `<div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>${esc(g)}</h3>${groups[g].length > 1 ? '<div class="sub">These products share their methods: a new version on one offers "same change" for the others.</div>' : ''}</div></div>
       <div class="card-b">${inner}</div></div>`;
   }).join('');
-  return `<div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>Method templates</h3><div class="sub">The current version of each method, per product. Click a version to see it, try it, change it or see its history. A QC or QA Supervisor drafts, the QC Manager approves; waiting ones are on <b>Approvals</b>.</div></div>
+  return `<div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>Method templates</h3><div class="sub">The current version of each method, per product. Click a version to see it, try it, change it or see its history. The QC Supervisor drafts, the QC Manager approves; waiting ones are on <b>Approvals</b>.</div></div>
       ${qcs ? `<div class="row" style="gap:8px"><button class="btn btn-ghost btn-sm" onclick="mdCopyProduct()">${I.layers || I.plus} Copy methods from another product</button>
         <button class="btn btn-primary btn-sm" onclick="mdTemplate()">${I.plus} New template</button></div>` : ''}</div>
     <div class="card-b filter-bar" style="padding:12px 18px"><div class="row" style="gap:10px;flex-wrap:wrap">
@@ -4098,12 +4251,11 @@ function tplActions(t, d, inModal){
 function mdApprovalItems(d){
   const qcs = isStarter(), qcm = hasLabRole('qc_manager'), qam = hasLabRole('qa_manager'), me = d.me;
   const chg = (d.changes || []).filter(c => ['submitted', 'reviewed', 'returned'].includes(c.status)).map(c => {
-    const forMe = (c.status === 'submitted' && qcm && c.initiated_by_id !== me) || (c.status === 'reviewed' && qam && c.initiated_by_id !== me && c.reviewed_by_id !== me)
-      || (c.status === 'returned' && c.initiated_by_id === me);
+    const dec = c.kind === 'product' ? (qam && ['submitted', 'reviewed'].includes(c.status) && c.reviewed_by_id !== me) : (qcm && c.status === 'submitted');   // 143
+    const forMe = (dec && c.initiated_by_id !== me) || (c.status === 'returned' && c.initiated_by_id === me);
     const acts = [`<button class="btn btn-ghost btn-sm" onclick="chgView(${c.id})">View</button>`];
-    if (c.status === 'submitted' && qcm && c.initiated_by_id !== me) acts.push(`<button class="btn btn-primary btn-sm" onclick="chgDecide(${c.id})">${['standard', 'equipment'].includes(c.kind) ? 'Approve' : 'Review'}</button>`);
-    if (c.status === 'reviewed' && qam && c.initiated_by_id !== me && c.reviewed_by_id !== me) acts.push(`<button class="btn btn-primary btn-sm" onclick="chgDecide(${c.id})">Approve</button>`);
-    if (c.status === 'returned' && c.initiated_by_id === me && qcs) acts.push(`<button class="btn btn-primary btn-sm" onclick="chgResend(${c.id})">${I.edit} Correct and send again</button>`);
+    if (dec && c.initiated_by_id !== me) acts.push(`<button class="btn btn-primary btn-sm" onclick="chgDecide(${c.id})">Approve</button>`);
+    if (c.status === 'returned' && c.initiated_by_id === me && chgStarter(c.kind)) acts.push(`<button class="btn btn-primary btn-sm" onclick="chgResend(${c.id})">${I.edit} Correct and send again</button>`);
     if (c.status === 'submitted' && c.initiated_by_id === me) acts.push(recallBtn('change', c.id, c.title, true));
     const note = c.status === 'returned' && c.returned_note ? `${c.returned_by || ''}: ${c.returned_note}` : c.status === 'reviewed' && c.review_comment ? `${c.reviewed_by || ''}: ${c.review_comment}` : c.reason || '';
     return { key: 'chg:' + c.id, what: c.title, kind: CHG_KIND[c.kind] || 'Product', who: c.initiated_by, at: c.reviewed_at || c.initiated_at,
@@ -4149,7 +4301,7 @@ function mdOpenItem(key){
   }
   const c = (d.changes || []).find(x => x.id === id); if (!c) return toast('Not found', 'That change is no longer open.', 'warn');
   if (item && item.forMe && ['submitted', 'reviewed'].includes(c.status)) return chgDecide(id);
-  if (item && item.forMe && c.status === 'returned' && isStarter()) return chgResend(id);
+  if (item && item.forMe && c.status === 'returned' && chgStarter(c.kind)) return chgResend(id);
   return chgView(id);
 }
 
@@ -4182,14 +4334,15 @@ function mdSpecText(s){
   if (s.specMax != null) return 'NMT ' + s.specMax + (s.unit ? ' ' + s.unit : '');
   return '--';
 }
-function mdProductsBody(qcs){
+function mdProductsBody(qcs, qas){
   const products = (S.products || []).slice().sort((a, b) => a.name.localeCompare(b.name));
   const p = mdProduct != null ? products.find(x => Number(x.id) === Number(mdProduct)) : null;
-  if (!p) return `<div class="card"><div class="card-h"><div><h3>Products and specifications</h3><div class="sub">What IPQA checks at each stage. A new product or a change is started by a QC or QA Supervisor, reviewed by the QC Manager and approved by the QA Manager; the IPQA sheet uses it as soon as it is approved.</div></div>
-      ${qcs ? `<button class="btn btn-primary btn-sm" onclick="productDialog()">${I.plus} New product</button>` : ''}</div>
-    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Product</th><th>Method group</th><th>Type</th><th>Prefix</th><th>Shelf life</th><th>Stages checked by IPQA</th><th></th></tr></thead><tbody>
-    ${products.map(x => { const st = [...new Set((x.specs || []).map(y => y.stage))];
-      return `<tr class="clickable" onclick="mdProduct=${x.id};render()"><td class="strong">${esc(x.name)}</td><td>${esc(((((labCache['/masterdata'] || {}).product_flags || {})[x.name]) || {}).method_group || 'No group')}</td><td><span class="badge b-brand">${esc(x.type)}</span></td><td class="mono">${esc(x.prefix)}</td>
+  if (!p) return `<div class="card"><div class="card-h"><div><h3>Products and specifications</h3><div class="sub">What IPQA checks at each stage. A new product or a change is started by the QA Supervisor and approved by the QA Manager; the IPQA sheet uses it as soon as it is approved.</div></div>
+      ${qas ? `<button class="btn btn-primary btn-sm" onclick="productDialog()">${I.plus} New product</button>` : ''}</div>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Product</th><th>Spec no.</th><th>Method group</th><th>Type</th><th>Prefix</th><th>Shelf life</th><th>Stages checked by IPQA</th><th></th></tr></thead><tbody>
+    ${products.map(x => { const st = [...new Set((x.specs || []).map(y => y.stage))], miss = x.missing || [];
+      return `<tr class="clickable" onclick="mdProduct=${x.id};render()"><td class="strong">${esc(x.name)}${miss.length ? `<div class="tiny blink" style="color:var(--danger)" title="A CoA cannot be made until these are filled">Missing: ${esc(miss.join(', '))}</div>` : ''}</td>
+        <td class="mono small">${esc(x.specNo || '--')}</td><td>${esc(((((labCache['/masterdata'] || {}).product_flags || {})[x.name]) || {}).method_group || 'No group')}</td><td><span class="badge b-brand">${esc(x.type)}</span></td><td class="mono">${esc(x.prefix)}</td>
         <td>${esc(x.shelfLifeMonths)} months</td><td class="small">${esc(st.join(', ') || '--')}</td><td style="text-align:right">${I.chevR}</td></tr>`; }).join('')}</tbody></table></div></div>`;
   const stages = [...new Set((p.specs || []).map(y => y.stage))];
   const md = labCache['/masterdata'] || {};
@@ -4201,21 +4354,21 @@ function mdProductsBody(qcs){
   const phOn = !!(((md.product_flags || {})[p.name]) || {}).qc_ph;
   const phCard = p.name === 'Mintacid' ? `<div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>QC also tests pH: ${phOn ? '<span class="badge b-ok">On</span>' : '<span class="badge b-slate">Off</span>'}</h3>
       <div class="sub">While on, every ${esc(p.name)} sample QC receives gets a pH test (the QC Supervisor can take it off). It needs an approved pH method (QC tests above).</div></div>
-      ${qcs ? `<button class="btn btn-ghost btn-sm" onclick="mdQcPh(${p.id}, ${phOn ? 'false' : 'true'})">${I.edit} Request: switch ${phOn ? 'off' : 'on'}</button>` : ''}</div></div>` : '';
+      ${qas ? `<button class="btn btn-ghost btn-sm" onclick="mdQcPh(${p.id}, ${phOn ? 'false' : 'true'})">${I.edit} Request: switch ${phOn ? 'off' : 'on'}</button>` : ''}</div></div>` : '';
   return `<div class="row" style="margin-bottom:12px"><button class="btn btn-ghost btn-sm" onclick="mdProduct=null;render()">${I.chevL} All products</button></div>
     <div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>${esc(p.name)}</h3><div class="sub">${esc(p.type)} - prefix <b>${esc(p.prefix)}</b> - shelf life ${esc(p.shelfLifeMonths)} months
         - method group: <b>${esc((((md.product_flags || {})[p.name]) || {}).method_group || 'none')}</b>
         ${hasLabRole('qc_supervisor') || hasLabRole('qc_manager') ? `<button class="btn btn-ghost btn-sm" onclick="mdGroup('${esc(p.name).replace(/'/g, '&#39;')}')">Change group</button>` : ''}</div></div>
-      <div class="row" style="gap:8px">${qcs ? `<button class="btn btn-ghost btn-sm" onclick="editShelfLife(${p.id})">${I.edit} Change shelf life</button>
+      <div class="row" style="gap:8px">${qas ? `<button class="btn btn-ghost btn-sm" onclick="editShelfLife(${p.id})">${I.edit} Change shelf life</button>
         <button class="btn btn-primary btn-sm" onclick="mdSpecAdd(${p.id})">${I.plus} Add a check</button>` : ''}</div></div></div>
-    ${phCard}${qcCard}
+    ${mdInfoCard(p)}${phCard}${qcCard}
     <h3 style="margin:6px 0 10px">IPQA checks</h3>
     ${stages.length ? stages.map(stage => `<div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>${esc(stage)}</h3><div class="sub">On the IPQA sheet at this stage</div></div></div>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Parameter</th><th>Acceptance criteria</th><th>Type</th><th>On the IPQA sheet</th><th></th></tr></thead><tbody>
       ${(p.specs || []).filter(y => y.stage === stage).map(y => `<tr><td class="strong">${esc(y.parameterName)}</td><td class="small">${esc(mdSpecText(y))}</td>
         <td><span class="chip">${y.specText ? 'Complies / Does not' : 'Numeric'}</span></td>
         <td>${y.optional ? '<span class="badge b-warn">Optional</span>' : '<span class="small muted">Required</span>'}</td>
-        <td style="text-align:right;white-space:nowrap">${qcs ? `<button class="btn btn-ghost btn-sm" onclick='editSpec(${y.id})'>${I.edit} Request change</button>
+        <td style="text-align:right;white-space:nowrap">${qas ? `<button class="btn btn-ghost btn-sm" onclick='editSpec(${y.id})'>${I.edit} Request change</button>
           <button class="btn btn-ghost btn-sm" onclick='mdSpecRemove(${y.id})'>${I.x} Remove</button>` : '<span class="tiny muted">View only</span>'}</td></tr>`).join('')}</tbody></table></div></div>`).join('')
       : `<div class="card"><div class="card-b">${emptyState('box', 'No IPQA checks yet', 'Add a check to put it on the IPQA sheet.')}</div></div>`}`;
 }
@@ -4231,14 +4384,14 @@ function tplLimitText(t){
   if (t.test_type === 'identification' && !isObservation(P)) return RT_ID_SPEC;
   return 'Matches the standard (analyst)';
 }
-// Mintacid: switch "QC also tests pH" on or off (a change request: QC Manager reviews, QA Manager approves)
+// Mintacid: switch "QC also tests pH" on or off (a change request: the QA Manager approves)
 function mdQcPh(productId, on){
   const p = (S.products || []).find(x => Number(x.id) === Number(productId)); if (!p) return;
   signDialog({ title: `QC tests pH: switch ${on ? 'on' : 'off'} - ${p.name}`, sub: on ? 'Every sample QC receives then gets a pH test.' : 'QC stops adding a pH test to new samples.', ok: 'Sign and send',
-    meaning: `You start this change as ${starterTitle()}. Nothing changes until the QA Manager approves.`, reason: 'Why?', reasonRequired: true,
+    meaning: `You start this change as ${starterTitle('product')}. Nothing changes until the QA Manager approves.`, reason: 'Why?', reasonRequired: true,
     submit: async ({ password, reason }) => {
       await labPost('/change/submit', { kind: 'product', action: 'edit', target_id: p.id, reason, password, payload: { qc_ph: on } });
-      toast('Sent to the QC Manager', `${p.name}: QC tests pH ${on ? 'on' : 'off'}`, 'ok'); labRefresh();
+      toast('Sent to the QA Manager', `${p.name}: QC tests pH ${on ? 'on' : 'off'}`, 'ok'); labRefresh();
     } });
 }
 function mdSpecAdd(productId){
@@ -4248,7 +4401,7 @@ function mdSpecAdd(productId){
   const params = (md.parameters || []).length ? md.parameters
     : Array.from(new Map((S.products || []).flatMap(x => (x.specs || []).map(y => [y.parameterName, { name: y.parameterName, unit: y.unit, text: !!y.specText }]))).values());
   signDialog({ title: `Add a check - ${p.name}`, sub: 'It goes on the IPQA sheet at that stage once the QC Manager has reviewed it and the QA Manager has approved it.', ok: 'Sign and send',
-    meaning: `You start this change as ${starterTitle()}. Nothing changes until the QA Manager approves.`,
+    meaning: `You start this change as ${starterTitle('product')}. Nothing changes until the QA Manager approves.`,
     body: `<div class="grid g2"><div class="field"><label for="saStage">Stage</label><select class="inp" id="saStage">${stages.map(x => `<option>${esc(x)}</option>`).join('')}</select></div>
         <div class="field"><label for="saParam">Parameter</label><select class="inp" id="saParam"><option value="">Choose...</option>${params.map(q => `<option>${esc(q.name)}</option>`).join('')}</select></div></div>
       <div class="grid g3"><div class="field"><label for="saMin">Lower limit</label><input class="inp" id="saMin" inputmode="decimal"></div>
@@ -4264,7 +4417,7 @@ function mdSpecAdd(productId){
       if (!v('#saMin') && !v('#saMax') && !v('#saText')) throw new Error('Enter a lower or upper limit, or a description.');
       const spec = { stage: v('#saStage'), parameter_name: v('#saParam'), spec_min: v('#saMin'), spec_max: v('#saMax'), spec_text: v('#saText'), unit: v('#saUnit'), optional: v('#saOpt') === 'yes' };
       await labPost('/change/submit', { kind: 'product', action: 'edit', target_id: p.id, reason, password, payload: { specs: [spec] } });
-      toast('Sent to the QC Manager', esc(p.name) + ' - ' + esc(spec.parameter_name) + ' (' + esc(spec.stage) + ')', 'ok'); labRefresh();
+      toast('Sent to the QA Manager', esc(p.name) + ' - ' + esc(spec.parameter_name) + ' (' + esc(spec.stage) + ')', 'ok'); labRefresh();
     } });
 }
 function mdSpecRemove(specId){
@@ -4272,12 +4425,12 @@ function mdSpecRemove(specId){
   (S.products || []).forEach(x => (x.specs || []).forEach(z => { if (z.id === specId){ p = x; y = z; } }));
   if (!y) return;
   signDialog({ title: `Remove ${y.parameterName} - ${p.name}`, sub: `${y.stage}: ${mdSpecText(y)}. It comes off the IPQA sheet once the QC Manager has reviewed it and the QA Manager has approved it.`, ok: 'Sign and send',
-    meaning: `You start this change as ${starterTitle()}. The check stays on the sheet until the QA Manager approves. Results already recorded are kept.`,
+    meaning: `You start this change as ${starterTitle('product')}. The check stays on the sheet until the QA Manager approves. Results already recorded are kept.`,
     reason: 'Why is it removed?', reasonRequired: true,
     submit: async ({ password, reason }) => {
       await labPost('/change/submit', { kind: 'product', action: 'edit', target_id: p.id, reason, password,
         payload: { spec_removals: [specId], removed: [{ id: specId, stage: y.stage, parameter_name: y.parameterName, was: mdSpecText(y) }] } });
-      toast('Sent to the QC Manager', esc(p.name) + ' - remove ' + esc(y.parameterName), 'ok'); labRefresh();
+      toast('Sent to the QA Manager', esc(p.name) + ' - remove ' + esc(y.parameterName), 'ok'); labRefresh();
     } });
 }
 function mdSaveDialog(title, fields, kind, row){
@@ -4311,6 +4464,31 @@ function mdStandard(id, again){
       const body = { payload, reason, password };
       if (again) body.id = again.id_change; else { body.kind = 'standard'; body.action = row ? 'edit' : 'create'; body.target_id = row ? row.id : ''; }
       await labPost('/change/submit', body); toast('Sent to the QC Manager', payload.ws_no, 'ok'); mdTab = 'changes'; labRefresh();
+    } });
+}
+// 134 (user 11 Dec 2026): specification number (one per product), composition and packaging; a change request like equipment
+function mdInfoCard(p){
+  const miss = p.missing || [], ed = isStarter();
+  return `<div class="card" style="margin-bottom:16px"><div class="card-h"><div><h3>Product details${miss.length ? ` <span class="badge b-danger blink">Missing: ${esc(miss.join(', '))}</span>` : ''}</h3>
+      <div class="sub">On the Certificate of Analysis and the report. A CoA cannot be made until all four are filled. A change is started by the QC Supervisor and approved by the QC Manager.</div></div>
+      ${ed ? `<button class="btn ${miss.length ? 'btn-primary' : 'btn-ghost'} btn-sm" onclick="mdProductInfo(${p.id})">${I.edit} ${miss.length >= 4 ? 'Fill in' : 'Request change'}</button>` : ''}</div>
+    <div class="card-b"><table class="tbl"><tbody>${[['Specification number', p.specNo], ['CoA code', p.coaCode], ['Composition', p.composition], ['Packaging', p.packaging]]
+      .map(r => `<tr><th style="width:200px;text-align:left">${r[0]}</th><td style="white-space:pre-wrap">${r[1] ? esc(r[1]) : '<span class="muted">Not filled</span>'}</td></tr>`).join('')}</tbody></table></div></div>`;
+}
+function mdProductInfo(productId, again){
+  const p = (S.products || []).find(x => Number(x.id) === Number(productId)) || {};
+  const row = again || { spec_no: p.specNo || '', coa_code: p.coaCode || '', composition: p.composition || '', packaging: p.packaging || '' };
+  signDialog({ title: again ? 'Correct the change' : 'Product details - ' + (p.name || ''), sub: 'The QC Manager approves it before it takes effect.', ok: 'Sign and send', size: 'narrow',
+    meaning: `You start this change as ${starterTitle()}. Nothing changes until the QC Manager approves it.`,
+    body: `<div class="field"><label for="pi_spec">Specification number (each product has its own)</label><input class="inp" id="pi_spec" maxlength="60" value="${esc(row.spec_no || '')}"></div>
+      <div class="field"><label for="pi_coa">CoA code (2-6 letters or digits, in the CoA number: OKL/QC/<b>MNT</b>/26/065)</label><input class="inp" id="pi_coa" maxlength="6" style="text-transform:uppercase;max-width:140px" value="${esc(row.coa_code || '')}"></div>
+      <div class="field"><label for="pi_comp">Composition (as on the CoA, e.g. "Each tablet contains: Paracetamol BP 500 mg ...")</label><textarea class="inp" id="pi_comp" rows="4" maxlength="2000">${esc(row.composition || '')}</textarea></div>
+      <div class="field"><label for="pi_pack">Packaging (e.g. "Blister of 10 tablets x 10 in a carton")</label><input class="inp" id="pi_pack" maxlength="500" value="${esc(row.packaging || '')}"></div>`,
+    submit: async ({ password, wrap }) => {   // user 12 Dec: no reason asked for product details (the server writes one)
+      const payload = { spec_no: $('#pi_spec', wrap).value.trim(), coa_code: $('#pi_coa', wrap).value.trim().toUpperCase(), composition: $('#pi_comp', wrap).value.trim(), packaging: $('#pi_pack', wrap).value.trim() };
+      const body = { payload, password };
+      if (again) body.id = again.id_change; else { body.kind = 'product_info'; body.action = 'edit'; body.target_id = productId; }
+      await labPost('/change/submit', body); toast('Sent to the QC Manager', (p.name || '') + ' details', 'ok'); labRefresh();
     } });
 }
 function mdEquipment(id, again){
@@ -4378,11 +4556,13 @@ function mdTplReview(id){
 }
 // ---- changes to standards and products
 const limitText = x => esc(x.spec_text || [x.spec_min, x.spec_max].map(v => (v === '' || v == null ? '--' : v)).join(' to '));
-const CHG_KIND = { standard: 'Working standard', equipment: 'Equipment', product: 'Product' };   // 127
+const CHG_KIND = { standard: 'Working standard', equipment: 'Equipment', product: 'Product', product_info: 'Product details' };   // 127, 134
 function chgText(c){
   const P = c.payload || {};
   if (c.kind === 'equipment') return `<table class="tbl"><tbody>${[['Number', P.eq_no], ['Type', P.eq_type], ['Description', P.description], ['Calibration due', P.calibration_due ? fmtDate(P.calibration_due) : 'not entered'],
     ['In use', P.active === false ? 'No' : 'Yes']].map(r => `<tr><th>${r[0]}</th><td>${esc(r[1] || '')}</td></tr>`).join('')}</tbody></table>`;
+  if (c.kind === 'product_info') return `<table class="tbl"><tbody>${[['Specification number', P.spec_no], ['Composition', P.composition], ['Packaging', P.packaging]]   // 134
+    .map(r => `<tr><th>${r[0]}</th><td style="white-space:pre-wrap">${esc(r[1] || '')}</td></tr>`).join('')}</tbody></table>`;
   if (c.kind === 'standard') return `<table class="tbl"><tbody>${[['Number', P.ws_no], ['Substance', P.substance], ['Potency', P.potency_pct + ' %'], ['Expiry', P.expiry_date ? fmtDate(P.expiry_date) : 'not entered'],
     ['Notes', P.notes || ''], ['Can be used', P.active === false ? 'No' : 'Yes']].map(r => `<tr><th>${r[0]}</th><td>${esc(r[1] || '')}</td></tr>`).join('')}</tbody></table>`;
   const specs = (P.specs || []).map(x => `<tr><td>${esc(x.stage)}</td><td>${esc(x.parameter_name)}${c.action === 'edit' ? ' (added)' : ''}</td><td>${limitText(x)} ${esc(x.unit || '')}${x.optional ? ' - optional on the IPQA sheet' : ''}</td></tr>`).join('');
@@ -4402,7 +4582,7 @@ function chgView(id){
 }
 function chgDecide(id){
   const c = (labCache['/masterdata'].changes || []).find(x => x.id === id); if (!c) return;
-  const last = ['standard', 'equipment'].includes(c.kind) || c.status === 'reviewed', role = c.status === 'submitted' ? 'QC Manager' : 'QA Manager';
+  const last = true, role = chgApprover(c.kind);   // 143: one approver: QA Manager for products and specs, QC Manager for the rest
   signDialog({ title: last ? 'Approve change' : 'Review change', sub: c.title, ok: last ? 'Sign approval' : 'Sign review',
     meaning: last ? `You approve this as ${role}. It takes effect now.` : `You review this as ${role}. The QA Manager then approves it.`,
     body: `<div class="small" style="margin-bottom:10px"><b>Why:</b> ${esc(c.reason || '')}</div>${chgText(c)}<button class="btn btn-ghost btn-sm" id="chReturn" type="button" style="margin-top:10px">Return to ${esc(c.initiated_by)} instead</button>`,
@@ -4416,6 +4596,7 @@ function chgResend(id){
   const c = (labCache['/masterdata'].changes || []).find(x => x.id === id); if (!c) return;
   if (c.kind === 'standard') return mdStandard(null, Object.assign({}, c.payload, { id_change: c.id }));
   if (c.kind === 'equipment') return mdEquipment(null, Object.assign({}, c.payload, { id_change: c.id }));   // 127
+  if (c.kind === 'product_info') return mdProductInfo(c.target_id, Object.assign({}, c.payload, { id_change: c.id }));   // 134
   productDialog(c);
 }
 // a new product (all its details and specifications), or a returned one corrected
@@ -4433,8 +4614,8 @@ function productDialog(again){
     <td><input class="inp" data-k="spec_min" type="number" step="any" value="${esc(x.spec_min ?? '')}" style="width:90px"></td>
     <td><input class="inp" data-k="spec_max" type="number" step="any" value="${esc(x.spec_max ?? '')}" style="width:90px"></td><td><input class="inp" data-k="spec_text" value="${esc(x.spec_text || '')}" placeholder="or words, e.g. Complies"></td>
     <td><input class="inp" data-k="unit" value="${esc(x.unit || '')}" style="width:70px"></td><td><button class="btn btn-ghost btn-sm" type="button" data-rm>${I.x}</button></td></tr>`;
-  signDialog({ title: again ? 'Correct the new product' : 'New product', sub: 'Everything the product needs is entered here: the QC Manager reviews it, then the QA Manager approves it.', size: 'wide', ok: 'Sign and send',
-    meaning: `You start this as ${starterTitle()}. Nothing changes until the QC Manager has reviewed it and the QA Manager has approved it.`,
+  signDialog({ title: again ? 'Correct the new product' : 'New product', sub: 'Everything the product needs is entered here: the QA Manager approves it.', size: 'wide', ok: 'Sign and send',
+    meaning: `You start this as ${starterTitle('product')}. Nothing changes until the QA Manager approves it.`,
     body: `<div class="grid g4"><div class="field"><label for="np_name">Product name</label><input class="inp" id="np_name" value="${esc(P.name || '')}"></div>
       <div class="field"><label for="np_prefix">Batch prefix (one letter)</label><input class="inp" id="np_prefix" maxlength="1" style="text-transform:uppercase" value="${esc(P.prefix || '')}">
         <div class="hint" id="np_prefixHint"><span>In use: ${esc(taken.sort().join(', '))}</span></div></div>
@@ -4471,7 +4652,7 @@ function productDialog(again){
       const payload = { name: $('#np_name', wrap).value.trim(), prefix: $('#np_prefix', wrap).value.trim(), type: $('#np_type', wrap).value, shelf_life_months: $('#np_shelf', wrap).value, specs };
       const body = { payload, reason, password };
       if (again) body.id = again.id; else { body.kind = 'product'; body.action = 'create'; }
-      await labPost('/change/submit', body); toast('Sent to the QC Manager', payload.name, 'ok'); mdTab = 'changes'; labRefresh();
+      await labPost('/change/submit', body); toast('Sent to the QA Manager', payload.name, 'ok'); mdTab = 'changes'; labRefresh();
     } });
 }
 // what a template holds, per test type (the view QA signs and the read-only view)
@@ -4941,7 +5122,7 @@ function mdGroup(name){
     } });
 }
 // ---- "Try it with Excel numbers" (065): the method's worksheet boxes for one sample, calculated on the server like a real worksheet;
-// the QC or QA Supervisor types one run from the Excel sheet and the Excel result, and saves the comparison on the draft.
+// the QC Supervisor types one run from the Excel sheet and the Excel result, and saves the comparison on the draft.
 let tryExcel = {};
 function viewLabTry(id){
   const md = labGet('/masterdata');
@@ -5260,19 +5441,80 @@ function htmlDecode(t){
 const REPORT_TITLES = { 'Finished Product': 'Finished Product Analysis Report', 'Granulation': 'Granules Analysis Report',
   'Mixing': 'Bulk Analysis Report', 'Compression': 'Core Tablet Analysis Report' };
 const REPORT_FORMAT_NO = 'OKL/QCD/048/A1-00';
+const REPORT_ANNEX = { title: 'Format for QSync Product Analytical Report', format: REPORT_FORMAT_NO };   // Annexure-01 heading (Phase F)
 // (m) the letterhead, the title and the document number repeat at the top of every printed page (a table head repeats on each page)
-function reportFrame(title, docNo, body, dept){   // 130: dept, for QA's documents (system review, restore certificate)
+function reportFrame(title, docNo, body, dept, annex){   // 130: dept, for QA's documents (system review, restore certificate)
+  const top = `<div class="letterhead">Orange Kalbe Limited - ${esc(dept || 'Quality Control Department')}</div>
+      <div class="sheet-head"><div><h2>${esc(title)}</h2></div><div class="doc">${esc(docNo || '')}</div></div>`;
+  // Phase F (18 Dec 2026): the Analysis Report prints as Annexure-01 of SOP QCD 048 (QC's sample): the annexure heading repeats at the top
+  // of every printed page (table head), the letterhead and the report title start the first page, "Page x of y" is at the foot
+  if (annex) return `<div class="sheet sheet-annex"><table class="report-frame"><thead><tr><td>${annexHead(annex.title, annex.format, '')}</td></tr></thead>
+    <tbody><tr><td>${top}${body}</td></tr></tbody></table></div>`;
   return `<div class="sheet"><table class="report-frame"><thead><tr><td>
-      <div class="letterhead">Orange Kalbe Limited - ${esc(dept || 'Quality Control Department')}</div>
-      <div class="sheet-head"><div><h2>${esc(title)}</h2></div><div class="doc">${esc(docNo || '')}</div></div></td></tr></thead>
+      ${top}</td></tr></thead>
     <tbody><tr><td>${body}</td></tr></tbody></table></div>`;
+}
+// 145 (Phase E, 17 Dec 2026): the SOP annexure heading, as on QC's Annexure-01 sample (OKL/QCD/048): logo | ORANGE KALBE LIMITED. |
+// Page No.: x of y, then Title | Format No. and Effective Date (left empty: it is filled by hand). annexDoc() lays a document out
+// on A4 pages, each with this heading; annexPaginate() (the view's bind) moves the blocks onto the pages and numbers them.
+const ANNEX_LOGO = 'data:image/jpeg;base64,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';
+function annexHead(title, formatNo, page){
+  return `<table class="annex-head"><colgroup><col style="width:15.3%"><col style="width:43.5%"><col style="width:17.6%"><col style="width:23.6%"></colgroup>
+    <tr><td class="ah-logo"><img src="${ANNEX_LOGO}" alt="Orange Kalbe Limited"></td><td class="ah-co">ORANGE KALBE LIMITED.</td><td class="ah-k">Page No.:</td><td class="ah-v ah-page">${esc(page || '')}</td></tr>
+    <tr><td class="ah-k ah-tk" rowspan="2">Title:</td><td class="ah-title" rowspan="2">${esc(title)}</td><td class="ah-k">Format No.:</td><td class="ah-v">${esc(formatNo)}</td></tr>
+    <tr><td class="ah-k">Effective Date:</td><td class="ah-v"></td></tr></table>`;
+}
+function annexDoc(title, formatNo, body){
+  return `<div class="annex-doc" data-title="${esc(title)}" data-format="${esc(formatNo)}"><div class="annex-src">${body}</div></div>`;
+}
+function annexPaginate(doc){
+  doc = doc || document.querySelector('.annex-doc');
+  const src = doc && doc.querySelector('.annex-src');
+  if (!src) return 0;
+  const queue = [...src.children], pages = [];
+  let body = null;
+  const page = () => {
+    const p = document.createElement('div'); p.className = 'annex-page';
+    p.innerHTML = annexHead(doc.dataset.title, doc.dataset.format, '') + '<div class="annex-body"></div>';
+    doc.appendChild(p); pages.push(p); body = p.querySelector('.annex-body');
+  };
+  const fits = () => body.scrollHeight <= body.clientHeight + 1;
+  const splittable = b => (b.tagName === 'TABLE' && b.rows.length > 1) || (/^(OL|UL)$/.test(b.tagName) && b.children.length > 1);
+  // what does not fit of a table or a list goes into a copy (a table's heading row repeated) that starts the next page
+  const split = b => {
+    const isT = b.tagName === 'TABLE', hdr = isT && !b.rows[0].querySelector('td') ? b.rows[0] : null;
+    const items = () => isT ? [...b.rows] : [...b.children], keep = hdr ? 2 : 1, rest = [];
+    while (!fits() && items().length > keep) { const x = items().pop(); rest.unshift(x); x.remove(); }
+    if (!fits() || !rest.length) { rest.forEach(x => (isT ? b.tBodies[b.tBodies.length - 1] : b).appendChild(x)); return null; }
+    const c = b.cloneNode(false);
+    if (isT) { const tb = document.createElement('tbody'); if (hdr) tb.appendChild(hdr.cloneNode(true)); rest.forEach(x => tb.appendChild(x)); c.appendChild(tb); }
+    else { rest.forEach(x => c.appendChild(x)); if (b.tagName === 'OL') c.start = (b.start || 1) + b.children.length; }
+    return c;
+  };
+  page();
+  while (queue.length){
+    const b = queue.shift();
+    body.appendChild(b);
+    if (fits()) continue;
+    if (splittable(b)) { const c = split(b); if (c) { queue.unshift(c); page(); continue; } }
+    if ([...body.children].slice(0, -1).every(x => /^H[1-6]$/.test(x.tagName))) continue;   // a fresh page and still too tall: it stays
+    b.remove();
+    const prev = body.lastElementChild, carry = prev && /^H[1-6]$/.test(prev.tagName) ? prev : null;   // a heading goes with what follows it
+    if (carry) carry.remove();
+    page();
+    if (carry) body.appendChild(carry);
+    queue.unshift(b);
+  }
+  src.remove();
+  pages.forEach((p, i) => { p.querySelector('.ah-page').textContent = `${i + 1} of ${pages.length}`; });
+  return pages.length;
 }
 // Batch details and the IPQA physical checks with their two sign-offs (checks done by IPQA, reviewed by the QA Supervisor)
 function labBatchHead(d){
   const r = d.request, T = r.titles || {};
   const rank = { identification: 0, assay: 1, dissolution: 2, content_uniformity: 3, weight_variation: 3, ph: 4, microbiology: 5 };
   const done = [...new Set(r.assignments.filter(a => !a.cancelled).map(a => a.test_type))].sort((a, b) => (rank[a] ?? 4) - (rank[b] ?? 4)).map(x => TEST_TYPES[x] || x);
-  return `<h4>Batch details</h4>
+  return `<h4 style="display:flex;justify-content:space-between;gap:12px"><span>Batch details</span><span style="font-weight:normal">Spec No.: <b>${esc(r.spec_no || 'Not set')}</b></span></h4>
     <table class="kv"><tr><th>Product</th><td>${esc(r.product_name)}</td><th>Batch No</th><td>${esc(r.batch_no)}</td></tr>
       <tr><th>Stage</th><td>${esc(r.stage)}</td><th>QC number</th><td>${esc(r.qc_number || 'Not assigned')}</td></tr>
       <tr><th>Tests done</th><td>${esc(done.join(', ') || '--')}</td><th>Sampled</th><td>${r.sampled_at ? fmtDate(r.sampled_at) : '--'}</td></tr>
@@ -5337,7 +5579,7 @@ function labDetailHtml(d, sheets){
   };
   const orderedSheets = sheets.slice().sort((a, b) => (rank[a.analysis.test_type] ?? 4) - (rank[b.analysis.test_type] ?? 4) || Number(a.analysis.id) - Number(b.analysis.id));
   // 1 Dec 2026 (user): one format number on every Analysis Report, all products and stages
-  return reportFrame(REPORT_TITLES[r.stage] || 'Analysis Report', REPORT_FORMAT_NO, `
+  return reportFrame(REPORT_TITLES[r.stage] || 'Analysis Report', REPORT_FORMAT_NO + '  |  QC No.: ' + (r.qc_number || 'Not assigned'), `
     ${labBatchHead(d)}
     ${live.some(a => a.test_type !== 'microbiology') || chemicalResults.length ? `<h4>Chemical results summary</h4>
     ${resultsTable(chemicalResults, labOpenTests(r, 'chemical', 5), 'No chemical results yet.')}` : ''}
@@ -5346,7 +5588,7 @@ function labDetailHtml(d, sheets){
     ${(r.paper_records || []).length ? `<p class="small"><b>Contains data entered from paper records kept during a QSync downtime</b>: ${r.paper_records.map(p => esc(fmtDate(p.downtime_date) + ' (' + p.file_name + ', attached by ' + p.by + ')')).join('; ')}. The scans are filed with the batch record.</p>` : ''}
     ${notStarted.length ? `<p class="small">Not started: ${notStarted.map(a => esc((TEST_TYPES[a.test_type] || a.test_type) + ' (analyst ' + a.analyst + ')')).join(', ')}</p>` : ''}
     ${orderedSheets.length ? `<h3 class="report-section">Analytical Worksheet</h3>${orderedSheets.map(ws => printWorksheetHtml(ws, { only: ids, embedded: true })).join('')}` : ''}
-    <h4>Signatures</h4>${labSignGrid(r)}`);
+    <h4>Signatures</h4>${labSignGrid(r)}`, null, REPORT_ANNEX);
 }
 function viewLabDetail(id){
   const d = labGet('/request?id=' + id);
@@ -5361,7 +5603,7 @@ function viewLabDetail(id){
   const rqa = d.request.status === 'returned_to_qa' ? `<div class="notice warn" style="margin-bottom:12px">${I.info} <span><b>Returned by QC to the QA Supervisor</b> to correct the batch details.${typeof hasSignoff === 'function' && hasSignoff('qa_supervisor')
     ? ` <a class="btn btn-primary btn-sm" style="margin-left:8px" href="#/sheet/${d.request.id}">Correct the request</a>` : ''}</span></div>` : '';
   return { title: `Reports - ${d.request.request_no}`, crumb: 'QC Laboratory',
-    html: `${pageHead(`${d.request.request_no} - Reports`, `As complete as the current stage: ${esc(labStatusText(d.request.status))}`, batchNav(id, 'detail'))}${rqa}${labDetailHtml(d, sheets)}` };
+    html: `${pageHead(`${d.request.request_no} - Reports`, `As complete as the current stage: ${esc(labStatusText(d.request.status))}`, batchNav(id, 'detail', d.request.stage))}${rqa}${labDetailHtml(d, sheets)}` };
 }
 function viewLabChromatograms(id){
   const d = labGet('/request?id=' + id);
@@ -5385,19 +5627,20 @@ function viewLabChromatograms(id){
       <div class="card-h"><h3>${esc(TEST_TYPES[type] || type)} (${list.length})</h3><button class="btn btn-primary btn-sm no-print" onclick="labDownloadTestZip(this)">Download all for this test (ZIP)</button></div>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Worksheet</th><th>File</th><th>SHA-256</th><th>Uploaded</th><th></th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div></div>`).join('');
   return { title: `Chromatogram / result - ${d.request.request_no}`, crumb: 'QC Laboratory',
-    html: `${pageHead(`${d.request.request_no} - chromatogram / result`, 'Stored chromatogram / result PDFs for this batch. Each file is fingerprint-checked before download.', batchNav(id, 'chromatograms'))}
+    html: `${pageHead(`${d.request.request_no} - chromatogram / result`, 'Stored chromatogram / result PDFs for this batch. Each file is fingerprint-checked before download.', batchNav(id, 'chromatograms', d.request.stage))}
       <div class="card"><div class="card-h"><div><h3>Chromatogram / result (${files.length})</h3><div class="sub">Current PDFs only. The worksheet's analyst can replace or delete them until the batch is closed.</div></div></div>
         ${files.length ? '' : `<div class="card-b">${emptyState('doc', 'No chromatogram / result yet', 'Files added to this batch’s QC worksheets will appear here.')}</div>`}
         ${sheets.map(sheet => labAttachmentAudit(sheet)).join('')}</div>${groupCards}` };
 }
 
 // the same buttons, in the same place, on every page of a batch; the page you are on is highlighted
-function batchNav(id, here){
+function batchNav(id, here, stage){   // 135: + the certificates; 141: CoA and BRC for Finished Product only
   const b = (key, href, label, icon) => key === here
     ? `<span class="btn btn-ink" aria-current="page">${icon} ${label}</span>`
     : `<a class="btn btn-ghost" href="${href}">${icon} ${label}</a>`;
   return `<button class="btn btn-ghost" onclick="window.print()">${I.print} Print / save as PDF</button>
     ${b('detail', '#/lab/detail/' + id, 'Reports', I.doc)}${b('chromatograms', '#/lab/chromatograms/' + id, 'Chromatogram / result', I.doc)}${b('lab', '#/lab/request/' + id, 'QC lab view', I.inbox)}
+    ${stage === 'Finished Product' ? `<a class="btn btn-ghost" href="#/coa/${esc(id)}">${I.doc} CoA</a><a class="btn btn-ghost" href="#/brc/${esc(id)}">${I.doc} BRC</a>` : ''}
     <a class="btn btn-ghost" href="#/requests">${I.chevL} Back to requests</a>`;
 }
 
@@ -5415,8 +5658,8 @@ route('/lab/chromatograms/:id', p => viewLabChromatograms(p.id));
 /* ============================================================ Relievers (040) ============================================================ */
 // While someone is away (leave, travel, sick), another person signs in their role for the days set. The reliever uses their own
 // login; their sign-offs show their own name, "as reliever for ...". Set by an admin, the QC Manager or the QA Manager.
-const RELIEF_ROLES = [['qc_manager', 'QC Manager'], ['qc_supervisor', 'QC Supervisor'], ['qc_analyst', 'QC Analyst'], ['qa_manager', 'QA Manager'],
-  ['qa_supervisor', 'QA Supervisor'], ['ipqa', 'IPQA'], ['production', 'Production']];
+const RELIEF_ROLES = [['qc_manager', 'QC Manager'], ['qc_supervisor', 'QC Supervisor / Assistant QC Manager'], ['qc_analyst', 'QC Analyst'], ['qa_manager', 'QA Manager'],
+  ['qa_supervisor', 'QA Supervisor / Assistant QA Manager'], ['ipqa', 'IPQA'], ['production', 'Production']];
 const reliefRole = k => (RELIEF_ROLES.find(r => r[0] === k) || [k, k])[1];
 const RELIEF_STATE = { active: ['Active now', 'b-ok'], planned: ['Planned', 'b-warn'], ended: ['Ended', 'b-slate'], cancelled: ['Cancelled', 'b-slate'] };
 function viewLabRelievers(){

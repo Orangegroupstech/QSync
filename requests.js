@@ -7,7 +7,7 @@
      POST <api>/webhook/okl/request (the console forwards it to procurement/intake after checking the person and the rules, 077)
        Engineering: {department, requirementDate, items: [{sku, material, materialType, category, brand, specification, itemDetail, purpose, quantity}]}
        others:      {department, requirementDate, items: [{material, materialType, category, brand, specification, itemDetail, purpose, quantity, unit}]}
-     POST <api>/webhook/employees/overtime-submit              {department, date, holiday, submitted_by, groups: [{start, end, duty, enroll_ids}]}
+     POST <api>/webhook/okl/overtime (the console forwards it to employees/overtime-submit) {department, date, holiday, night, groups: [{start, end, duty, enroll_ids, photos}]}
 
    oklRequests.requisition(cfg) and oklRequests.overtime(cfg) return { html, bind() } for a console page.
    cfg: { api, department, flow ('engineering' | 'dept'), requester, parts [{sku, description, brand, part_number}] (Engineering: the
@@ -232,7 +232,20 @@
     return { html, bind };
   }
   /* ---------------- Overtime ---------------- */
-  const groupNew = () => ({ start: '', end: '', duty: '', ids: [] });
+  const groupNew = () => ({ start: '', end: '', duty: '', ids: [], photos: [] });
+  /* 140 (16 Dec 2026): every work line carries 1 to 3 pictures of the work (camera or a file). Each is shrunk on the device and
+     sent at once (oklOt.upload, overtime.js); the line keeps [{id, url}]. The server refuses a line without one. */
+  function photosHtml(g, i) {
+    const list = g.photos || [];
+    return `<div class="field" style="margin:6px 0 0" data-ot-phwrap="${i}"><span class="lbl">Pictures of the work <span class="muted" style="font-weight:500">(at least 1, up to 3)</span></span>
+      <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">${list.map((p, k) => `<span style="position:relative;display:inline-block">${p.busy
+          ? '<span class="tiny muted" style="display:inline-flex;align-items:center;justify-content:center;width:72px;height:72px;border:1px dashed var(--line);border-radius:6px">Sending...</span>'
+          : p.url ? `<img src="${esc(p.url)}" alt="Picture of the work" style="width:72px;height:72px;object-fit:cover;border-radius:6px;border:1px solid var(--line)">`
+          : window.oklOt ? window.oklOt.thumbs([{ id: p.id }], 72) : ''}${p.busy ? '' : `<button type="button" data-ot-phrm="${i}:${k}" aria-label="Remove picture" title="Remove" style="position:absolute;top:-7px;right:-7px;width:22px;height:22px;border-radius:50%;border:1px solid var(--line);background:#fff;cursor:pointer;line-height:18px;font-weight:700">&times;</button>`}</span>`).join('')}
+        ${list.length < 3 ? `<label class="btn btn-ghost btn-sm" style="cursor:pointer">Take photo<input type="file" accept="image/*" capture="environment" data-ot-cam="${i}" style="display:none"></label>
+        <label class="btn btn-ghost btn-sm" style="cursor:pointer">Choose picture<input type="file" accept="image/*" multiple data-ot-pick="${i}" style="display:none"></label>` : ''}</div>
+      ${g.phErr ? `<div class="tiny" style="color:var(--danger);margin-top:4px">${esc(g.phErr)}</div>` : ''}${window.oklOt ? '' : '<div class="tiny" style="color:var(--danger)">Pictures cannot be added: reload the page.</div>'}</div>`;
+  }
   const RESULT = { ok: 'saved', duplicate: 'already recorded for that day', not_in_department: 'not in this department', not_found: 'not found', bad_time: 'times not valid', repeated: 'ticked twice' };
   const mins = t => { const m = /^(\d{1,2}):(\d{2})$/.exec(t || ''); return m ? (+m[1]) * 60 + (+m[2]) : null; };
   // 16 Nov 2026 (078): only a night shift runs past midnight (an end earlier than the start is the next morning, at most 16 h).
@@ -266,6 +279,7 @@
         <div class="row" data-ot-chips="${i}" style="gap:6px;max-height:260px;overflow:auto">${(cfg.people || []).map(p => { const o = inGroup(st, p.enroll_id, i);
           return `<button type="button" class="chip big-chip ${g.ids.includes(p.enroll_id) ? 'on' : ''}" ${o ? 'disabled style="opacity:.45" title="Already in group ' + o + '"' : ''} data-ot-p="${esc(p.enroll_id)}" data-i="${i}">${esc(p.name)}${o ? ' <span class="tiny">(group ' + o + ')</span>' : ''}</button>`; }).join('')
           || '<span class="small muted">No active staff are listed for ' + esc(cfg.department) + '. HR keeps the staff list.</span>'}</div></div>
+      ${st.fix && !st.fix.withPhotos ? '' : photosHtml(g, i)}
       </div></div>`;
   }
   /* ---- 109 (1 Dec 2026): "Your submissions, last 7 days" under the form (the only list on this page). Correct opens a
@@ -284,12 +298,16 @@
     MINE.loading = false; mineDraw(cfg);
   }
   const fmtSent = v => { const d = new Date(v); return isNaN(d) ? '' : d.toLocaleString('en-GB', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
-  // a submission's people back into groups: one group per time and work, as it was sent
-  function groupsOf(rows) {
-    const by = {};
-    rows.forEach(r => { const k = (r.start || '') + '|' + (r.end || '') + '|' + (r.duty || ''); (by[k] = by[k] || { start: r.start || '', end: r.end || '', duty: r.duty || '', ids: [] }).ids.push(r.enroll_id); });
+  // a submission's people back into groups: one group per work line as it was sent (140: with its pictures)
+  function groupsOf(rows, lines) {
+    const by = {}, pics = {};
+    (lines || []).forEach(l => { pics[l.line_no] = (l.photos || []).filter(p => !p.gone).map(p => ({ id: p.id })); });
+    rows.forEach(r => { const k = r.line_no != null ? 'L' + r.line_no : (r.start || '') + '|' + (r.end || '') + '|' + (r.duty || '');
+      (by[k] = by[k] || { start: r.start || '', end: r.end || '', duty: r.duty || '', ids: [], photos: r.line_no != null ? (pics[r.line_no] || []) : [] }).ids.push(r.enroll_id); });
     return Object.values(by);
   }
+  // where a submission is: with the manager, with HR, approved (140)
+  const where = s => [s.waiting_manager ? s.waiting_manager + ' waiting for the manager' : '', s.waiting_hr ? s.waiting_hr + ' waiting for HR' : '', s.approved ? s.approved + ' approved' : ''].filter(Boolean).join(' · ');
   const canSwitch = (cfg, dep) => dep === cfg.department || (!!cfg.onDept && (cfg.departments || []).includes(dep));
   function mineHtml(cfg) {
     const d = MINE.data;
@@ -301,7 +319,7 @@
       ${list.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Day</th><th>Department</th><th>Who</th><th>Time</th><th>Sent</th><th></th></tr></thead><tbody>${list.slice(0, n).map(s => `<tr>
         <td data-label="Day" class="small">${esc(dayName(String(s.work_date).slice(0, 10)))}<div class="tiny muted">${esc(String(s.day_type || '').replace('_', ' '))}${s.night ? ' night shift' : ''}</div></td>
         <td data-label="Department" class="small">${esc(s.department || '')}</td>
-        <td data-label="Who" class="small">${esc(s.people)} ${s.people === 1 ? 'person' : 'people'} · ${esc(Math.round(Number(s.hours) * 100) / 100)} h<div class="tiny muted">${esc((s.rows || []).slice(0, 3).map(r => r.name).join(', ') + ((s.rows || []).length > 3 ? ' and ' + ((s.rows || []).length - 3) + ' more' : ''))}</div>${s.confirmed ? `<div class="tiny muted">${esc(s.confirmed)} confirmed by HR</div>` : ''}${s.edited ? '<div class="tiny muted">corrected</div>' : ''}</td>
+        <td data-label="Who" class="small">${esc(s.people)} ${s.people === 1 ? 'person' : 'people'} · ${esc(Math.round(Number(s.hours) * 100) / 100)} h<div class="tiny muted">${esc((s.rows || []).slice(0, 3).map(r => r.name).join(', ') + ((s.rows || []).length > 3 ? ' and ' + ((s.rows || []).length - 3) + ' more' : ''))}</div>${where(s) ? `<div class="tiny muted">${esc(where(s))}</div>` : ''}${s.edited ? '<div class="tiny muted">corrected</div>' : ''}</td>
         <td data-label="Time" class="mono small">${groupsOf(s.rows || []).map(g => esc(g.start + ' - ' + g.end)).filter((v, i, a) => a.indexOf(v) === i).join('<br>')}</td>
         <td data-label="Sent" class="small">${esc(fmtSent(s.sent))}<div class="tiny muted">correct until ${esc(fmtSent(s.until))}</div></td>
         <td>${canSwitch(cfg, s.department) ? `<button type="button" class="btn btn-ghost btn-sm" data-ot-fix="${esc(s.batch_id)}">Correct</button>` : `<span class="tiny muted">Correct it from ${esc(s.department)}'s Submit overtime</span>`}</td></tr>`).join('')}</tbody></table></div>${more('mine', list.length, n)}`
@@ -314,8 +332,8 @@
     $$('[data-ot-fix]', box).forEach(b => b.onclick = () => {
       const s = ((MINE.data || {}).submissions || []).find(x => x.batch_id === b.dataset.otFix); if (!s) return;
       const rows = s.rows || [];
-      STATES['ot:' + s.department] = { date: String(s.work_date).slice(0, 10), holiday: !!s.holiday, night: !!s.night, groups: groupsOf(rows), results: null,
-        fix: { batch_id: s.batch_id, sent: s.sent, people: rows.length, confirmed: s.confirmed || 0, reason: '', problems: null,
+      STATES['ot:' + s.department] = { date: String(s.work_date).slice(0, 10), holiday: !!s.holiday, night: !!s.night, groups: groupsOf(rows, s.lines), results: null,
+        fix: { batch_id: s.batch_id, sent: s.sent, people: rows.length, confirmed: (s.approved || 0) + (s.waiting_hr || 0), reason: '', problems: null, withPhotos: !!s.with_photos,
                names: rows.map(r => ({ enroll_id: r.enroll_id, name: r.name || r.enroll_id })) } };
       if (s.department !== cfg.department && cfg.onDept) cfg.onDept(s.department); else if (window.render) window.render();
       if (window.scrollTo) try { window.scrollTo(0, 0); } catch (e) { /* jsdom */ }
@@ -332,7 +350,7 @@
     const endIso = () => st.date ? addDays(st.date, 1) : '';
     const html = `<form class="ot-form" id="otForm" novalidate>
       ${fix ? `<div class="notice" data-ot-fixing style="margin-bottom:12px"><div class="row between" style="gap:10px;flex-wrap:wrap"><div><b>Correcting your submission</b> sent ${esc(fmtSent(fix.sent))} (${esc(fix.people)} ${fix.people === 1 ? 'person' : 'people'}).
-        Change it the way you would submit it: the day, the groups, tick someone to add them, untick to remove. Then say what was wrong and <b>Save correction</b>.${fix.confirmed ? ` ${esc(fix.confirmed)} of these ${fix.confirmed === 1 ? 'was' : 'were'} already confirmed by HR: changed lines go back to HR to confirm.` : ''}</div>
+        Change it the way you would submit it: the day, the groups, tick someone to add them, untick to remove. Then say what was wrong and <b>Save correction</b>.${fix.confirmed ? ` ${esc(fix.confirmed)} of these ${fix.confirmed === 1 ? 'was' : 'were'} already approved: changed lines go back for approval.` : ''}</div>
         <button type="button" class="btn btn-ghost btn-sm" data-ot-unfix>Cancel correction</button></div></div>` : ''}
       <div class="card" style="margin-bottom:12px"><div class="card-b"><div class="grid g3">
         <div class="field"><label for="otDate" data-ot-datelbl>${st.night ? 'Night shift started on' : 'Day of the overtime'}</label><input class="inp" type="date" id="otDate" max="${today()}" min="${addDays(today(), -31)}" value="${esc(st.date)}"></div>
@@ -340,7 +358,7 @@
         <div class="field"><label>Submitted by</label><input class="inp" value="${esc(cfg.requester)}" disabled></div></div>
         <label class="check"><input type="checkbox" id="otNight" ${st.night ? 'checked' : ''}><span>Night shift<span class="hint">Starts on the day picked and ends the next morning, e.g. 22:00 to 06:00. Logged as a night shift.</span></span></label>
         <label class="check"><input type="checkbox" id="otHol" ${st.holiday ? 'checked' : ''}><span>It was a public holiday<span class="hint">Weekends are worked out by themselves. For a night shift, this is the day it started.</span></span></label>
-        <div class="tiny muted" style="margin-top:6px">${esc(cfg.department)}. One group per time and task: tick everyone who worked those hours. It goes to the HR overtime log.</div></div></div>
+        <div class="tiny muted" style="margin-top:6px">${esc(cfg.department)}. One group per time and task: tick everyone who worked those hours, and add a picture of the work. It goes to your Department Manager to approve, then to HR.</div></div></div>
       <div data-ot-groups>${st.groups.map((g, i) => groupHtml(cfg, st, g, i, st.groups.length)).join('')}</div>
       <div class="small muted" data-ot-sum style="margin:4px 0"></div>
       <button type="button" class="btn btn-ghost" data-ot-add>${ic(cfg, 'plus')} Add another group (other hours or task)</button>
@@ -373,6 +391,27 @@
         $$('[data-ot-p]', box).forEach(b => b.onclick = () => { const g = st.groups[+b.dataset.i], k = b.dataset.otP;
           g.ids = g.ids.includes(k) ? g.ids.filter(x => x !== k) : g.ids.concat(k); chips(); sum(); });   // in place: a redraw jumped back to the top
         $$('[data-ot-rm]', box).forEach(b => b.onclick = () => { st.groups.splice(+b.dataset.otRm, 1); draw(); });
+        st.groups.forEach((g, i) => wirePhotos(i));
+      };
+      // 140: the pictures of one line are drawn again in place (the people list keeps its scroll)
+      const drawPhotos = i => { const w = $(`[data-ot-phwrap="${i}"]`, box); if (!w || !st.groups[i]) return;
+        const t = document.createElement('div'); t.innerHTML = photosHtml(st.groups[i], i); w.replaceWith(t.firstElementChild); wirePhotos(i); };
+      const wirePhotos = i => {
+        const w = $(`[data-ot-phwrap="${i}"]`, box); if (!w) return;
+        if (window.oklOt) window.oklOt.hydrate(w);
+        $$('[data-ot-phrm]', w).forEach(b => b.onclick = () => { const [gi, k] = b.dataset.otPhrm.split(':').map(Number); st.groups[gi].photos.splice(k, 1); drawPhotos(gi); });
+        $$('[data-ot-cam], [data-ot-pick]', w).forEach(inp => inp.onchange = async () => {
+          const g = st.groups[i]; g.photos = g.photos || []; g.phErr = '';
+          const files = Array.from(inp.files || []).slice(0, 3 - g.photos.length); inp.value = '';
+          if (!files.length || !window.oklOt) return;
+          const slots = files.map(() => { const p = { busy: true }; g.photos.push(p); return p; });
+          drawPhotos(i);
+          await Promise.all(files.map(async (f, k) => {
+            try { Object.assign(slots[k], await window.oklOt.upload(f), { busy: false }); }
+            catch (e) { g.photos.splice(g.photos.indexOf(slots[k]), 1); g.phErr = 'A picture was not added: ' + e.message; }
+          }));
+          drawPhotos(i);
+        });
       };
       // night shift: the second date (the next morning) shows, and each group's times carry their day
       const nightUi = () => { $('[data-ot-endbox]', box).classList.toggle('hide', !st.night); $('#otEnd', box).value = endIso();
@@ -399,7 +438,10 @@
             : 'the end is before the start. If the work ran past midnight, tick "Night shift".'));
           if (g.duty.trim().length < 3) return err(box, n + 'say what work was done.');
           if (!g.ids.length) return err(box, n + 'tick who worked.' + (fix ? ' To take a whole group off, use its Remove button.' : ''));
-          groups.push({ start: g.start, end: g.end, duty: g.duty.trim(), enroll_ids: g.ids });
+          const pics = (g.photos || []).filter(p => p.id).map(p => p.id);
+          if ((g.photos || []).some(p => p.busy)) return err(box, n + 'a picture is still being sent. Wait a moment.');
+          if (!(fix && !fix.withPhotos) && !pics.length) return err(box, n + 'add at least one picture of the work (Take photo or Choose picture).');
+          groups.push({ start: g.start, end: g.end, duty: g.duty.trim(), enroll_ids: g.ids, photos: pics });
         }
         const seen = {}, twice = groups.flatMap(g => g.enroll_ids).find(id => (seen[id] = (seen[id] || 0) + 1) > 1);
         if (twice) return err(box, ((cfg.people || []).find(p => p.enroll_id === twice) || { name: twice }).name + ' is ticked in two groups. One entry per person per day.');
@@ -432,7 +474,7 @@
             err(box, fix.problems); send.disabled = false; return;
           }
           const parts = [j.changed + ' changed', j.added ? j.added + ' added' : '', j.removed ? j.removed + ' removed' : ''].filter(Boolean).join(', ');
-          cfg.toast('Overtime corrected', parts + (j.back_to_waiting ? '. ' + j.back_to_waiting + ' go back to HR to confirm.' : '.'), 'ok', 8000);
+          cfg.toast('Overtime corrected', parts + (j.back_to_waiting ? '. ' + j.back_to_waiting + ' go back for approval.' : '.'), 'ok', 8000);
           delete STATES['ot:' + cfg.department]; MINE.data = null;
           if (cfg.onSent) cfg.onSent(); else if (window.render) window.render();
         } catch (e) { err(box, 'Not saved: ' + e.message); send.disabled = false; }
@@ -445,7 +487,7 @@
   const TITLES = { item: 'Make a procurement request', overtime: 'Submit overtime' };
   const LEDE = {
     item: 'Spare parts or any other item, to Procurement for approval. Pick a part from the list and its details fill in; type a new item and describe it.',
-    overtime: 'Overtime worked by your department, to the HR overtime log. The HR Manager is told of the day\'s submissions at midday.',
+    overtime: 'Overtime worked by your department, with a picture of the work on every line. Your Department Manager approves it first, then HR. Only approved overtime counts.',
   };
   const fmtDay = v => { const d = new Date(v); return isNaN(d) ? String(v || '') : d.toLocaleString('en-GB', { timeZone: 'Africa/Lagos', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }); };
   // rows are the same shape in every console (each maps its own data to it):
@@ -480,7 +522,36 @@
   /* page(kind, cfg, recent): kind 'item' | 'overtime'. cfg as for the forms, plus
        departments [names] and onDept(name) when the person may raise for more than one department (a picker shows first),
        lede (optional replacement text). Returns { title, lede, html, bind } for the console to put in its page frame. */
+  // 142 (16 Dec 2026): who raises procurement requests and overtime for a department is set in Users > Approvers and
+  // requesters (its requesters and its manager; admins: any). Every console asks once (okl/my-requests: the departments
+  // the person may raise for) and shows the forms only for those; the server checks the same when the form is sent.
+  let MAYRAISE = null;      // null | 'loading' | { list: ['Production', ...] } | { list: null } (could not ask: the server still checks)
+  function loadMine(cfg) {
+    if (MAYRAISE || !cfg.api) return;
+    MAYRAISE = 'loading';
+    fetch(cfg.api + '/webhook/okl/my-requests?department=-', { headers: { Authorization: (function () { try { return sessionStorage.getItem('okl.token') || ''; } catch (e) { return ''; } })() } })
+      .then(r => r.ok ? r.json() : Promise.reject(new Error(r.status)))
+      .then(j => { MAYRAISE = { list: (j.departments || []).map(d => String(d.name)) }; }, () => { MAYRAISE = { list: null }; })
+      .then(() => { const draw = cfg.redraw || window.render;     // every console draws again on hashchange too
+                    if (typeof draw === 'function') draw(); else window.dispatchEvent(new Event('hashchange')); });
+  }
+  function notRequester(kind, cfg, dep) {
+    return { title: TITLES[kind], lede: cfg.lede || LEDE[kind], bind: () => {},
+      html: `<div class="notice warn">${ic(cfg, 'alert')}<div>${dep ? 'You are not a requester for <b>' + esc(dep) + '</b>.' : 'You are not a requester for any department.'}
+        Procurement requests and overtime are raised by each department's requesters and its manager. An admin adds requesters in Users &gt; Approvers and requesters.</div></div>` };
+  }
   function page(kind, cfg, recent) {
+    if (!MAYRAISE) loadMine(cfg);
+    if (MAYRAISE === 'loading') return { title: TITLES[kind], lede: cfg.lede || LEDE[kind], bind: () => {}, html: '<div class="card"><div class="card-b small muted">Loading...</div></div>' };
+    if (MAYRAISE && MAYRAISE.list) {
+      const ok = MAYRAISE.list.map(x => x.toLowerCase()), may = x => ok.includes(String(x || '').toLowerCase());
+      if (cfg.departments) cfg = Object.assign({}, cfg, { departments: cfg.departments.filter(may) });
+      if (cfg.department && !may(cfg.department)) {
+        if (!(cfg.departments || []).length) return notRequester(kind, cfg, cfg.department);
+        cfg = Object.assign({}, cfg, { department: '' });
+      }
+      if (!cfg.department && cfg.departments && !cfg.departments.length) return notRequester(kind, cfg, '');
+    }
     // only one department to choose from: it is that one (no picker, and the request must still carry it)
     if (!cfg.department && (cfg.departments || []).length === 1) cfg = Object.assign({}, cfg, { department: cfg.departments[0] });
     const f = kind === 'overtime' ? overtime(cfg) : requisition(cfg);
@@ -501,5 +572,32 @@
   function prefill(department, items) {
     STATES['req:' + department] = { date: '', items: (items || []).map(x => Object.assign(itemNew(), x)) };   // the date: 1 month ahead (requisition)
   }
-  window.oklRequests = { requisition, overtime, page, recentRequisitions, recentOvertime, state, prefill, TITLES, LEDE, MATERIAL_TYPES, UNIT_OF_STORE };
+  /* Overtime & Requests (16 Dec 2026, user): the forms live only in the Requests console. "Request more" in a store (Production,
+     Engineering spares) hands the items over: handOff() keeps them for this tab and opens the console, which takes them (take()). */
+  const HAND_KEY = 'okl.rq.handoff';
+  function handOff(department, items, base) {
+    try { sessionStorage.setItem(HAND_KEY, JSON.stringify({ department, items: items || [], at: Date.now() })); } catch (e) { /* the form opens empty */ }
+    location.href = (base || '../requests/') + '#/requests';
+  }
+  function take() {
+    let h = null;
+    try { h = JSON.parse(sessionStorage.getItem(HAND_KEY) || 'null'); sessionStorage.removeItem(HAND_KEY); } catch (e) { h = null; }
+    if (!h || !h.department || !(Date.now() - (+h.at || 0) < 10 * 60 * 1000)) return null;    // an old hand-over (10 min) is dropped
+    prefill(h.department, h.items);
+    return h;
+  }
+  // an Engineering store part as a form line (the same fill as picking it in the form)
+  function engItem(p, purpose) {
+    const spec = [p.description, p.part_number ? 'P/N ' + p.part_number : ''].filter(Boolean).join(', '), type = TYPE_OF_SKU[String(p.sku || '').slice(0, 2)] || '';
+    return { part: p.sku + ' - ' + p.description, spec, auto_spec: spec, brand: p.brand || '', auto_brand: p.brand || '', type, auto_type: type,
+             qty: String(+p.order_qty || ''), purpose: purpose || '' };
+  }
+  // may the person signed in raise for this department? true | false | null (not known yet: asks once, then cfg.redraw / render)
+  function mayRaise(dep, cfg) {
+    if (!MAYRAISE) loadMine(Object.assign({ api: 'https://orangegroupsai.online' }, cfg || {}));
+    if (!MAYRAISE || MAYRAISE === 'loading') return null;
+    if (!MAYRAISE.list) return null;
+    return MAYRAISE.list.some(x => x.toLowerCase() === String(dep || '').toLowerCase());
+  }
+  window.oklRequests = { requisition, overtime, page, recentRequisitions, recentOvertime, state, prefill, handOff, take, engItem, mayRaise, TITLES, LEDE, MATERIAL_TYPES, UNIT_OF_STORE };
 })();

@@ -107,7 +107,7 @@
         <h3>My profile</h3>
       </a>
       <a class="tile" data-module="requests" href="requests/">
-        <h3>Requests</h3>
+        <h3>Overtime &amp; Requests</h3>
       </a>
       <a class="tile" data-module="employees" href="employees/">
         <h3>Human Resource</h3>
@@ -210,6 +210,7 @@
       var can = !!me.user.is_admin || (m === 'floor'
         ? Object.keys(access).some(function(k){ return k.indexOf('floor.') === 0 && k !== 'floor.machine'; })
         : m === 'improvement' ? !!(access.improvement || access.tasks)   // 113: My tasks is in Process Improvement's menu
+        : m === 'employees' ? !!(access.employees || access['employees.overtime.week'])   // 142: managers open HR for Overtime week only
         : m === 'tasks-old' ? false : !!access[m]);
       t.classList.toggle('hidden', !can); any = any || can;
     });

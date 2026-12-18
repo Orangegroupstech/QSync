@@ -731,3 +731,16 @@ input.inp,select.inp,textarea.inp{border-color:#9FAEA4}
 }
 /* 133: a page's tabs fold under it */
 .tree-page.has-tabs.open .tree-tog svg{transform:rotate(90deg)}
+
+/* 142: Approvers and requesters - one card per department, one line per person (stacks on a phone) */
+.apr-card{margin-bottom:14px}
+.apr-line{display:grid;grid-template-columns:170px minmax(0,1fr) auto;gap:6px 14px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line-2,#eef1ef)}
+.apr-line:last-child{border-bottom:0}
+.apr-what{display:flex;gap:4px;align-items:center}
+.apr-btns{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
+.apr-reqhead{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px;padding:12px 0 4px;border-top:1px solid var(--line,#ccd3cf)}
+@media (max-width:640px){
+  .apr-line{grid-template-columns:minmax(0,1fr) auto}
+  .apr-line .apr-what{grid-column:1 / -1}
+  .apr-line .apr-what:empty{display:none}
+}
