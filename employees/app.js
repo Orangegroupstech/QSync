@@ -2427,7 +2427,7 @@ function viewHolidays(){
   const canEdit = canEditHere(), yr = +todayStr().slice(0, 4);
   return {
     title:'Public holidays', crumb:'Salary',
-    html: `${pageHead('Public holidays', 'Days that are not working days. Leave requests and the salary estimate use this calendar. Click a day to mark it.', `<button class="btn btn-ghost" id="hlCsv">${I.download} Export CSV</button>`)}
+    html: `${pageHead('Public holidays', 'Days that are not working days. Leave requests and the salary estimate use this calendar, and the system sends no reminders on these days. Click a day to mark it.', `<button class="btn btn-ghost" id="hlCsv">${I.download} Export CSV</button>`)}
       <div class="row filter-bar" style="margin-bottom:14px"><div class="field" style="margin:0"><label for="hlYear">Year</label><select class="inp" id="hlYear">${[yr - 1, yr, yr + 1, yr + 2].map(y => `<option value="${y}" ${y === hol.year ? 'selected' : ''}>${y}</option>`).join('')}</select></div>
         ${canEdit ? `<div class="row" style="gap:8px;align-self:flex-end"><button class="btn btn-ghost" id="hlPeriod">${I.plus} Add a period</button><button class="btn btn-ghost" id="hlFixed">${I.plus} Add the fixed-date holidays</button></div>` : '<div class="small muted" style="align-self:flex-end">Only people with edit access can change the calendar.</div>'}</div>
       <div class="grid g3-hol"><div id="hlCal"></div><div class="card"><div class="card-b"><div class="strong" style="margin-bottom:8px">Holidays in <span id="hlYearLbl"></span></div><div id="hlList"></div></div></div></div>`,

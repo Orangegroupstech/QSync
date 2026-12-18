@@ -207,6 +207,7 @@ function navModel(){
       { path:'/people', label:'People', icon:'users' },
       { path:'/roles', label:'Roles', icon:'layers' },
       { path:'/approvers', label:'Approvers and requesters', icon:'key' },
+      { path:'/quiet', label:'Holidays and quiet days', icon:'clock' },
       { path:'/audit', label:'Activity', icon:'activity' },
       { path:'/suggestions', label:'Suggestions', icon:'info' },
     ] },
@@ -1226,6 +1227,94 @@ async function aprRemove(roleKey){
   try { await api('/webhook/users/api/approvers/delete', { method:'POST', body:{ role_key: roleKey } }); toast('Removed', d.manager.name + ' was removed.', 'ok'); aprLoad(true); }
   catch (err) { toast('Could not remove', err.message, 'err'); }
 }
+
+/* ============================================================
+   Holidays and quiet days (149, 19 Dec 2026). Admins only.
+   On a quiet day the system sends no reminders. A quiet day is an HR public holiday (Employees > Public holidays, kept by HR),
+   a company break added here, or a Saturday / Sunday next to one of those. Breaks change nothing else: leave counting and
+   overtime day types follow HR's public holidays only. Console pages, backups and messages that follow someone's own action
+   keep working.
+   ============================================================ */
+let qtState = null;
+async function qtLoad(){
+  try { qtState = await api('/webhook/users/api/quiet'); if (qtState.ok === false) throw new Error(qtState.error || 'Could not load'); }
+  catch (err) { qtState = { error: err.message }; }
+  qtPaint();
+}
+const qtDay = d => d ? new Date(String(d).slice(0, 10) + 'T12:00:00Z').toLocaleDateString('en-GB', { timeZone:'UTC', weekday:'short', day:'numeric', month:'short', year:'numeric' }) : '';
+function qtPaint(){
+  const box = $('#qtBody'); if (!box) return;
+  if (!qtState) { box.innerHTML = `<div class="card"><div class="card-b small muted">Loading...</div></div>`; return; }
+  if (qtState.error) { box.innerHTML = `<div class="notice warn">${I.alert}<div>${esc(qtState.error)}</div></div>`; return; }
+  const q = qtState;
+  const now = q.quiet_today
+    ? `<div class="notice warn" style="margin-bottom:14px">${I.clock}<div><b>Today is a quiet day: no reminders are sent.</b> Reminders are back on <b>${esc(qtDay(q.back_on))}</b>.</div></div>`
+    : `<div class="notice" style="margin-bottom:14px">${I.checkCircle}<div>Today is a normal day: reminders are sent as usual.</div></div>`;
+  const periods = q.periods || [];
+  const brk = `<div class="card"><div class="card-h"><div><h3>Company breaks</h3><div class="sub">Set here. No reminders from the first day to the last day, both included.</div></div>
+      <button class="btn btn-primary btn-sm" onclick="qtEdit()">${I.plus} Add a break</button></div>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Break</th><th>First quiet day</th><th>Last quiet day</th><th>Days</th><th>Set by</th><th></th></tr></thead><tbody>
+    ${periods.length ? periods.map(r => `<tr${r.past ? ' class="muted"' : ''}><td data-label="Break"><span class="strong">${esc(r.reason)}</span>${r.now ? ' <span class="badge b-warn">Now</span>' : r.past ? ' <span class="badge b-slate">Past</span>' : ''}</td>
+        <td data-label="First quiet day">${esc(qtDay(r.from))}</td><td data-label="Last quiet day">${esc(qtDay(r.to))}</td><td data-label="Days" class="tnum">${Number(r.days)}</td>
+        <td data-label="Set by" class="small">${esc(r.by || '')}<div class="tiny muted">${esc(fmtWhen(r.at))}</div></td>
+        <td class="no-print" style="white-space:nowrap"><button class="btn btn-ghost btn-sm" onclick="qtEdit(${Number(r.id)})">${I.edit} Change</button>
+          <button class="btn btn-ghost btn-sm" onclick="qtRemove(${Number(r.id)})">${I.x} Remove</button></td></tr>`).join('')
+      : `<tr><td colspan="6" class="muted" style="padding:14px">No company breaks set.</td></tr>`}</tbody></table></div></div>`;
+  const hols = q.holidays || [];
+  const hr = `<div class="card"><div class="card-h"><div><h3>Public holidays (from HR)</h3><div class="sub">Kept by HR in Employees &gt; Public holidays. These days are quiet too. To change them, ask HR.</div></div></div>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Date</th><th>Holiday</th></tr></thead><tbody>
+    ${hols.length ? hols.map(h => `<tr${String(h.date) < String(q.today) ? ' class="muted"' : ''}><td data-label="Date">${esc(qtDay(h.date))}</td><td data-label="Holiday">${esc(h.name || '')}</td></tr>`).join('')
+      : `<tr><td colspan="2" class="muted" style="padding:14px">HR has no public holidays in the coming year yet.</td></tr>`}</tbody></table></div></div>`;
+  const rules = `<div class="card"><div class="card-b small">
+      <div class="strong" style="margin-bottom:6px">What a quiet day does</div>
+      <div>No reminders: Engineering checks, jobs to fill in, PM sign, week watch and spares; AHU reminder and 4 pm escalation; Production store, verify and daily e-mails; HR leave reminders and the overtime digest; procurement reminders and auto-approve.</div>
+      <div style="margin-top:6px">A Saturday or Sunday is quiet when the Friday before it or the Monday after it is quiet, so a long weekend stays quiet without adding it.</div>
+      <div style="margin-top:6px">Still working: every console page, backups, and messages that follow someone's own action (for example a request sent for approval). Days of a break do not count as waiting for procurement auto-approve, so nothing is auto-approved on the first day back.</div>
+      <div style="margin-top:6px" class="muted">A break changes nothing else: leave days and overtime day types follow HR's public holidays only.</div></div></div>`;
+  box.innerHTML = now + brk + hr + rules;
+}
+route('/quiet', () => ({
+  title:'Holidays and quiet days', crumb:'Admin',
+  html: `${pageHead('Holidays and quiet days', 'Days when the system sends no reminders: HR\'s public holidays and the company breaks set here.')}<div id="qtBody"></div>`,
+  bind(){ qtPaint(); qtLoad(); },
+}));
+function qtEdit(id){
+  const r = id ? ((qtState && qtState.periods) || []).find(x => x.id === id) || {} : {};
+  openModal({
+    title: id ? 'Change the break' : 'Add a company break', size:'narrow',
+    sub: 'No reminders from the first day to the last day, both included. Reminders are back the day after.',
+    body: `<div class="field"><label for="qtWhy">What it is</label><input class="inp" id="qtWhy" maxlength="120" placeholder="For example: December break" value="${esc(r.reason || '')}"><div class="err-msg hide" data-err="qtWhy"></div></div>
+      <div class="field"><label for="qtFrom">First quiet day</label><input class="inp" type="date" id="qtFrom" value="${esc(String(r.from || '').slice(0, 10))}"><div class="err-msg hide" data-err="qtFrom"></div></div>
+      <div class="field"><label for="qtTo">Last quiet day</label><input class="inp" type="date" id="qtTo" value="${esc(String(r.to || '').slice(0, 10))}"><div class="err-msg hide" data-err="qtTo"></div></div>
+      <div class="small muted" id="qtBack"></div>`,
+    footer: `<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" data-save>${I.check} Save</button>`,
+    onMount: (w, close) => {
+      const back = () => { const t = $('#qtTo', w).value; $('#qtBack', w).textContent = t ? 'Reminders are back on ' + qtDay(new Date(new Date(t + 'T12:00:00Z').getTime() + 864e5).toISOString()) + ' (if that day is not quiet too).' : ''; };
+      $('#qtTo', w).oninput = back; back();
+      $('[data-save]', w).onclick = async () => {
+        clearErrors(w);
+        const why = $('#qtWhy', w).value.trim(), from = $('#qtFrom', w).value, to = $('#qtTo', w).value;
+        if (!why) return setErr('qtWhy', 'Say what the break is.', w);
+        if (!from) return setErr('qtFrom', 'Choose the first quiet day.', w);
+        if (!to) return setErr('qtTo', 'Choose the last quiet day.', w);
+        if (to < from) return setErr('qtTo', 'The last day is before the first day.', w);
+        const btn = $('[data-save]', w); btn.disabled = true;
+        try { const res = await api('/webhook/users/api/quiet/save', { method:'POST', body: Object.assign({ from, to, reason: why }, id ? { id } : {}) });
+              if (res.success === false) throw new Error(res.error || 'Not saved');
+              close(); toast('Saved', why + ': no reminders ' + qtDay(from) + ' to ' + qtDay(to) + '.', 'ok'); qtLoad(); }
+        catch (err) { setErr('qtTo', err.message, w); btn.disabled = false; }
+      };
+    },
+  });
+}
+async function qtRemove(id){
+  const r = ((qtState && qtState.periods) || []).find(x => x.id === id); if (!r) return;
+  if (!await confirmDialog('Remove this break?', `<b>${esc(r.reason)}</b> (${esc(qtDay(r.from))} to ${esc(qtDay(r.to))}) will be removed. Reminders are sent on those days again, unless they are public holidays.`, 'Remove', 'danger')) return;
+  try { const res = await api('/webhook/users/api/quiet/save', { method:'POST', body:{ id, delete: true } }); if (res.success === false) throw new Error(res.error || 'Not removed');
+        toast('Removed', r.reason + ' removed.', 'ok'); qtLoad(); }
+  catch (err) { toast('Could not remove', err.message, 'err'); }
+}
+window.qtEdit = qtEdit; window.qtRemove = qtRemove;
 
 /* ---------------- Suggestions (072): what people sent with the Suggestions button, view only ---------------- */
 let SUG = null;
