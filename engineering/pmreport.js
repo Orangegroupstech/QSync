@@ -1,7 +1,7 @@
 "use strict";
 /* ============================================================
    PM report (23 Nov 2026): a finished preventive maintenance job as the paper form OKL/ENG/002/F1:00, simpler.
-   One result column (OK / Not done) instead of Dr, Cl, CC, Oil, CF; a remark only where something was not done or a note
+   One result column (OK / Not OK / Not done, 150) instead of Dr, Cl, CC, Oil, CF; a remark only where something was not OK, not done or a note
    was written; start, finish and total from the job; signed by the people who did the task (the job's technicians, else
    whoever closed it), with the time it was closed in the console. Opens as its own A4 page: Print, or Save as PDF.
    pmReportHtml(job, asset) is plain; pmReportOpen(id) is the button.
@@ -42,15 +42,15 @@ function pmReportHtml(j, asset, opts){
     if (!s) sections.push(s = { name: g, items: [] });
     s.items.push(c);
   }
-  const done = checks.filter(c => c.result === 'done').length, notDone = checks.filter(c => c.result === 'not_done').length, blank = checks.length - done - notDone;
+  const done = checks.filter(c => c.result === 'done').length, notOk = checks.filter(c => c.result === 'not_ok').length, notDone = checks.filter(c => c.result === 'not_done').length, blank = checks.length - done - notOk - notDone;
   const rows = sections.map((s, k) => `<tr class="sec"><td>${PMR_ROMAN[k] || k + 1}</td><td colspan="4">${pmrEsc(PMR_SECTIONS[s.name] || s.name)}</td></tr>`
     + s.items.map((c, n) => {
-      const res = c.result === 'done' ? '<span class="ok">OK</span>' : c.result === 'not_done' ? '<span class="nd">Not done</span>' : '<span class="nd">-</span>';
+      const res = c.result === 'done' ? '<span class="ok">OK</span>' : c.result === 'not_ok' ? '<span class="nd">Not OK</span>' : c.result === 'not_done' ? '<span class="nd">Not done</span>' : '<span class="nd">-</span>';
       const rem = c.result === 'not_done' ? [PMR_REASONS[c.reason] || c.reason, c.note].filter(Boolean).join(': ') : (c.note || '');
-      return `<tr${c.result === 'not_done' ? ' class="bad"' : ''}><td class="n">${n + 1}</td><td>${pmrEsc(c.item)}</td><td class="std">${pmrEsc(c.standard || '')}</td><td class="res">${res}</td><td>${pmrEsc(rem)}</td></tr>`;
+      return `<tr${c.result === 'not_done' || c.result === 'not_ok' ? ' class="bad"' : ''}><td class="n">${n + 1}</td><td>${pmrEsc(c.item)}</td><td class="std">${pmrEsc(c.standard || '')}</td><td class="res">${res}</td><td>${pmrEsc(rem)}</td></tr>`;
     }).join('')).join('');
   const summary = !checks.length ? 'No checklist was recorded for this PM.'
-    : notDone || blank ? `${done} of ${checks.length} items OK; ${notDone ? notDone + ' not done' : ''}${notDone && blank ? ', ' : ''}${blank ? blank + ' not marked' : ''} (see the remarks).`
+    : notOk || notDone || blank ? `${done} of ${checks.length} items OK; ${[notOk ? notOk + ' not OK' : '', notDone ? notDone + ' not done' : '', blank ? blank + ' not marked' : ''].filter(Boolean).join(', ')} (see the remarks).`
     : `All ${checks.length} items OK.`;
   const st = pmrLagos(j.started_at), fi = pmrLagos(j.finished_at);
   const people = (j.technicians || []).map(t => t.name).filter(Boolean);

@@ -1353,7 +1353,7 @@ function viewChecklists(){
   if (!PP.data) { PP.data = 'loading'; ppLoad(); }
   const d = PP.data, ready = d && d !== 'loading' && !d.error, edit = ppCanEdit();
   const code = ((new URLSearchParams(currentPath().split('?')[1] || '')).get('asset') || '').toUpperCase();
-  const head = pageHead('Equipment and parts', 'The checklist a technician goes through on each PM. Every item is ticked, or marked not done with the reason.',
+  const head = pageHead('Equipment and parts', 'The checklist a technician goes through on each PM. Every item is answered OK, Not OK or Not done; the last two need a comment.',
     edit && !code ? `<button class="btn btn-primary" onclick="ckPick()">${I.plus} Make a checklist</button>` : '') + eqTabs('checklists');
   if (!ready || !EQ.list) return { title:'PM checklists', crumb:'Setup', html: head + `<div class="card"><div class="card-b ${d && d.error ? '' : 'small muted'}">${d && d.error ? emptyState('alert', 'Could not load', esc(d.error)) : 'Loading...'}</div></div>` };
   const lists = d.checklists || [];
@@ -1434,7 +1434,12 @@ function ckPick(){
     onMount: (w, close) => { $('[data-save]', w).onclick = () => { const c = spAssetFrom($('#ckWhich', w).value); if (!eqByCode(c)) return setErr('ckWhich', 'Choose it from the list.', w); close(); go('/equipment/checklists?asset=' + encodeURIComponent(c)); }; } });
 }
 
-/* ---- the checklist on a PM job: every item ticked "done", or "not done" with the reason. S = { [item id]: {result, reason, note} } */
+/* ---- the checklist on a PM job (150): OK = done and fine (stored 'done'), Not OK ('not_ok') = done but there is a problem, Not done ('not_done')
+   with a reason. Not OK and Not done need a comment. S = { [item id]: {result, reason, note} } */
+const CHK_HOW = '<b>OK</b>: done, and it is fine. <b>Not OK</b>: done, but there is a problem. <b>Not done</b>: it was not done. Not OK and Not done need a comment.';
+const chkNeedsNote = r => r === 'not_ok' || r === 'not_done';
+// "28 of 30 done", with what needs attention; a = {done (OK + Not OK), total, notOk, notDone}
+function chkCount(a){ return `${a.done} of ${a.total} done${a.notOk ? ` <span class="badge b-warn">${a.notOk} not OK</span>` : ''}${a.notDone ? ` <span class="badge b-danger">${a.notDone} not done</span>` : ''}`; }
 const CHK_REASONS = [['no_material', 'Material not available'], ['no_time', 'No time (production running)'], ['not_needed', 'Not needed this time'], ['other', 'Other']];
 const CHK_REASON = Object.fromEntries(CHK_REASONS);
 function chkState(items){ const S = {}; (items || []).forEach(x => { S[x.id] = { result: x.result || '', reason: x.reason || '', note: x.note || '' }; }); return S; }
@@ -1443,12 +1448,13 @@ function chkHtml(items, S, dis){
   const row = x => { const s = S[x.id] || {};
     return `<div class="chk-row ${s.result ? 'chk-' + s.result : ''}">
       <div class="chk-what"><div class="strong">${esc(x.item)}</div>${x.standard ? `<div class="tiny muted">${esc(x.standard)}</div>` : ''}</div>
-      <div class="chk-btns"><button type="button" class="btn btn-sm ${s.result === 'done' ? 'btn-primary' : 'btn-ghost'}" data-chk-res="${x.id}:done" ${dis}>${I.check} Done</button>
-        <button type="button" class="btn btn-sm ${s.result === 'not_done' ? 'btn-danger' : 'btn-ghost'}" data-chk-res="${x.id}:not_done" ${dis}>Not done</button></div>
-      ${s.result === 'not_done' ? `<div class="chk-why"><select class="inp" data-chk-reason="${x.id}" ${dis} aria-label="Why not done"><option value="">Why not?</option>${CHK_REASONS.map(([k, l]) => `<option value="${k}" ${s.reason === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
-        <input class="inp" data-chk-note="${x.id}" maxlength="300" value="${esc(s.note || '')}" ${dis} placeholder="${s.reason === 'other' ? 'Say why (needed)' : 'Note (optional): which material...'}"></div>` : ''}</div>`; };
+      <div class="chk-btns"><button type="button" class="btn btn-sm ${s.result === 'done' ? 'btn-primary' : 'btn-ghost'}" aria-pressed="${s.result === 'done'}" data-chk-res="${x.id}:done" ${dis}>${I.check} OK</button>
+        <button type="button" class="btn btn-sm ${s.result === 'not_ok' ? 'btn-notok' : 'btn-ghost'}" aria-pressed="${s.result === 'not_ok'}" data-chk-res="${x.id}:not_ok" ${dis}>Not OK</button>
+        <button type="button" class="btn btn-sm ${s.result === 'not_done' ? 'btn-danger' : 'btn-ghost'}" aria-pressed="${s.result === 'not_done'}" data-chk-res="${x.id}:not_done" ${dis}>Not done</button></div>
+      ${chkNeedsNote(s.result) ? `<div class="chk-why ${s.result === 'not_ok' ? 'chk-why-1' : ''}">${s.result === 'not_done' ? `<select class="inp" data-chk-reason="${x.id}" ${dis} aria-label="Why not done"><option value="">Why not?</option>${CHK_REASONS.map(([k, l]) => `<option value="${k}" ${s.reason === k ? 'selected' : ''}>${l}</option>`).join('')}</select>` : ''}
+        <input class="inp" data-chk-note="${x.id}" maxlength="300" value="${esc(s.note || '')}" ${dis} aria-label="Comment (needed)" placeholder="${s.result === 'not_ok' ? 'What is not OK? (needed)' : s.reason === 'no_material' ? 'Which material? (needed)' : 'Comment (needed)'}"></div>` : ''}</div>`; };
   return `<div class="row between" style="margin-bottom:8px"><span class="small"><b>${done}</b> of ${items.length} answered</span>
-      ${dis ? '' : `<button type="button" class="btn btn-ghost btn-sm" data-chk-all>Mark the rest done</button>`}</div>`
+      ${dis ? '' : `<button type="button" class="btn btn-ghost btn-sm" data-chk-all>Mark the rest OK</button>`}</div>`
     + ckGroups(items).map(([g, L]) => `<div class="chk-sec">${esc(g)}</div>` + L.map(row).join('')).join('');
 }
 // 132: the headings in the order the server sends them: Mechanics / Electric & air / Auxiliary, or Indoor / Outdoor (one per outdoor unit) / Auxiliary
@@ -1462,22 +1468,22 @@ function chkBind(box, items, S, dis, onChange){
   if (!box) return;
   const redraw = () => { box.innerHTML = chkHtml(items, S, dis); wire(); if (onChange) onChange(S); };
   const wire = () => {
-    $$('[data-chk-res]', box).forEach(b => b.onclick = () => { const [id, r] = b.dataset.chkRes.split(':'); const s = S[id] || (S[id] = {}); s.result = s.result === r ? '' : r; if (s.result !== 'not_done') { s.reason = ''; } redraw(); });
+    $$('[data-chk-res]', box).forEach(b => b.onclick = () => { const [id, r] = b.dataset.chkRes.split(':'); const s = S[id] || (S[id] = {}); s.result = s.result === r ? '' : r; if (s.result !== 'not_done') s.reason = ''; if (!chkNeedsNote(s.result)) s.note = ''; redraw(); });
     $$('[data-chk-reason]', box).forEach(el => el.onchange = () => { S[el.dataset.chkReason].reason = el.value; redraw(); });
     $$('[data-chk-note]', box).forEach(el => el.oninput = () => { S[el.dataset.chkNote].note = el.value; });
     const all = $('[data-chk-all]', box); if (all) all.onclick = () => { items.forEach(x => { const s = S[x.id] || (S[x.id] = {}); if (!s.result) s.result = 'done'; }); redraw(); };
   };
   wire();
 }
-// what to send: answered items; { error } when one is not done without a reason, or (all) when items are left
+// what to send: answered items; { error } when a comment or reason is missing, or (all) when items are left
 function chkCheck(items, S, all){
   const out = [];
   for (const x of items) {
     const s = S[x.id] || {};
-    if (!s.result) { if (all) return { error: 'Tick every checklist item, or say why it was not done (' + items.filter(y => !(S[y.id] || {}).result).length + ' left).' }; out.push({ id: x.id, result: '' }); continue; }
+    if (!s.result) { if (all) return { error: 'Answer every checklist item: OK, Not OK or Not done (' + items.filter(y => !(S[y.id] || {}).result).length + ' left).' }; out.push({ id: x.id, result: '' }); continue; }
     if (s.result === 'not_done' && !s.reason) return { error: x.item + ': say why it was not done.' };
-    if (s.reason === 'other' && String(s.note || '').trim().length < 3) return { error: x.item + ': write why it was not done.' };
-    out.push({ id: x.id, result: s.result, reason: s.result === 'not_done' ? s.reason : '', note: s.result === 'not_done' ? String(s.note || '').trim() : '' });
+    if (chkNeedsNote(s.result) && String(s.note || '').trim().length < 3) return { error: x.item + (s.result === 'not_ok' ? ': write what is not OK.' : ': write a comment on why it was not done.') };
+    out.push({ id: x.id, result: s.result, reason: s.result === 'not_done' ? s.reason : '', note: chkNeedsNote(s.result) ? String(s.note || '').trim() : '' });
   }
   return { checks: out };
 }
@@ -2622,7 +2628,7 @@ function viewJob(params, ctx){
     <form id="jbForm" novalidate>
       ${!j.asset || (mgr && closed) ? `<div class="field"><label for="jbAsset">Machine or equipment</label><input class="inp" id="jbAsset" list="jbAssets" value="${esc(j.asset ? (j.asset_name + ' (' + j.asset + ')') : '')}" ${dis} placeholder="Type to search the register"><datalist id="jbAssets">${spAssetOptions()}</datalist></div>` : ''}
       ${j.type === 'breakdown' ? `<div class="field"><span class="lbl">What failed? <span class="tiny muted">one or more</span></span><div class="row" style="gap:8px">${catChips(cats, JB.cat && JB.cat.id === id && JB.cat.at === j.updated_at ? JB.cat.c : j.failure_category, dis)}</div></div>` : ''}
-      ${checks.length ? `<div class="card" style="margin-bottom:14px"><div class="card-h"><div><h3>PM checklist</h3><div class="sub">Tick each item, or mark it not done and say why (for example, the material is not available).</div></div></div>
+      ${checks.length ? `<div class="card" style="margin-bottom:14px"><div class="card-h"><div><h3>PM checklist</h3><div class="sub">${CHK_HOW}</div></div></div>
         <div class="card-b" id="jbChk">${chkHtml(checks, JB.chk.S, dis)}</div></div>` : ''}
       <div class="field"><label for="jbDone">${checks.length ? 'Anything else done? (optional)' : 'What was done?'}</label><textarea class="inp" id="jbDone" rows="3" maxlength="2000" ${dis} placeholder="${checks.length ? 'e.g. Also changed the belt' : 'e.g. Replaced the seal kit and tested ten cycles'}">${esc(j.work_done === 'PM checklist completed.' ? '' : (j.work_done || ''))}</textarea></div>
       ${j.type === 'breakdown' ? `<div class="field"><label for="jbCause">Cause</label><input class="inp" id="jbCause" maxlength="1000" ${dis} placeholder="e.g. Air cylinder seal worn" value="${esc(j.cause || '')}"></div>` : ''}
@@ -2921,7 +2927,7 @@ function viewJobNew(ctx){
       <div class="field"><label for="jnT1">Finished${isPm ? ' (optional)' : ''}</label><input class="inp" type="time" id="jnT1" value="${esc(d.t1)}"><div class="hint">${I.info}<span>Earlier than the start? Then it is the next day.</span></div></div></div>` : '';
   const pmLoading = isPm && mode === 'record' && (!PP.data || PP.data === 'loading');
   const seg = (k, opts) => `<div class="seg">${opts.map(([v, l]) => `<button type="button" class="${d[k] === v ? 'on' : ''}" data-${k}="${v}">${l}</button>`).join('')}</div>`;
-  const what = isPm ? (mode === 'start' ? 'A PM starting now: the job opens with its checklist, fill it in as you go.' : 'A PM already done: tick the checklist and the parts used. The times are optional.')
+  const what = isPm ? (mode === 'start' ? 'A PM starting now: the job opens with its checklist, fill it in as you go.' : 'A PM already done: answer the checklist and tick the parts used. The times are optional.')
                     : (mode === 'start' ? 'A fix starting now: the job opens, fill in what failed and what was done when you finish.' : 'A fix already done: what failed, what was done, and when.');
   return {
     title, crumb: where.crumb, keepScroll: true,
@@ -2934,7 +2940,7 @@ function viewJobNew(ctx){
       ${mode === 'start' && !isPm ? `<div class="field"><label for="jnNote">What is wrong? (optional)</label><input class="inp" id="jnNote" maxlength="500" value="${esc(d.note || '')}" placeholder="e.g. Belt slipping on the conveyor"></div>` : ''}
       ${pmLoading ? '<div class="small muted" style="margin-bottom:12px">Loading the checklist...</div>' : ''}
       ${isPm && mode === 'record' && !pmLoading && eqByCode(assetCode) && !items.length ? `<div class="small muted" style="margin-bottom:12px">This equipment has no PM checklist yet: say what was done below.</div>` : ''}
-      ${items.length ? `<div class="card" style="margin-bottom:14px"><div class="card-h"><div><h3>PM checklist</h3><div class="sub">Tick each item, or mark it not done and say why.</div></div></div><div class="card-b" id="jnChk">${chkHtml(items, d.chk.S, '')}</div></div>` : ''}
+      ${items.length ? `<div class="card" style="margin-bottom:14px"><div class="card-h"><div><h3>PM checklist</h3><div class="sub">${CHK_HOW}</div></div></div><div class="card-b" id="jnChk">${chkHtml(items, d.chk.S, '')}</div></div>` : ''}
       ${!isPm && mode === 'record' ? `<div class="field"><label for="jnCause">Cause</label><input class="inp" id="jnCause" maxlength="1000" value="${esc(d.cause || '')}" placeholder="e.g. Air cylinder seal worn"></div>` : ''}
       ${mode === 'record' ? `<div class="field"><label for="jnDone">${items.length ? 'Anything else done? (optional)' : 'What was done?'}</label><textarea class="inp" id="jnDone" rows="3" maxlength="2000" placeholder="${isPm ? 'e.g. Greased the bearings, changed the belts' : 'e.g. Re-tensioned the belt and topped up the oil'}">${esc(d.work || '')}</textarea></div>` : ''}
       ${people.length ? `<div class="field"><span class="lbl">Who else ${mode === 'start' ? 'is working on it' : 'worked on it'}? (optional: leave it if it is only you)</span><div class="row" style="gap:6px">${people.map(p => `<button type="button" class="chip ${d.techs.includes(p.enroll_id) ? 'on' : ''}" data-tech="${esc(p.enroll_id)}">${esc(p.name)}</button>`).join('')}</div></div>` : ''}
@@ -3296,7 +3302,7 @@ function viewPm(tab){
   if (tab === 'hist') {   // 130 (user 8 Dec 2026): PM history
     const hist = pmHistFiltered();
     const checks = x => !x.checks_total ? '<span class="muted small">no checklist</span>'
-      : `${x.checks_done} of ${x.checks_total} done${x.checks_not_done ? ` <span class="badge b-danger">${x.checks_not_done} not done</span>` : ''}`;
+      : chkCount({ done: x.checks_done, total: x.checks_total, notOk: x.checks_not_ok, notDone: x.checks_not_done });
     return { title:'Preventive maintenance', crumb:'Maintenance', keepScroll: true,
       html: head + `<div class="row filter-bar" style="gap:8px;margin-bottom:12px;flex-wrap:wrap">
           <div class="search filter-search"><span class="ic">${I.search}</span><input class="inp" id="pmHQ" style="padding-left:34px;border-radius:20px" placeholder="Search PM, equipment, technician or work" value="${esc(PM.hq || '')}"></div>
@@ -3362,8 +3368,8 @@ route('/pm/sign', () => viewPm('sign'));      // 132
 function pmSet(k, v){ PM[k] = (k === 'state' && PM.state === v) ? '' : v; render(); }
 function pmDownload(tab){
   const d = PM.data || {};
-  if (tab === 'hist') return downloadXlsx('PM history', [{ name: 'PM history', head: ['PM', 'Date', 'Equipment code', 'Equipment', 'Area', 'Type', 'Done by', 'Closed by', 'What was done', 'Checklist done', 'Checklist items', 'Not done', 'Parts used', 'From old records'],
-    rows: pmHistFiltered().map(x => [x.job_id, x.pm_date, x.asset, x.asset_name, x.area, x.type, x.technicians || '', x.closed_by || '', x.work_done || '', x.checks_done, x.checks_total, x.checks_not_done,
+  if (tab === 'hist') return downloadXlsx('PM history', [{ name: 'PM history', head: ['PM', 'Date', 'Equipment code', 'Equipment', 'Area', 'Type', 'Done by', 'Closed by', 'What was done', 'Checklist done', 'Checklist items', 'Not OK', 'Not done', 'Parts used', 'From old records'],
+    rows: pmHistFiltered().map(x => [x.job_id, x.pm_date, x.asset, x.asset_name, x.area, x.type, x.technicians || '', x.closed_by || '', x.work_done || '', x.checks_done, x.checks_total, x.checks_not_ok || 0, x.checks_not_done,
       (x.parts || []).map(p => (p.sku ? p.sku + ' ' : '') + p.name + ' x ' + num(p.qty)).join('; '), x.backfilled ? 'yes' : '']) }]);
   if (tab === 'eff') return downloadXlsx('PM effectiveness', [{ name: 'PM effectiveness', head: ['PM', 'Equipment code', 'Equipment', 'PM date', 'Next PM date', 'Target days', 'First failure', 'Failure', 'Failure minutes', 'Achieved days', 'Effectiveness %', 'Status', 'Failures from', 'Daily report read to'],
     rows: pmEffFiltered().map(x => [x.job_id, x.asset, x.asset_name, x.pm_date, x.next_pm_date, x.target_days, x.failure_date, x.failure_ref, x.failure_minutes, x.achieved_days, x.effectiveness, x.status,
@@ -3408,7 +3414,8 @@ function pmSignView(head){
   if (!d || d === 'loading') return { title:'Preventive maintenance', crumb:'Maintenance', html: head + `<div class="card"><div class="card-b small muted">Loading...</div></div>` };
   if (d.error) return { title:'Preventive maintenance', crumb:'Maintenance', html: head + `<div class="card"><div class="card-b">${emptyState('alert', 'Could not load', esc(d.error))}</div></div>` };
   const items = d.items || [], mine = items.filter(x => x.mine);
-  const ck = x => { const c = x.checks || []; return c.length ? c.filter(k => k.result === 'done').length + ' of ' + c.length + ' done' + (c.some(k => k.result === 'not_done') ? ' <span class="badge b-danger">' + c.filter(k => k.result === 'not_done').length + ' not done</span>' : '') : '<span class="muted">no checklist</span>'; };
+  const ck = x => { const c = x.checks || [], n = r => c.filter(k => k.result === r).length;
+    return c.length ? chkCount({ done: n('done') + n('not_ok'), total: c.length, notOk: n('not_ok'), notDone: n('not_done') }) : '<span class="muted">no checklist</span>'; };
   return { title:'Preventive maintenance', crumb:'Maintenance', keepScroll: true,
     html: head + `<div class="notice info" style="margin-bottom:12px">${I.info}<div>Every PM is signed twice: an <b>Engineering supervisor</b>, then the <b>Engineering Manager</b> (a supervisor's own PM goes straight to the manager). Open a PM to check it, then sign with your password, or return it with the reason. ${mine.length ? `<b>${mine.length}</b> wait${mine.length === 1 ? 's' : ''} for you.` : 'Nothing waits for you.'}</div></div>
       <div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>PM</th><th>Equipment</th><th>Finished</th><th>Finished by</th><th>Checklist</th><th>Waiting for</th><th></th></tr></thead>
@@ -3693,7 +3700,7 @@ function ovPreventive(d){
       ${ovStat('PM overdue', num(x.overdue) || 0, (x.due_week || 0) + ' due this week', '/pm', x.overdue ? 'danger' : '', 'Equipment whose next PM date has passed without a PM.\nDue this week = the next PM date is within 7 days.')}
       ${ovStat('PM effectiveness', x.effectiveness == null ? '--' : x.effectiveness + '%', (x.done || 0) + ' PMs in the period', '/pm/effectiveness', '', 'How well PMs keep machines running until the next PM is due: 100% when no failure came before it; less when one did (days held / the interval).\nThe average of finished PM runs in the period. Details in PM effectiveness.')}
       ${ovStat('Planned work', x.planned_pct == null ? '--' : x.planned_pct + '%', 'of labour hours: everything but breakdowns', '', '', 'The share of technicians\' recorded hours that went to planned work (PM, checks, projects) rather than breakdowns.\nHigher means less fire-fighting.')}</div>
-    ${x.checks_not_done ? `<div class="notice warn" style="margin-bottom:14px">${I.alert}<div>${x.checks_not_done} PM checklist item${x.checks_not_done === 1 ? ' was' : 's were'} not done in this period, ${x.checks_no_material || 0} for want of material.</div></div>` : ''}
+    ${x.checks_not_ok || x.checks_not_done ? `<div class="notice warn" style="margin-bottom:14px">${I.alert}<div>PM checklist items in this period: ${[x.checks_not_ok ? `<b>${x.checks_not_ok}</b> not OK (done, but with a problem)` : '', x.checks_not_done ? `<b>${x.checks_not_done}</b> not done, ${x.checks_no_material || 0} for want of material` : ''].filter(Boolean).join('; ')}. The comments are on each PM (PM history).</div></div>` : ''}
     <div class="grid g2">
       <div class="card"><div class="card-h"><h3>Labour by type of job</h3></div><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Type</th><th style="text-align:right">Jobs</th><th style="text-align:right">Hours</th></tr></thead>
         <tbody>${(x.hours || []).map(t => `<tr><td>${esc(JOB_TYPE[t.type] || t.type)}</td><td style="text-align:right">${t.jobs}</td><td style="text-align:right">${num(t.hours)}</td></tr>`).join('') || '<tr><td colspan="3" class="muted" style="padding:16px">No jobs in this period.</td></tr>'}</tbody></table></div></div>
@@ -4083,11 +4090,17 @@ const HELP = [
     'Calls and jobs > <b>New job</b>: a fix (something broke). A preventive maintenance is started or recorded in <b>Preventive maintenance</b> only.',
     'Pick <b>Starting now</b> or <b>Already finished</b>. Already finished: what failed, the cause, what was done and the start and finish times, on that page.',
     'Starting now: the job opens under <b>Open</b>; fill it in and tap <b>Job done</b> when you finish, or <b>Save, finish later</b>.']],
+  ['check', 'PM checklist: OK, Not OK or Not done', [
+    'Every item on a PM gets one answer. <b>OK</b>: you did it and it is fine. <b>Not OK</b>: you did it, but there is a problem. <b>Not done</b>: you did not do it.',
+    '<b>Not OK</b> and <b>Not done</b> need a comment: what is wrong, or why it was not done. Not done also needs a reason from the list (for example Material not available).',
+    'Answer the items that need attention first, then <b>Mark the rest OK</b>. The PM closes when every item is answered.',
+    'A Not OK does not open a job by itself: if it must be repaired, start one in Calls and jobs &gt; <b>New job</b>.',
+    'The answers and comments show on the PM report, the PM History and the Overview. PMs done before this change keep their answers: Done shows as OK.']],
   ['arrowDown', 'PM report (print or PDF)', [
     'Open a finished PM job (Preventive maintenance &gt; <b>History</b>, Calls and jobs &gt; History, or PM effectiveness &gt; the PM). Top right: <b>PM report</b>.',
     'Preventive maintenance &gt; <b>History</b>: every PM finished in the period, newest first, with who did it, what was done, the checklist (how many items done) and the parts used. Search, filter by equipment, choose the dates, or <b>Excel</b>.',
-    'It opens the PM report as the paper form OKL/ENG/002 in a new tab: the machine, its number and location, every checklist item with its standard and <b>OK</b> or <b>Not done</b>, the start, finish and total time.',
-    'Simpler than the paper: one result column, and a remark only where an item was not done (with the reason) or a note was written. It is signed by the people on the job (<b>Who worked on it</b>), with the time the job was closed.',
+    'It opens the PM report as the paper form OKL/ENG/002 in a new tab: the machine, its number and location, every checklist item with its standard and <b>OK</b>, <b>Not OK</b> or <b>Not done</b>, the start, finish and total time.',
+    'Simpler than the paper: one result column, and a remark where an item was not OK or not done (the comment, and the reason). It is signed by the people on the job (<b>Who worked on it</b>), with the time the job was closed.',
     '<b>Print / Save as PDF</b> at the top. Choose "Save as PDF" as the printer to keep a file.']],
   ['edit', 'Correcting or deleting a PM', [
     'Preventive maintenance &gt; <b>History</b>: <b>Edit</b> on the PM (or open the PM, <b>Edit PM</b>). Only people with edit rights on Preventive maintenance see it.',
@@ -4184,7 +4197,7 @@ const HELP = [
 ];
 // How to use shows a card only to people who can open its page; `true` = everyone in this console. A card missing here is HIDDEN
 // (fail closed, 12 Nov 2026): workflow/tests/help_cards_test.js fails until every card says who sees it.
-const HELP_PAGE = { 'Overview: the breakdowns Engineering worked on': '/overview', 'A call from the floor (live)': '/jobs', 'PM report (print or PDF)': '/jobs', 'A fix without a call': '/jobs', 'To fill: machine stops sent to Engineering': '/jobs', 'Who worked on it': '/jobs', 'Cancelling a job': '/jobs', 'Periodic checks': '/checks', 'Weekend watch': '/jobs', 'Correcting or deleting a PM': () => pmCanEdit(), 'PM sign-off': '/pm', 'Parts of a machine': '/equipment', 'AHU and pre-cooler checklists': '/equipment', 'Equipment: details missing': '/equipment', 'Numbers on the menu and tabs': true, 'What failed: one or more': '/jobs', 'Not a machine stop': '/jobs', 'Equipment: one name per machine': '/equipment', 'Spares: use per week and reorder level': '/spares', 'Parts: receive, issue, new names': '/spares', 'Procurement requests and overtime': true, 'AHU temperature log': '/ahu', 'My approvals': true, 'Phone or laptop': true, 'Suggestions': true , 'Long lists': true};
+const HELP_PAGE = { 'Overview: the breakdowns Engineering worked on': '/overview', 'A call from the floor (live)': '/jobs', 'PM report (print or PDF)': '/jobs', 'PM checklist: OK, Not OK or Not done': '/pm', 'A fix without a call': '/jobs', 'To fill: machine stops sent to Engineering': '/jobs', 'Who worked on it': '/jobs', 'Cancelling a job': '/jobs', 'Periodic checks': '/checks', 'Weekend watch': '/jobs', 'Correcting or deleting a PM': () => pmCanEdit(), 'PM sign-off': '/pm', 'Parts of a machine': '/equipment', 'AHU and pre-cooler checklists': '/equipment', 'Equipment: details missing': '/equipment', 'Numbers on the menu and tabs': true, 'What failed: one or more': '/jobs', 'Not a machine stop': '/jobs', 'Equipment: one name per machine': '/equipment', 'Spares: use per week and reorder level': '/spares', 'Parts: receive, issue, new names': '/spares', 'Procurement requests and overtime': true, 'AHU temperature log': '/ahu', 'My approvals': true, 'Phone or laptop': true, 'Suggestions': true , 'Long lists': true};
 const HELP_MINE = () => HELP.filter(h => { const g = HELP_PAGE[h[1]]; return g === true || (!!g && (typeof g === 'function' ? g() : canOpen(g))); });
 function viewHelp(){
   return { title:'How to use', crumb:'Help', html: pageHead('How to use', 'The short version of each task. Ask the Engineering Manager if something is not clear.')
