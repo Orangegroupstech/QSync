@@ -2494,7 +2494,7 @@ function viewJobs(){
   const waiting = jbCallsWaiting(), toFill = (b.reports || []).length;
   const sum = `<div class="row jb-sum" style="gap:8px;margin-bottom:10px;flex-wrap:wrap">
       ${tab === 'calls' ? `<span class="badge ${waiting ? 'b-warn' : 'b-ok'}"><span class="dot"></span>${all.length} open call${all.length === 1 ? '' : 's'} · ${waiting} not accepted yet</span>`
-        : tab === 'fill' ? `<span class="badge ${toFill ? 'b-warn' : 'b-ok'}"><span class="dot"></span>${toFill} to fill in: what failed, the cause, what was done, the parts, how it was left</span>`
+        : tab === 'fill' ? `<span class="badge ${toFill ? 'b-warn' : 'b-ok'}" style="white-space:normal"><span class="dot"></span>${toFill} to fill in: what failed, the cause, what was done, the parts, how it was left</span>`
         : `<span class="badge"><span class="dot"></span>${all.length} open: being worked on, monitoring or waiting for a part</span>`}
       ${me.staff ? `<button type="button" class="chip ${JB.onlyMine ? 'on' : ''}" data-only-mine>Only mine (${mineN})</button>` : ''}
       <span class="small muted" style="margin-left:auto">updated ${hm(b.now)}</span></div>`;

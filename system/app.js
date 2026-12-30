@@ -422,12 +422,12 @@ function viewAudit(){
   const d = S.audit, ready = d && d !== 'loading' && !d.error;
   const mods = (ready && d.modules) || ['Engineering', 'Production', 'HR', 'Procurement', 'QSync', 'Access and sign-in'];
   const filters = `<div class="card" style="margin-bottom:14px"><div class="card-b">
-    <form id="auFilters" class="row" style="flex-wrap:wrap;gap:10px;align-items:flex-end">
-      <div class="field" style="min-width:170px"><label for="auModule">Module</label><select class="inp" id="auModule"><option value="">All modules</option>
+    <form id="auFilters" class="fbar">
+      <div class="field wide" style="min-width:170px"><label for="auModule">Module</label><select class="inp" id="auModule"><option value="">All modules</option>
         ${mods.map(m => `<option value="${esc(m)}" ${m === f.module ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></div>
       <div class="field"><label for="auFrom">From</label><input class="inp" type="date" id="auFrom" value="${esc(f.from)}"></div>
       <div class="field"><label for="auTo">To</label><input class="inp" type="date" id="auTo" value="${esc(f.to)}"></div>
-      <div class="field" style="flex:1;min-width:200px"><label for="auQ">Search</label><input class="inp" id="auQ" autocomplete="off" value="${esc(f.q)}" placeholder="A record, a person, a value..."></div>
+      <div class="field wide" style="flex:1;min-width:200px"><label for="auQ">Search</label><input class="inp" id="auQ" autocomplete="off" value="${esc(f.q)}" placeholder="A record, a person, a value..."></div>
       <button class="btn btn-primary" type="submit">${I.search} Show</button>
       <button class="btn btn-ghost" type="button" id="auExport">${I.download} Export (Excel CSV)</button>
     </form>

@@ -93,6 +93,7 @@
   #oklViewBtn{background:#0F5132;color:#fff}
   #oklViewBtn:hover{background:#0b3d26}
   @media (max-width:1024px){#oklBar .okl-nb .t{display:none}#oklBar .okl-nb{padding:9px 10px}}
+  @media (max-width:480px){.topbar .only-mobile span > span{display:none}}   /* the bar covered the company name on phones: the logo stands for it (30 Dec 2026) */
   body.view-phone #oklBar .okl-nb .t{display:none}
   body.view-phone #oklBar .okl-nb{padding:9px 10px}
   /* phone view on a wide window: a 460px column. No transform (it would pin fixed bars to the page, not the screen); the column is

@@ -378,8 +378,8 @@ function viewSheets(){
   files.forEach(f => { let g = depts.find(x => x.name === f.department); if (!g) depts.push(g = { name: f.department, files: [] }); g.files.push(f); });
   const body = !files.length ? `<div class="card"><div class="card-b">${emptyState('box', 'No spreadsheets yet', 'None of your consoles has a spreadsheet yet.')}</div></div>`
     : depts.map(g => `<div class="card"><div class="card-h"><div><h3>${esc(g.name)}</h3><div class="sub">${g.files.length} spreadsheet${g.files.length === 1 ? '' : 's'}</div></div></div>
-        <div class="card-b"><div class="grid g2">${g.files.map(f => `<div style="border:1px solid var(--line);border-radius:var(--r-sm);padding:14px 16px">
-            <div class="strong">${esc(f.title)}</div><div class="tiny muted" style="margin:4px 0 10px;line-height:1.5">${(f.tabs || []).map(esc).join(' &middot; ')}</div>
+        <div class="card-b"><div class="grid g2">${g.files.map(f => `<div style="border:1px solid var(--line);border-radius:var(--r-sm);padding:14px 16px;display:flex;flex-direction:column;align-items:flex-start">
+            <div class="strong">${esc(f.title)}</div><div class="tiny muted" style="margin:4px 0 10px;line-height:1.5;flex:1">${(f.tabs || []).map(esc).join(' &middot; ')}</div>
             ${f.url ? `<a class="btn btn-ghost btn-sm" href="${esc(f.url)}" target="_blank" rel="noopener">${I.externalLink} Open (view only)</a>` : `<span class="badge b-warn">Not set up yet</span>`}</div>`).join('')}</div></div></div>`).join('');
   return { title:'Spreadsheets', crumb:'Data center', html: pageHead('Spreadsheets', DC_SUB) + body };
 }

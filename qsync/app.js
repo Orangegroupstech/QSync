@@ -278,7 +278,7 @@ function resetIdleTimer(){
 
 /* ---------------- Background polling (read-only pages only, paused while a modal is open) ---------------- */
 const POLL_INTERVAL_MS = 60 * 1000;
-const POLL_ROUTES = ['/requests', '/reports', '/audit', '/lab/master'];
+const POLL_ROUTES = ['/requests', '/reports', '/lab/master'];
 let pollTimer = null;
 // what waits for this person (042): the numbers on the menu and the tabs
 async function refreshPending(){
@@ -1147,7 +1147,22 @@ function editShelfLife(productId){
 /* ============================================================
    Audit Trail
    ============================================================ */
-let auditState = { q:'', role:'', action:'', year:'', month:'' };
+let auditState = { q:'', role:'', action:'', from:'', to:'' };
+/* 152 (30 Dec 2026): the page asks the server for its days and search (it had the newest 400 entries only, whatever month was picked).
+   AUD = the last answer { key, data | error | loading }; opening the page again asks again. */
+let AUD = null;
+const AUDIT_SHOW = 1000, AUDIT_EXPORT = 10000;
+const auditDay = n => { const d = new Date(new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' }) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+function auditAsk(){ if (!auditState.from || !auditState.to) { auditState.from = auditDay(-6); auditState.to = auditDay(0); } return { from: auditState.from, to: auditState.to, q: auditState.q }; }
+function auditLoad(){
+  const ask = auditAsk(), key = JSON.stringify(ask);
+  if (AUD && AUD.key === key) return AUD;
+  const mine = AUD = { key, loading: true };
+  labPost('/audit', Object.assign({ limit: AUDIT_SHOW }, ask)).then(d => { mine.data = d; }).catch(e => { mine.error = e.message; })
+    .finally(() => { mine.loading = false; if (AUD === mine && currentPath().split('?')[0] === '/audit') render(); });
+  return AUD;
+}
+window.addEventListener('hashchange', () => { if (currentPath().split('?')[0] !== '/audit') AUD = null; });
 /* 16 Nov 2026 (080): the log keeps one row per field changed (076), so one action used to show as several bare "update" lines.
    The server sends events (the rows of one change, with their changes); here the events of one action (the summary line a
    workflow writes, the request's field changes and the results added, within a few seconds, same batch, same person) become
@@ -1168,8 +1183,8 @@ function auditEventTitle(e){
   if (e.table === 'okl_qcd_parameter_results') return e.action === 'insert' ? 'IPQA result recorded' : e.action === 'delete' ? 'IPQA result removed' : 'IPQA result changed';
   return auditTable(e.table).replace(/^./, c => c.toUpperCase()) + ' ' + ({ insert:'added', update:'changed', delete:'removed' }[e.action]);
 }
-function auditGroups(){
-  const evs = (S.audit || []).slice().sort((a, b) => b.id - a.id), out = [];
+function auditGroups(events){
+  const evs = (events || []).slice().sort((a, b) => b.id - a.id), out = [];
   const t = e => new Date(e.at).getTime();
   evs.forEach(e => {
     const g = out[out.length - 1], who = e.actor_name;
@@ -1194,19 +1209,18 @@ function auditGroups(){
 }
 function auditToggle(id){ AUDIT_OPEN.has(id) ? AUDIT_OPEN.delete(id) : AUDIT_OPEN.add(id); render(); }
 function viewAudit(){
-  const all = auditGroups();
+  const st = auditLoad(), d = st.data, all = auditGroups(d && d.events);
   let rows = all;
-  const q = auditState.q.trim().toLowerCase();
-  if (q) rows = rows.filter(g => [g.who, g.title, g.detail, g.ref, ...g.changes.map(c => [c.field, c.old, c.new].join(' '))].join(' ').toLowerCase().includes(q));
   if (auditState.role) rows = rows.filter(g => g.role === auditState.role);
   if (auditState.action) rows = rows.filter(g => g.title === auditState.action);
-  if (auditState.year) rows = rows.filter(g => g.at && (watParts(g.at)||{}).y === Number(auditState.year));
-  if (auditState.month) rows = rows.filter(g => g.at && (watParts(g.at)||{}).m === Number(auditState.month));
+  const day = iso => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  const note = st.error ? `<div class="notice warn" style="margin:12px 18px">${I.alert}<div>${esc(st.error)}</div></div>`
+    : st.loading ? `<div class="small muted" style="padding:16px 18px">Loading the audit trail...</div>`
+    : d.total > d.shown ? `<div class="notice" style="margin:12px 18px" id="auditMore">${I.info}<div>Showing the latest <b>${d.shown}</b> of <b>${d.total}</b> entries of these days. Choose fewer days or search to see the older ones. Export takes up to ${AUDIT_EXPORT.toLocaleString('en-GB')}.</div></div>` : '';
 
   const roleOptions = Object.entries(ROLE_LABELS).map(([k,v]) => `<option value="${k}" ${auditState.role===k?'selected':''}>${esc(v)}</option>`).join('');
   const actionOptions = Array.from(new Set(all.map(g => g.title))).sort()
     .map(a => `<option value="${esc(a)}" ${auditState.action===a?'selected':''}>${esc(a)}</option>`).join('');
-  const years = yearsFromDates(S.audit, 'at');
   const changeRows = g => `<tr><td colspan="5" style="background:var(--bg-soft,#f7f8f6);padding:8px 18px 12px">
       <table class="tbl" style="font-size:12.5px"><thead><tr><th>Record</th><th>Field</th><th>Before</th><th>After</th></tr></thead><tbody>
       ${g.changes.map(c => `<tr><td class="muted">${esc(auditTable(c.table))}${c.record ? ' #' + esc(c.record) : ''}${c.action !== 'update' ? ' (' + esc(c.action === 'insert' ? 'added' : 'removed') + ')' : ''}</td>
@@ -1220,16 +1234,19 @@ function viewAudit(){
     ${pageHead('Audit trail', 'Who did what and when: one line per action. Open "changes" to see every field, before and after.',
       `<button class="btn btn-ghost" onclick="exportAudit()">${I.download} Export</button>`)}
     <div class="card">
-      <div class="card-b filter-bar" style="border-bottom:1px solid var(--line-2);padding:14px 18px">
-        <div class="row" style="gap:10px">
-          <div class="search" style="max-width:340px"><span class="ic">${I.search}</span>
-            <input class="inp" id="auditQ" style="padding-left:34px;border-radius:20px" value="${esc(auditState.q)}"
-              placeholder="Search by person, action or reference"></div>
-          <select class="inp" id="auditRole" style="width:auto;min-width:150px"><option value="">All roles</option>${roleOptions}</select>
-          <select class="inp" id="auditAction" style="width:auto;min-width:180px"><option value="">All actions</option>${actionOptions}</select>
-          ${yearMonthSelectHtml('audit', years, auditState)}
-        </div>
-      </div>
+      <div class="card-b" style="border-bottom:1px solid var(--line-2);padding:14px 18px">
+        <form class="fbar" id="auditForm">
+          <div class="field"><label for="auditFrom">From</label><input class="inp" type="date" id="auditFrom" value="${esc(auditState.from)}"${d && d.first_day ? ` min="${esc(d.first_day)}"` : ''}></div>
+          <div class="field"><label for="auditTo">To</label><input class="inp" type="date" id="auditTo" value="${esc(auditState.to)}"></div>
+          <div class="field wide" style="flex:1;min-width:200px"><label for="auditQ">Search</label><input class="inp" id="auditQ" autocomplete="off" value="${esc(auditState.q)}"
+              placeholder="A person, a request number, a value..."></div>
+          <button class="btn btn-primary" type="submit" id="auditGo">${I.search} Show</button>
+          <div class="field"><label for="auditRole">Role</label><select class="inp" id="auditRole" style="max-width:170px"><option value="">All roles</option>${roleOptions}</select></div>
+          <div class="field"><label for="auditAction">Action</label><select class="inp" id="auditAction" style="max-width:190px"><option value="">All actions</option>${actionOptions}</select></div>
+        </form>
+        <div class="err-msg hide" id="auditErr"></div>
+      </div>${note}
+      ${st.loading || st.error ? '' : `<div class="small muted" id="auditCount" style="padding:10px 18px 0">${rows.length} action${rows.length === 1 ? '' : 's'}, ${esc(day(d.from))} to ${esc(day(d.to))}${d.q ? ', with "' + esc(d.q) + '"' : ''}</div>
       <div class="tbl-wrap"><table class="tbl">
         <thead><tr><th>When</th><th>Who</th><th>Action</th><th>Detail</th><th>Reference</th></tr></thead>
         <tbody>${rows.length ? rows.map(g => `<tr>
@@ -1238,30 +1255,38 @@ function viewAudit(){
           <td class="small strong" data-label="Action">${esc(g.title)}</td>
           <td class="small muted" style="max-width:420px" data-label="Detail">${esc(g.detail || '--')}${g.changes.length ? ` <button class="btn btn-ghost btn-sm" style="margin-left:4px" data-audit-open="${g.id}" onclick="auditToggle(${g.id})">${AUDIT_OPEN.has(g.id) ? 'Hide' : g.changes.length + ' change' + (g.changes.length === 1 ? '' : 's')}</button>` : ''}</td>
           <td data-label="Reference">${g.ref?`<span class="mono small">${esc(g.ref)}</span>`:'<span class="muted">--</span>'}</td>
-        </tr>${AUDIT_OPEN.has(g.id) && g.changes.length ? changeRows(g) : ''}`).join('') : `<tr><td colspan="5" class="muted" style="padding:16px">No matching entries.</td></tr>`}</tbody>
-      </table></div>
+        </tr>${AUDIT_OPEN.has(g.id) && g.changes.length ? changeRows(g) : ''}`).join('') : `<tr><td colspan="5" class="muted" style="padding:16px">No entries on these days match. Choose other days or clear the search.</td></tr>`}</tbody>
+      </table></div>`}
     </div>`,
     bind: () => {
-      const el = $('#auditQ');
-      if (el) el.addEventListener('input', debounce(e => { auditState.q = e.target.value; render();
-        const q = $('#auditQ'); if (q){ q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 260));
+      const f = $('#auditForm');
+      if (f) f.onsubmit = ev => {
+        ev.preventDefault();
+        const from = $('#auditFrom').value, to = $('#auditTo').value, er = $('#auditErr');
+        const bad = !from || !to ? 'Pick both days.' : from > to ? 'The "From" day is after the "To" day.' : '';
+        er.textContent = bad; er.classList.toggle('hide', !bad); if (bad) return;
+        Object.assign(auditState, { from, to, q: $('#auditQ').value.trim(), action: '' });
+        AUD = null; AUDIT_OPEN.clear(); render();
+      };
+      // the role and the action choose among the entries shown
       const ro = $('#auditRole'); if (ro) ro.onchange = e => { auditState.role = e.target.value; render(); };
       const ac = $('#auditAction'); if (ac) ac.onchange = e => { auditState.action = e.target.value; render(); };
-      const yr = $('#auditYear'); if (yr) yr.onchange = e => { auditState.year = e.target.value; render(); };
-      const mo = $('#auditMonth'); if (mo) mo.onchange = e => { auditState.month = e.target.value; render(); };
     }
   };
 }
-function exportAudit(){
+async function exportAudit(){
+  let d;
+  try { d = await labPost('/audit', Object.assign({ limit: AUDIT_EXPORT }, auditAsk())); }
+  catch (e) { toast('Not exported', esc(e.message), 'err'); return; }
   // every change, one line each (the full record): the action's line, then its field rows
   const rows = [['Timestamp','Actor','Role','Action','Detail','Reference','Record','Field','Before','After','Reason']];
-  auditGroups().forEach(g => g.events.forEach(e => {
+  auditGroups(d.events).filter(g => (!auditState.role || g.role === auditState.role) && (!auditState.action || g.title === auditState.action)).forEach(g => g.events.forEach(e => {
     const base = [fmtDateTime(e.at), e.actor_name, e.actor_role, g.title, e.detail || '', e.ref || g.ref || ''];
     if (!(e.changes || []).length) rows.push(base.concat(['', '', '', '', e.reason || '']));
     else e.changes.forEach(c => rows.push(base.concat([auditTable(e.table) + (e.record ? ' #' + e.record : ''), auditField(c.field), c.old == null ? '' : c.old, c.new == null ? '' : c.new, e.reason || ''])));
   }));
-  download('qsync-audit-'+new Date().toISOString().slice(0,10)+'.csv', toCSV(rows), 'text/csv');
-  toast('Export ready','The audit trail has been downloaded.','ok');
+  download('qsync-audit-' + d.from + '-to-' + d.to + '.csv', toCSV(rows), 'text/csv');
+  toast('Export ready', d.total > d.shown ? 'The latest ' + d.shown + ' of ' + d.total + ' entries. Choose fewer days for the rest.' : 'The audit trail of these days has been downloaded.', d.total > d.shown ? 'warn' : 'ok');
 }
 
 /* ============================================================
